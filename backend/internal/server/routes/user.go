@@ -30,6 +30,7 @@ func RegisterUserRoutes(
 	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	registerSalesUserRoutes(authenticated, h)
+	registerClaudePoolUserRoutes(authenticated, h.ClaudePool, panelRateLimiter)
 	registerUserActiveConnectionRoutes(authenticated, activeConnectionService)
 	if h.Studio != nil {
 		authenticated.GET("/studio/tasks", h.Studio.List)

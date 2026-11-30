@@ -24,7 +24,9 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 )
 
 type userRepository struct {
@@ -146,6 +148,7 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 		SetNotes(userIn.Notes).
 		SetPasswordHash(userIn.PasswordHash).
 		SetRole(userIn.Role).
+		SetPermissions(append([]string{}, userIn.Permissions...)).
 		SetBalance(userIn.Balance).
 		SetConcurrency(userIn.Concurrency).
 		SetStatus(userIn.Status).
@@ -307,6 +310,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 	if fields.Role {
 		updateOp = updateOp.SetRole(userIn.Role)
+	}
+	if fields.Permissions {
+		updateOp = updateOp.SetPermissions(append([]string{}, userIn.Permissions...))
 	}
 	if fields.Concurrency {
 		updateOp = updateOp.SetConcurrency(userIn.Concurrency)
@@ -549,6 +555,17 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	}
 	if filters.Role != "" {
 		q = q.Where(dbuser.RoleEQ(filters.Role))
+	}
+	if filters.Permission != "" {
+		q = q.Where(func(s *entsql.Selector) {
+			if s.Dialect() == dialect.Postgres {
+				s.Where(entsql.P(func(b *entsql.Builder) {
+					b.Ident(s.C(dbuser.FieldPermissions)).WriteString(" ? ").Arg(filters.Permission)
+				}))
+				return
+			}
+			s.Where(sqljson.ValueContains(dbuser.FieldPermissions, filters.Permission))
+		})
 	}
 	if filters.Search != "" {
 		q = q.Where(

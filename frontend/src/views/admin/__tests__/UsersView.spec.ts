@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import type { AdminUser } from '@/types'
+import Select from '@/components/common/Select.vue'
 import UsersView from '../UsersView.vue'
 
 const {
   listUsers,
+  listPermissions,
   toggleStatus,
   deleteUser,
   showError,
@@ -16,6 +18,7 @@ const {
   getBatchUserAttributes
 } = vi.hoisted(() => ({
   listUsers: vi.fn(),
+  listPermissions: vi.fn(),
   toggleStatus: vi.fn(),
   deleteUser: vi.fn(),
   showError: vi.fn(),
@@ -30,6 +33,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {
       list: listUsers,
+      listPermissions,
       toggleStatus,
       delete: deleteUser
     },
@@ -58,6 +62,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      te: () => true,
       t: (key: string, params?: { count?: number }) =>
         params?.count === undefined ? key : `${key}:${params.count}`
     })
@@ -69,6 +74,7 @@ const createAdminUser = (overrides: Partial<AdminUser> = {}): AdminUser => ({
   username: 'scoped-user',
   email: 'scoped@example.com',
   role: 'user',
+  permissions: [],
   balance: 0,
   concurrency: 1,
   status: 'active',
@@ -107,6 +113,7 @@ const DataTableStub = {
         <slot :name="'header-' + col.key" :column="col" />
       </template>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-email" :value="row.email" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
       </div>
@@ -183,6 +190,7 @@ describe('admin UsersView', () => {
     localStorage.clear()
 
     listUsers.mockReset()
+    listPermissions.mockReset()
     toggleStatus.mockReset()
     deleteUser.mockReset()
     showError.mockReset()
@@ -200,6 +208,7 @@ describe('admin UsersView', () => {
       pages: 1
     })
     getAllGroups.mockResolvedValue([])
+    listPermissions.mockResolvedValue([])
     getBatchUsersUsage.mockResolvedValue({ stats: {} })
     listEnabledDefinitions.mockResolvedValue([])
     getBatchUserAttributes.mockResolvedValue({ values: {} })
@@ -207,6 +216,26 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('shows persisted permission badges and applies a registry-backed permission filter', async () => {
+    const permission = 'claude_pool:nodes'
+    listPermissions.mockResolvedValue([{ code: permission, module: 'claude_pool', requires: [] }])
+    listUsers.mockResolvedValue({ items: [createAdminUser({ permissions: [permission, 'other:read'] })], total: 1, page: 1, page_size: 20, pages: 1 })
+
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.userPermissions.modules.claude_pool')
+    expect(wrapper.text()).toContain('admin.userPermissions.other')
+    const select = wrapper.getComponent(Select)
+    expect(select.props('options')).toContainEqual({ value: permission, label: 'admin.userPermissions.codes.claude_pool.nodes' })
+    select.vm.$emit('update:modelValue', permission)
+    select.vm.$emit('change', permission)
+    await flushPromises()
+
+    expect(listUsers).toHaveBeenLastCalledWith(1, expect.any(Number), expect.objectContaining({ permission }), expect.any(Object))
+    wrapper.unmount()
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {

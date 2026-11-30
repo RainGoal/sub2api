@@ -13,6 +13,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/authidentity"
 	"github.com/Wei-Shaw/sub2api/ent/authidentitychannel"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -20,6 +21,9 @@ import (
 
 // User management implementations
 func (s *adminServiceImpl) ListUsers(ctx context.Context, page, pageSize int, filters UserListFilters, sortBy, sortOrder string) ([]User, int64, error) {
+	if filters.Permission != "" && !domain.IsKnownPermission(filters.Permission) {
+		return nil, 0, infraerrors.BadRequest("INVALID_PERMISSION", "Unknown permission code")
+	}
 	params := pagination.PaginationParams{Page: page, PageSize: pageSize, SortBy: sortBy, SortOrder: sortOrder}
 	users, result, err := s.userRepo.ListWithFilters(ctx, params, filters)
 	if err != nil {
@@ -130,12 +134,17 @@ func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInpu
 	if err != nil {
 		return nil, err
 	}
+	permissions, err := domain.NormalizePermissions(input.Permissions)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_PERMISSION", err.Error())
+	}
 
 	user := &User{
 		Email:         input.Email,
 		Username:      input.Username,
 		Notes:         input.Notes,
 		Role:          role,
+		Permissions:   permissions,
 		Balance:       balance,
 		Concurrency:   input.Concurrency,
 		RPMLimit:      input.RPMLimit,
@@ -223,6 +232,15 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 	// fields 与下面的 input.X 判空条件一一对应：管理员没提交的列不写回，
 	// 避免这份快照回滚并发的扣费、状态变更或批量限额调整。
 	var fields UserUpdateFields
+
+	if input.Permissions != nil {
+		permissions, err := domain.NormalizePermissions(*input.Permissions)
+		if err != nil {
+			return nil, infraerrors.BadRequest("INVALID_PERMISSION", err.Error())
+		}
+		user.Permissions = permissions
+		fields.Permissions = true
+	}
 
 	if input.Email != "" {
 		user.Email = input.Email

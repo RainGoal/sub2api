@@ -22,6 +22,7 @@ type UserHandler struct {
 	emailCache            service.EmailCache
 	affiliateService      *service.AffiliateService
 	userPlatformQuotaRepo service.UserPlatformQuotaRepository
+	claudePool            claudePoolAccess
 }
 
 // NewUserHandler creates a new UserHandler
@@ -535,7 +536,9 @@ func (h *UserHandler) buildUserProfileResponse(ctx context.Context, userID int64
 	if err != nil {
 		return userProfileResponse{}, err
 	}
-	return userProfileResponseFromService(user, identities), nil
+	profile := userProfileResponseFromService(user, identities)
+	profile.Permissions = effectivePermissions(ctx, user, h.claudePool)
+	return profile, nil
 }
 
 func userProfileResponseFromService(user *service.User, identities service.UserIdentitySummarySet) userProfileResponse {

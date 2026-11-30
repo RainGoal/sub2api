@@ -54,6 +54,7 @@
         />
         <p class="input-hint">{{ t('admin.users.form.rpmLimitHint') }}</p>
       </div>
+      <UserPermissionFields v-model="permissions" :options="permissionOptions" :unavailable="permissionsUnavailable" />
     </form>
     <template #footer>
       <div class="flex justify-end gap-3">
@@ -77,12 +78,14 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import UserPermissionFields, { type UserPermissionOption } from './UserPermissionFields.vue'
 
-const props = defineProps<{ show: boolean }>()
+const props = defineProps<{ show: boolean; permissionOptions: UserPermissionOption[]; permissionsUnavailable: boolean }>()
 const emit = defineEmits(['close', 'success']); const { t } = useI18n()
 const appStore = useAppStore()
 
 const form = reactive({ email: '', password: '', username: '', notes: '', role: 'user' as 'user' | 'admin', balance: '', concurrency: 1, rpm_limit: 0 })
+const permissions = ref<string[]>([])
 
 const stepUp = useStepUp()
 const loading = ref(false)
@@ -93,10 +96,11 @@ const submit = async () => {
   try {
     const { balance: rawBalance, ...rest } = { ...form }
     const balance = String(rawBalance).trim()
-    const payload: typeof rest & { balance?: number } = { ...rest }
+    const payload: typeof rest & { balance?: number; permissions?: string[] } = { ...rest }
     if (balance !== '') {
       payload.balance = Number(balance)
     }
+    if (permissions.value.length) payload.permissions = [...permissions.value]
     // 创建管理员属敏感操作：后端返回 STEP_UP_REQUIRED 时弹 TOTP 验证并重试
     await stepUp.run(() => adminAPI.users.create(payload))
     appStore.showSuccess(t('admin.users.userCreated'))
@@ -116,7 +120,11 @@ const submit = async () => {
   } finally { loading.value = false }
 }
 
-watch(() => props.show, (v) => { if(v) Object.assign(form, { email: '', password: '', username: '', notes: '', role: 'user', balance: '', concurrency: 1, rpm_limit: 0 }) })
+watch(() => props.show, (v) => {
+  if (!v) return
+  Object.assign(form, { email: '', password: '', username: '', notes: '', role: 'user', balance: '', concurrency: 1, rpm_limit: 0 })
+  permissions.value = []
+})
 
 const generateRandomPassword = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*'

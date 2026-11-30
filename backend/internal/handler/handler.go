@@ -75,6 +75,7 @@ type Handlers struct {
 	AvailableChannel  *AvailableChannelHandler
 	ModelPlaza        *ModelPlazaHandler
 	ModelPlazaMonitor *ModelPlazaMonitorHandler
+	ClaudePool        *ClaudePoolHandler
 	AsyncImage        *AsyncImageHandler
 	BatchImage        *BatchImageHandler
 	VideoAsset        *VideoAssetHandler

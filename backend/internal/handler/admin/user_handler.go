@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ type CreateUserRequest struct {
 	Username             string   `json:"username"`
 	Notes                string   `json:"notes"`
 	Role                 string   `json:"role" binding:"omitempty,oneof=admin user"`
+	Permissions          []string `json:"permissions"`
 	Balance              *float64 `json:"balance"`
 	Concurrency          int      `json:"concurrency"`
 	RPMLimit             int      `json:"rpm_limit"`
@@ -75,17 +77,18 @@ type CreateUserRequest struct {
 // UpdateUserRequest represents admin update user request
 // 使用指针类型来区分"未提供"和"设置为0"
 type UpdateUserRequest struct {
-	Email                string   `json:"email" binding:"omitempty,email"`
-	Password             string   `json:"password" binding:"omitempty,min=6"`
-	Username             *string  `json:"username"`
-	Notes                *string  `json:"notes"`
-	Role                 string   `json:"role" binding:"omitempty,oneof=admin user"`
-	Balance              *float64 `json:"balance"`
-	Concurrency          *int     `json:"concurrency"`
-	RPMLimit             *int     `json:"rpm_limit"`
-	Status               string   `json:"status" binding:"omitempty,oneof=active disabled"`
-	AllowedGroups        *[]int64 `json:"allowed_groups"`
-	RestrictPublicGroups *bool    `json:"restrict_public_groups"`
+	Email                string    `json:"email" binding:"omitempty,email"`
+	Password             string    `json:"password" binding:"omitempty,min=6"`
+	Username             *string   `json:"username"`
+	Notes                *string   `json:"notes"`
+	Role                 string    `json:"role" binding:"omitempty,oneof=admin user"`
+	Permissions          *[]string `json:"permissions"`
+	Balance              *float64  `json:"balance"`
+	Concurrency          *int      `json:"concurrency"`
+	RPMLimit             *int      `json:"rpm_limit"`
+	Status               string    `json:"status" binding:"omitempty,oneof=active disabled"`
+	AllowedGroups        *[]int64  `json:"allowed_groups"`
+	RestrictPublicGroups *bool     `json:"restrict_public_groups"`
 	// GroupRates 用户专属分组倍率配置
 	// map[groupID]*rate，nil 表示删除该分组的专属倍率
 	GroupRates map[int64]*float64 `json:"group_rates"`
@@ -123,6 +126,7 @@ type BindUserAuthIdentityChannelRequest struct {
 //   - attr[{id}]: filter by custom attribute value, e.g. attr[1]=company
 //   - group_name: fuzzy filter by allowed group name
 //   - api_key_group_id: filter by the exact group bound to the user's API keys
+//   - permission: filter by a persisted permission code
 func (h *UserHandler) List(c *gin.Context) {
 	page, pageSize := response.ParsePagination(c)
 
@@ -138,6 +142,7 @@ func (h *UserHandler) List(c *gin.Context) {
 		Role:       c.Query("role"),
 		Search:     search,
 		GroupName:  strings.TrimSpace(c.Query("group_name")),
+		Permission: c.Query("permission"),
 		Attributes: parseAttributeFilters(c),
 	}
 	if raw := strings.TrimSpace(c.Query("api_key_group_id")); raw != "" {
@@ -153,6 +158,10 @@ func (h *UserHandler) List(c *gin.Context) {
 	}
 	principal := adminaccess.RestrictedFromContext(c.Request.Context())
 	if principal != nil {
+		if filters.Permission != "" {
+			response.ErrorWithDetails(c, http.StatusForbidden, "Permission filter is unavailable to restricted keys", "PERMISSION_DENIED", nil)
+			return
+		}
 		includeSubscriptions := false
 		filters.IncludeSubscriptions = &includeSubscriptions
 	}
@@ -306,6 +315,7 @@ func (h *UserHandler) Create(c *gin.Context) {
 		Username:             req.Username,
 		Notes:                req.Notes,
 		Role:                 req.Role,
+		Permissions:          req.Permissions,
 		Balance:              req.Balance,
 		Concurrency:          req.Concurrency,
 		RPMLimit:             req.RPMLimit,
@@ -365,6 +375,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 		Username:             req.Username,
 		Notes:                req.Notes,
 		Role:                 req.Role,
+		Permissions:          req.Permissions,
 		Balance:              req.Balance,
 		Concurrency:          req.Concurrency,
 		RPMLimit:             req.RPMLimit,

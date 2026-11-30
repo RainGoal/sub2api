@@ -18,6 +18,7 @@ func UserFromServiceShallow(u *service.User) *User {
 		Email:                      u.Email,
 		Username:                   u.Username,
 		Role:                       u.Role,
+		Permissions:                []string{},
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,
@@ -68,6 +69,7 @@ func UserFromServiceAdmin(u *service.User) *AdminUser {
 	if base == nil {
 		return nil
 	}
+	base.Permissions = append([]string{}, u.Permissions...)
 	return &AdminUser{
 		User:                 *base,
 		Notes:                u.Notes,

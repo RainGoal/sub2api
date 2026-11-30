@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -80,6 +81,24 @@ func (r *settingRepository) Set(ctx context.Context, key, value string) error {
 		OnConflictColumns(setting.FieldKey).
 		UpdateNewValues().
 		Exec(ctx)
+}
+
+// CompareAndSwapClaudePoolSettings preserves concurrent key rotations when a
+// settings update reuses the stored ciphertext.
+func (r *settingRepository) CompareAndSwapClaudePoolSettings(ctx context.Context, expected *string, value string) (bool, error) {
+	const key = service.SettingKeyClaudePoolSettings
+	if expected == nil {
+		err := r.client.Setting.Create().SetKey(key).SetValue(value).
+			OnConflictColumns(setting.FieldKey).DoNothing().Exec(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	n, err := r.client.Setting.Update().
+		Where(setting.KeyEQ(key), setting.ValueEQ(*expected)).
+		SetValue(value).Save(ctx)
+	return n == 1, err
 }
 
 // ReplaceExistingAdminAPIKey 原子轮换仍存在的旧版管理员密钥。

@@ -11,6 +11,7 @@ import upstreamBalances from './upstreamBalances'
 import requestAudit from './requestAudit'
 import videoTasks from './videoTasks'
 import videoTaskReviews from './videoTaskReviews'
+import claudePool from './claudePool'
 
 export default {
   ...overview,
@@ -26,4 +27,5 @@ export default {
   ...requestAudit,
   ...videoTasks,
   ...videoTaskReviews,
+  ...claudePool,
 }

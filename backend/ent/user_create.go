@@ -102,6 +102,12 @@ func (_c *UserCreate) SetNillableRole(v *string) *UserCreate {
 	return _c
 }
 
+// SetPermissions sets the "permissions" field.
+func (_c *UserCreate) SetPermissions(v []string) *UserCreate {
+	_c.mutation.SetPermissions(v)
+	return _c
+}
+
 // SetBalance sets the "balance" field.
 func (_c *UserCreate) SetBalance(v float64) *UserCreate {
 	_c.mutation.SetBalance(v)
@@ -618,6 +624,13 @@ func (_c *UserCreate) defaults() error {
 		v := user.DefaultRole
 		_c.mutation.SetRole(v)
 	}
+	if _, ok := _c.mutation.Permissions(); !ok {
+		if user.DefaultPermissions == nil {
+			return fmt.Errorf("ent: uninitialized user.DefaultPermissions (forgotten import ent/runtime?)")
+		}
+		v := user.DefaultPermissions()
+		_c.mutation.SetPermissions(v)
+	}
 	if _, ok := _c.mutation.Balance(); !ok {
 		v := user.DefaultBalance
 		_c.mutation.SetBalance(v)
@@ -708,6 +721,9 @@ func (_c *UserCreate) check() error {
 		if err := user.RoleValidator(v); err != nil {
 			return &ValidationError{Name: "role", err: fmt.Errorf(`ent: validator failed for field "User.role": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.Permissions(); !ok {
+		return &ValidationError{Name: "permissions", err: errors.New(`ent: missing required field "User.permissions"`)}
 	}
 	if _, ok := _c.mutation.Balance(); !ok {
 		return &ValidationError{Name: "balance", err: errors.New(`ent: missing required field "User.balance"`)}
@@ -816,6 +832,10 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Role(); ok {
 		_spec.SetField(user.FieldRole, field.TypeString, value)
 		_node.Role = value
+	}
+	if value, ok := _c.mutation.Permissions(); ok {
+		_spec.SetField(user.FieldPermissions, field.TypeJSON, value)
+		_node.Permissions = value
 	}
 	if value, ok := _c.mutation.Balance(); ok {
 		_spec.SetField(user.FieldBalance, field.TypeFloat64, value)
@@ -1220,6 +1240,18 @@ func (u *UserUpsert) SetRole(v string) *UserUpsert {
 // UpdateRole sets the "role" field to the value that was provided on create.
 func (u *UserUpsert) UpdateRole() *UserUpsert {
 	u.SetExcluded(user.FieldRole)
+	return u
+}
+
+// SetPermissions sets the "permissions" field.
+func (u *UserUpsert) SetPermissions(v []string) *UserUpsert {
+	u.Set(user.FieldPermissions, v)
+	return u
+}
+
+// UpdatePermissions sets the "permissions" field to the value that was provided on create.
+func (u *UserUpsert) UpdatePermissions() *UserUpsert {
+	u.SetExcluded(user.FieldPermissions)
 	return u
 }
 
@@ -1636,6 +1668,20 @@ func (u *UserUpsertOne) SetRole(v string) *UserUpsertOne {
 func (u *UserUpsertOne) UpdateRole() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateRole()
+	})
+}
+
+// SetPermissions sets the "permissions" field.
+func (u *UserUpsertOne) SetPermissions(v []string) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPermissions(v)
+	})
+}
+
+// UpdatePermissions sets the "permissions" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdatePermissions() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePermissions()
 	})
 }
 
@@ -2267,6 +2313,20 @@ func (u *UserUpsertBulk) SetRole(v string) *UserUpsertBulk {
 func (u *UserUpsertBulk) UpdateRole() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateRole()
+	})
+}
+
+// SetPermissions sets the "permissions" field.
+func (u *UserUpsertBulk) SetPermissions(v []string) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPermissions(v)
+	})
+}
+
+// UpdatePermissions sets the "permissions" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdatePermissions() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePermissions()
 	})
 }
 

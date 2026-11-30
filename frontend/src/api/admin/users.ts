@@ -56,6 +56,17 @@ export interface BatchUpdateUserLimitsResponse {
   affected: number
 }
 
+export interface UserPermissionDefinition {
+  code: string
+  module: string
+  requires: string[]
+}
+
+export async function listPermissions(): Promise<UserPermissionDefinition[]> {
+  const { data } = await apiClient.get<UserPermissionDefinition[]>('/admin/permissions')
+  return data
+}
+
 /**
  * List all users with pagination
  * @param page - Page number (default: 1)
@@ -70,6 +81,7 @@ export async function list(
   filters?: {
     status?: 'active' | 'disabled'
     role?: 'admin' | 'user'
+    permission?: string
     search?: string
     group_name?: string         // fuzzy filter by allowed group name
     api_key_group_id?: number   // filter users by the group their API keys are bound to
@@ -88,6 +100,7 @@ export async function list(
     page_size: pageSize,
     status: filters?.status,
     role: filters?.role,
+    permission: filters?.permission,
     search: filters?.search,
     group_name: filters?.group_name,
     api_key_group_id: filters?.api_key_group_id,
@@ -134,6 +147,7 @@ export async function create(userData: {
   username?: string
   notes?: string
   role?: 'admin' | 'user'
+  permissions?: string[]
   balance?: number
   concurrency?: number
   rpm_limit?: number
@@ -432,6 +446,7 @@ export async function resetPlatformQuotaWindow(
 
 export const usersAPI = {
   list,
+  listPermissions,
   getById,
   create,
   update,

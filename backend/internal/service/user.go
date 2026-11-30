@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -18,6 +19,7 @@ type User struct {
 	AvatarSHA256   string
 	PasswordHash   string
 	Role           string
+	Permissions    []string
 	Balance        float64
 	FrozenBalance  float64
 	Concurrency    int
@@ -73,6 +75,10 @@ type User struct {
 
 func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
+}
+
+func (u *User) HasPermission(code string) bool {
+	return u != nil && slices.Contains(u.Permissions, code)
 }
 
 func (u *User) IsActive() bool {

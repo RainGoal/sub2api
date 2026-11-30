@@ -72,6 +72,15 @@
               />
             </div>
 
+            <div v-if="visibleFilters.has('permission') && permissionOptions.length" class="w-full sm:w-48">
+              <Select
+                v-model="filters.permission"
+                :options="permissionFilterOptions"
+                :aria-label="t('admin.userPermissions.filter')"
+                @change="applyFilter"
+              />
+            </div>
+
             <!-- Dynamic Attribute Filters -->
             <template v-for="(value, attrId) in activeAttributeFilters" :key="attrId">
               <div
@@ -290,7 +299,7 @@
           @sort="handleSort"
           @update:selected-keys="handleSelectedKeysUpdate"
         >
-          <template #cell-email="{ value }">
+          <template #cell-email="{ value, row }">
             <div class="flex items-center gap-2">
               <div
                 class="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
@@ -299,7 +308,17 @@
                   {{ value.charAt(0).toUpperCase() }}
                 </span>
               </div>
-              <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <div>
+                <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <div v-if="row.permissions?.length" class="mt-1 flex flex-wrap gap-1">
+                  <span
+                    v-for="badge in permissionBadges(row.permissions)"
+                    :key="badge.label"
+                    class="badge badge-gray"
+                    :title="badge.title"
+                  >{{ badge.label }}</span>
+                </div>
+              </div>
             </div>
           </template>
 
@@ -768,8 +787,21 @@
       @confirm="confirmBulkDelete"
       @cancel="bulkDeleteIds = []"
     />
-    <UserCreateModal :show="showCreateModal" @close="showCreateModal = false" @success="loadUsers" />
-    <UserEditModal :show="showEditModal" :user="editingUser" @close="closeEditModal" @success="loadUsers" />
+    <UserCreateModal
+      :show="showCreateModal"
+      :permission-options="permissionOptions"
+      :permissions-unavailable="permissionsUnavailable"
+      @close="showCreateModal = false"
+      @success="loadUsers"
+    />
+    <UserEditModal
+      :show="showEditModal"
+      :user="editingUser"
+      :permission-options="permissionOptions"
+      :permissions-unavailable="permissionsUnavailable"
+      @close="closeEditModal"
+      @success="loadUsers"
+    />
     <BulkEditUserModal
       :show="showBulkEditModal"
       :selected-ids="selectedIds"
@@ -800,11 +832,11 @@ import { useTableSelection } from '@/composables/useTableSelection'
 import { formatDateTime } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 import { adminAPI } from '@/api/admin'
 import type { AdminUser, AdminGroup, UserAttributeDefinition } from '@/types'
 import type { BatchUserUsageStats } from '@/api/admin/dashboard'
-import type { PlatformQuotaItem } from '@/api/admin/users'
+import type { PlatformQuotaItem, UserPermissionDefinition } from '@/api/admin/users'
 import type { Column } from '@/components/common/types'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -823,6 +855,7 @@ import PlatformCostCell from '@/components/user/PlatformCostCell.vue'
 import UserPlatformQuotaCell from '@/components/user/UserPlatformQuotaCell.vue'
 import UserCreateModal from '@/components/admin/user/UserCreateModal.vue'
 import UserEditModal from '@/components/admin/user/UserEditModal.vue'
+import type { UserPermissionOption } from '@/components/admin/user/UserPermissionFields.vue'
 import BulkEditUserModal from '@/components/admin/user/BulkEditUserModal.vue'
 import UserPlatformQuotaModal from '@/components/admin/user/UserPlatformQuotaModal.vue'
 import UserApiKeysModal from '@/components/admin/user/UserApiKeysModal.vue'
@@ -1130,13 +1163,53 @@ const filters = reactive({
   role: '',
   status: '',
   group: '',  // group name for fuzzy match, '' = all
-  apiKeyGroup: null as number | null  // group id bound to the user's API keys, null = all
+  apiKeyGroup: null as number | null, // group id bound to the user's API keys, null = all
+  permission: ''
 })
 const activeAttributeFilters = reactive<Record<number, string>>({})
+const permissionDefinitions = ref<UserPermissionDefinition[]>([])
+const permissionsUnavailable = ref(false)
+
+function permissionLabel(code: string): string {
+  const key = 'admin.userPermissions.codes.' + code.replace(':', '.')
+  return te(key) ? t(key) : code
+}
+
+const permissionOptions = computed<UserPermissionOption[]>(() => permissionDefinitions.value.map(permission => {
+  const moduleKey = 'admin.userPermissions.modules.' + permission.module
+  const hintKey = 'admin.userPermissions.sensitive.' + permission.code.replace(':', '.')
+  return {
+    ...permission,
+    label: permissionLabel(permission.code),
+    moduleLabel: te(moduleKey) ? t(moduleKey) : permission.module,
+    sensitiveHint: te(hintKey) ? t(hintKey) : undefined
+  }
+}))
+const permissionFilterOptions = computed(() => [
+  { value: '', label: t('admin.userPermissions.all') },
+  ...permissionOptions.value.map(({ code, label }) => ({ value: code, label }))
+])
+
+function permissionBadges(codes: string[]) {
+  const poolCodes = codes.filter(code => code.startsWith('claude_pool:'))
+  const otherCodes = codes.filter(code => !code.startsWith('claude_pool:'))
+  return [
+    { label: t('admin.userPermissions.modules.claude_pool'), codes: poolCodes },
+    { label: t('admin.userPermissions.other'), codes: otherCodes }
+  ].filter(badge => badge.codes.length).map(badge => ({ label: badge.label, title: badge.codes.map(permissionLabel).join(', ') }))
+}
+
+async function loadPermissionDefinitions() {
+  try {
+    permissionDefinitions.value = await adminAPI.users.listPermissions()
+  } catch {
+    permissionsUnavailable.value = true
+  }
+}
 
 // Visible filters tracking (which filters are shown in the UI)
 // Keys: 'role', 'status', 'attr_${id}'
-const visibleFilters = reactive<Set<string>>(new Set())
+const visibleFilters = reactive<Set<string>>(new Set(['permission']))
 
 // Dropdown states
 const showFilterDropdown = ref(false)
@@ -1160,7 +1233,8 @@ const builtInFilters = computed(() => [
   { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
   { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
   { key: 'group', name: t('admin.users.authorizedGroupFilter'), type: 'select' as const },
-  { key: 'apiKeyGroup', name: t('admin.users.apiKeyGroupFilter'), type: 'select' as const }
+  { key: 'apiKeyGroup', name: t('admin.users.apiKeyGroupFilter'), type: 'select' as const },
+  ...(permissionOptions.value.length ? [{ key: 'permission', name: t('admin.userPermissions.filter'), type: 'select' as const }] : [])
 ])
 
 // Load saved filters from localStorage
@@ -1170,6 +1244,7 @@ const loadSavedFilters = () => {
     const savedVisible = localStorage.getItem(VISIBLE_FILTERS_KEY)
     if (savedVisible) {
       const parsed = JSON.parse(savedVisible) as string[]
+      visibleFilters.clear()
       parsed.forEach(key => visibleFilters.add(key))
     }
     // Load filter values
@@ -1180,6 +1255,7 @@ const loadSavedFilters = () => {
       if (parsed.status) filters.status = parsed.status
       if (parsed.group) filters.group = parsed.group
       if (typeof parsed.apiKeyGroup === 'number') filters.apiKeyGroup = parsed.apiKeyGroup
+      if (typeof parsed.permission === 'string') filters.permission = parsed.permission
       if (parsed.attributes) {
         Object.assign(activeAttributeFilters, parsed.attributes)
       }
@@ -1200,6 +1276,7 @@ const saveFiltersToStorage = () => {
       status: filters.status,
       group: filters.group,
       apiKeyGroup: filters.apiKeyGroup,
+      permission: filters.permission,
       attributes: activeAttributeFilters
     }
     localStorage.setItem(FILTER_VALUES_KEY, JSON.stringify(values))
@@ -1606,6 +1683,7 @@ const loadUsers = async () => {
         search: searchQuery.value || undefined,
         group_name: filters.group || undefined,
         api_key_group_id: filters.apiKeyGroup ?? undefined,
+        permission: filters.permission || undefined,
         attributes: Object.keys(attrFilters).length > 0 ? attrFilters : undefined,
         // 始终请求 subscriptions：列隐藏时仍需用于 UserPlatformQuotaModal 的 active-subscription 警示 banner
         include_subscriptions: true,
@@ -1697,6 +1775,7 @@ const toggleBuiltInFilter = (key: string) => {
     if (key === 'status') filters.status = ''
     if (key === 'group') filters.group = ''
     if (key === 'apiKeyGroup') filters.apiKeyGroup = null
+    if (key === 'permission') filters.permission = ''
   } else {
     visibleFilters.add(key)
     if (key === 'group') loadAllGroups()
@@ -1889,6 +1968,7 @@ const handleScroll = () => {
 }
 
 onMounted(async () => {
+  void loadPermissionDefinitions()
   await loadAttributeDefinitions()
   loadSavedFilters()
   loadSavedColumns()

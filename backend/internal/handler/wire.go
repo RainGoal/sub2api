@@ -218,10 +218,15 @@ func ProvideHandlers(
 	videoAssetHandler *VideoAssetHandler,
 	studioHandler *StudioHandler,
 	salesHandler *SalesHandler,
+	claudePoolHandler *ClaudePoolHandler,
+	claudePool *service.ClaudePoolService,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
+	authHandler.claudePool = claudePool
+	userHandler.claudePool = claudePool
+	passkeyHandler.claudePool = claudePool
 	return &Handlers{
 		Auth:              authHandler,
 		User:              userHandler,
@@ -246,6 +251,7 @@ func ProvideHandlers(
 		AvailableChannel:  availableChannelHandler,
 		ModelPlaza:        modelPlazaHandler,
 		ModelPlazaMonitor: modelPlazaMonitorHandler,
+		ClaudePool:        claudePoolHandler,
 		AsyncImage:        asyncImageHandler,
 		BatchImage:        batchImageHandler,
 		VideoAsset:        videoAssetHandler,
@@ -278,6 +284,7 @@ var ProviderSet = wire.NewSet(
 	NewAvailableChannelHandler,
 	NewModelPlazaHandler,
 	NewModelPlazaMonitorHandler,
+	NewClaudePoolHandler,
 	NewAsyncImageHandler,
 	ProvideBatchImageHandler,
 	NewVideoAssetHandler,

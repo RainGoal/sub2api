@@ -102,6 +102,7 @@ func jwtAuth(
 			Concurrency: user.Concurrency,
 		})
 		c.Set(string(ContextKeyUserRole), user.Role)
+		c.Set(authenticatedUserKey, user)
 		c.Set(ContextKeyAuthEmail, user.Email)
 		c.Set(ContextKeySessionID, claims.SessionID)
 		if activityToucher != nil {

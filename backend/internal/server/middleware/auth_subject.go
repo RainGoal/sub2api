@@ -1,6 +1,18 @@
 package middleware
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+const authenticatedUserKey = "authenticated_db_user"
+
+// GetAuthenticatedUser returns the current database user loaded by JWT authentication.
+func GetAuthenticatedUser(c *gin.Context) *service.User {
+	value, _ := c.Get(authenticatedUserKey)
+	user, _ := value.(*service.User)
+	return user
+}
 
 // AuthSubject is the minimal authenticated identity stored in gin context.
 // Decision: {UserID int64, Concurrency int}

@@ -85,6 +85,7 @@ export interface User {
   oidc_bound?: boolean
   wechat_bound?: boolean
   role: 'admin' | 'user' // User role for authorization
+  permissions: string[] // Effective permissions in authenticated user responses
   balance: number // User balance for API usage
   frozen_balance?: number // Balance currently held by async batch jobs
   concurrency: number // Allowed concurrent requests
@@ -102,6 +103,7 @@ export interface User {
 }
 
 export interface AdminUser extends User {
+  permissions: string[] // Persisted grants in admin responses
   // 管理员备注（普通用户接口不返回）
   notes: string
   last_used_at?: string | null
@@ -2185,6 +2187,7 @@ export interface UpdateUserRequest {
   username?: string
   notes?: string
   role?: 'admin' | 'user'
+  permissions?: string[]
   balance?: number
   concurrency?: number
   rpm_limit?: number

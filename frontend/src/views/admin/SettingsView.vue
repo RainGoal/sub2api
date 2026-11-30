@@ -7348,6 +7348,8 @@
           </div>
         </div>
 
+        <ClaudePoolSettingsCard :active="activeTab === 'features'" />
+
         <div class="card">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
@@ -9007,6 +9009,7 @@ import BackupSettings from "@/views/admin/BackupView.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import CommunityContactSettings from "@/views/admin/settings/CommunityContactSettings.vue";
 import ModelPlazaMonitorSettings from "@/components/admin/settings/ModelPlazaMonitorSettings.vue";
+import ClaudePoolSettingsCard from "@/components/admin/settings/ClaudePoolSettingsCard.vue";
 import OpenAICollaborationSettings from "@/components/admin/settings/OpenAICollaborationSettings.vue";
 import {
   normalizeCommunityContact,

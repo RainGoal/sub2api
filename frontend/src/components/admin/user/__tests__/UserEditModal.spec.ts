@@ -34,10 +34,12 @@ vi.mock('vue-i18n', async (importOriginal) => ({
   })
 }))
 
-const mountModal = (concurrency: number) => mount(UserEditModal, {
+const mountModal = (concurrency: number, permissions: string[] = []) => mount(UserEditModal, {
   props: {
     show: true,
-    user: { id: 7, email: 'user@example.test', username: 'user', notes: '', role: 'user', concurrency, rpm_limit: 0 } as never
+    user: { id: 7, email: 'user@example.test', username: 'user', notes: '', role: 'user', concurrency, rpm_limit: 0, permissions } as never,
+    permissionOptions: [{ code: 'claude_pool:nodes', module: 'claude_pool', requires: [], label: 'Nodes', moduleLabel: 'Claude Pool' }],
+    permissionsUnavailable: false
   },
   global: {
     stubs: {
@@ -86,5 +88,19 @@ describe('UserEditModal concurrency', () => {
 
     expect(showError).toHaveBeenCalledWith('admin.users.concurrencyNonNegative')
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it('preserves untouched permissions and sends an empty array when the last grant is removed', async () => {
+    const wrapper = mountModal(1, ['claude_pool:nodes'])
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(update.mock.lastCall?.[1]).not.toHaveProperty('permissions')
+
+    await wrapper.get('input[value="claude_pool:nodes"]').setValue(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(update.mock.lastCall?.[1]).toHaveProperty('permissions', [])
   })
 })
