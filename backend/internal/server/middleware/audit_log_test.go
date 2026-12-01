@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,52 @@ func TestDeriveAuditAction(t *testing.T) {
 			t.Fatalf("deriveAuditAction(%q, %q) = %q, want %q", tc.method, tc.path, got, tc.want)
 		}
 	}
+}
+
+func TestInvoiceAuditRetainsActionsWithoutPrivateBodies(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repository := &auditCaptureRepository{}
+	auditService := service.NewAuditLogService(repository, nil)
+	auditService.Start()
+	defer auditService.Stop()
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAuditLogMiddleware(auditService)))
+
+	const body = `{"secret_access_key":"storage-secret","external_url":"https://example.com/private","tax_id":"123456789012345"}`
+	handler := func(c *gin.Context) {
+		c.Set(string(ContextKeyUser), AuthSubject{UserID: 77})
+		if c.Request.Method == http.MethodPost {
+			var payload map[string]string
+			require.NoError(t, c.ShouldBindJSON(&payload))
+			require.Equal(t, "storage-secret", payload["secret_access_key"])
+		}
+		c.Status(http.StatusOK)
+	}
+	router.POST("/api/v1/admin/invoices/applications/:id/issue", handler)
+	router.GET("/api/v1/invoices/applications/:id/download", handler)
+	router.GET("/api/v1/admin/invoices/applications", handler)
+	router.GET("/api/v1/admin/invoices/applications/:id/download", handler)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/invoices/applications/31/issue", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(httptest.NewRecorder(), req)
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/invoices/applications/31/download", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/invoices/applications?user_email=user%40example.com&title_keyword=private", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/invoices/applications/31/download", nil))
+	auditService.Stop()
+
+	require.Len(t, repository.logs, 4)
+	entry := repository.logs[0]
+	require.Equal(t, "admin.invoices.applications.issue.create", entry.Action)
+	require.Equal(t, "<invoice body omitted>", entry.RequestBody)
+	require.Equal(t, int64(77), *entry.ActorUserID)
+	params, ok := entry.Extra["params"].(map[string]string)
+	require.True(t, ok)
+	require.Equal(t, "31", params["id"])
+	require.Equal(t, "invoices.applications.download", repository.logs[1].Action)
+	require.Empty(t, repository.logs[1].RequestBody)
+	require.Equal(t, "admin.invoices.applications.list", repository.logs[2].Action)
+	require.Empty(t, repository.logs[2].Extra)
+	require.Equal(t, "admin.invoices.applications.download", repository.logs[3].Action)
 }
 
 func TestDeviceBanMutationsRecordStableActionsAndSafeDetails(t *testing.T) {

@@ -60,6 +60,7 @@ type WeChatPaymentResumeClaims struct {
 	PaymentType string `json:"pt,omitempty"`
 	Amount      string `json:"amt,omitempty"`
 	OrderType   string `json:"ot,omitempty"`
+	InvoiceType string `json:"it,omitempty"`
 	PlanID      int64  `json:"pid,omitempty"`
 	RedirectTo  string `json:"rd,omitempty"`
 	Scope       string `json:"scp,omitempty"`
@@ -196,7 +197,7 @@ func (lb *visibleMethodLoadBalancer) GetInstanceConfig(ctx context.Context, inst
 
 func (lb *visibleMethodLoadBalancer) SelectInstance(ctx context.Context, providerKey string, paymentType payment.PaymentType, strategy payment.Strategy, orderAmount float64) (*payment.InstanceSelection, error) {
 	visibleMethod := NormalizeVisibleMethod(paymentType)
-	if providerKey != "" || (visibleMethod != payment.TypeAlipay && visibleMethod != payment.TypeWxpay) {
+	if providerKey != "" || payment.HasAllowedInstanceFilter(ctx) || (visibleMethod != payment.TypeAlipay && visibleMethod != payment.TypeWxpay) {
 		return lb.inner.SelectInstance(ctx, providerKey, paymentType, strategy, orderAmount)
 	}
 

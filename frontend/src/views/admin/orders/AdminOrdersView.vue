@@ -112,6 +112,7 @@
     </BaseDialog>
 
     <AdminRefundDialog :show="showRefundDialog" :order="selectedOrder" :submitting="refundSubmitting" :require-force="refundRequireForce" :warning="refundWarning" @confirm="handleRefund" @cancel="closeRefundDialog" />
+    <InvoiceRefundBlockedDialog :block="invoiceRefundBlock" @close="invoiceRefundBlock = null" />
   </AppLayout>
 </template>
 
@@ -132,6 +133,8 @@ import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { currencySymbol } from '@/components/payment/currency'
+import InvoiceRefundBlockedDialog from '@/components/admin/invoices/InvoiceRefundBlockedDialog.vue'
+import { parseInvoiceRefundBlock, type InvoiceRefundBlock } from '@/components/admin/invoices/invoiceErrors'
 
 interface AuditLog {
   id: number
@@ -157,6 +160,7 @@ const refundRequireForce = ref(false)
 const refundWarning = ref('')
 const refundQueryingIds = ref(new Set<number>())
 const orderAuditLogs = ref<AuditLog[]>([])
+const invoiceRefundBlock = ref<InvoiceRefundBlock | null>(null)
 const creditedAmountSymbol = currencySymbol('USD')
 
 function paymentAmountSymbol(order: PaymentOrder | null | undefined): string {
@@ -280,7 +284,16 @@ async function handleRefund(data: { amount: number; reason: string; deduct_balan
       return
     }
     appStore.showError(res.data.warning || t('common.error'))
-  } catch (err: unknown) { appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error'))) }
+  } catch (err: unknown) {
+    // An active or issued invoice holds the order; point the admin to that application.
+    const block = parseInvoiceRefundBlock(err)
+    if (block) {
+      closeRefundDialog()
+      invoiceRefundBlock.value = block
+      return
+    }
+    appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
+  }
   finally { refundSubmitting.value = false }
 }
 

@@ -16,13 +16,11 @@ import (
 // instances and returns limits for each, plus the global widest range.
 // Stripe sub-types (card, link) are aggregated under "stripe".
 func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLimitsResponse, error) {
-	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Where(paymentproviderinstance.EnabledEQ(true)).All(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("query provider instances: %w", err)
-	}
-	typeInstances := pcGroupByPaymentType(instances)
-	typeInstances = s.pcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)
+	ordinary, _, err := s.checkoutMethodLimits(ctx, false)
+	return ordinary, err
+}
+
+func (s *PaymentConfigService) aggregateAvailableMethodLimits(typeInstances map[string][]*dbent.PaymentProviderInstance) *MethodLimitsResponse {
 	resp := &MethodLimitsResponse{
 		Methods: make(map[string]MethodLimits, len(typeInstances)),
 	}
@@ -37,7 +35,7 @@ func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*M
 		resp.Methods[ml.PaymentType] = ml
 	}
 	resp.GlobalMin, resp.GlobalMax = pcComputeGlobalRange(resp.Methods)
-	return resp, nil
+	return resp
 }
 
 func (s *PaymentConfigService) pcApplyEnabledVisibleMethodInstances(ctx context.Context, typeInstances map[string][]*dbent.PaymentProviderInstance, instances []*dbent.PaymentProviderInstance) map[string][]*dbent.PaymentProviderInstance {
@@ -82,6 +80,7 @@ func (s *PaymentConfigService) GetMethodLimits(ctx context.Context, types []stri
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
+	instances = payment.FilterInstancesByContext(ctx, instances)
 	result := make([]MethodLimits, 0, len(types))
 	for _, pt := range types {
 		var matching []*dbent.PaymentProviderInstance
@@ -113,6 +112,7 @@ func (s *PaymentConfigService) ValidateMethodCurrencyConsistency(ctx context.Con
 	if err != nil {
 		return "", fmt.Errorf("query provider instances: %w", err)
 	}
+	instances = payment.FilterInstancesByContext(ctx, instances)
 
 	typeInstances := pcGroupByPaymentType(instances)
 	typeInstances = s.pcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)

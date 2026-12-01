@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -35,9 +36,10 @@ const (
 )
 
 var (
-	integrationDB        *sql.DB
-	integrationEntClient *dbent.Client
-	integrationRedis     *redisclient.Client
+	integrationDB          *sql.DB
+	integrationEntClient   *dbent.Client
+	integrationRedis       *redisclient.Client
+	integrationPostgresDSN string
 
 	redisNamespaceSeq uint64
 )
@@ -48,6 +50,15 @@ func TestMain(m *testing.M) {
 	if err := timezone.Init("UTC"); err != nil {
 		log.Printf("failed to init timezone: %v", err)
 		os.Exit(1)
+	}
+	if dsn := strings.TrimSpace(os.Getenv("SUB2API_INVOICE_TEST_DSN")); dsn != "" {
+		flag.Parse()
+		if flag.Lookup("test.run").Value.String() != "^TestPaymentInvoicePostgresLifecycle$" {
+			log.Print("SUB2API_INVOICE_TEST_DSN requires -run '^TestPaymentInvoicePostgresLifecycle$'; the full suite requires Docker")
+			os.Exit(1)
+		}
+		integrationPostgresDSN = dsn
+		os.Exit(m.Run())
 	}
 
 	if !dockerIsAvailable(ctx) {
@@ -90,6 +101,7 @@ func TestMain(m *testing.M) {
 		log.Printf("failed to get postgres dsn: %v", err)
 		os.Exit(1)
 	}
+	integrationPostgresDSN = dsn
 
 	integrationDB, err = openSQLWithRetry(ctx, dsn, 30*time.Second)
 	if err != nil {

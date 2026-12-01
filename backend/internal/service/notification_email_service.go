@@ -27,6 +27,8 @@ const (
 	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"
 	NotificationEmailEventBalanceLow                  = "balance.low"
 	NotificationEmailEventBalanceRechargeSuccess      = "balance.recharge_success"
+	NotificationEmailEventInvoiceIssued               = "invoice.issued"
+	NotificationEmailEventInvoiceRevisionRequired     = "invoice.revision_required"
 	NotificationEmailEventAccountQuotaAlert           = "account.quota_alert"
 	NotificationEmailEventContentModerationViolation  = "content_moderation.violation_notice"
 	NotificationEmailEventContentModerationDisabled   = "content_moderation.account_disabled"
@@ -517,6 +519,7 @@ func (s *NotificationEmailService) sampleVariables(ctx context.Context, event, l
 	for key, value := range notificationEmailSampleVariables(locale) {
 		variables[key] = value
 	}
+	fillInvoiceEmailSampleVariables(event, locale, variables)
 	variables["site_name"] = s.siteName(ctx)
 	if variables["unsubscribe_url"] == "" && info.Optional {
 		variables["unsubscribe_url"] = "https://example.com/unsubscribe"
@@ -1028,6 +1031,8 @@ var notificationEmailEventOrder = []string{
 	NotificationEmailEventSubscriptionExpiryReminder,
 	NotificationEmailEventBalanceLow,
 	NotificationEmailEventBalanceRechargeSuccess,
+	NotificationEmailEventInvoiceIssued,
+	NotificationEmailEventInvoiceRevisionRequired,
 	NotificationEmailEventAccountQuotaAlert,
 	NotificationEmailEventContentModerationViolation,
 	NotificationEmailEventContentModerationDisabled,
@@ -1037,6 +1042,20 @@ var notificationEmailEventOrder = []string{
 }
 
 var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
+	NotificationEmailEventInvoiceIssued: {
+		Event:        NotificationEmailEventInvoiceIssued,
+		Label:        "Invoice issued",
+		Description:  "Sent to the invoice recipient when an application is issued.",
+		Category:     "payment",
+		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "application_no", "title_name", "invoice_amount_cny", "invoice_number", "invoices_url"),
+	},
+	NotificationEmailEventInvoiceRevisionRequired: {
+		Event:        NotificationEmailEventInvoiceRevisionRequired,
+		Label:        "Invoice revision required",
+		Description:  "Sent to the invoice recipient when an application needs changes.",
+		Category:     "payment",
+		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "application_no", "revision_reason", "invoices_url"),
+	},
 	NotificationEmailEventAuthVerifyCode: {
 		Event:        NotificationEmailEventAuthVerifyCode,
 		Label:        "Email verification code",
@@ -1155,6 +1174,8 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 }
 
 var notificationEmailOfficialTemplates = map[string]map[string]notificationEmailOfficialTemplate{
+	NotificationEmailEventInvoiceIssued:           invoiceIssuedEmailTemplates,
+	NotificationEmailEventInvoiceRevisionRequired: invoiceRevisionEmailTemplates,
 	NotificationEmailEventAuthVerifyCode: {
 		notificationEmailDefaultLocale: {
 			Subject: "[{{site_name}}] Email verification code",

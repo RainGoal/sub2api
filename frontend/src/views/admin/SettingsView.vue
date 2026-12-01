@@ -8447,6 +8447,12 @@
             @toggle-type="handleToggleType"
             @reorder="handleReorderProviders"
           />
+
+          <!-- 开票配置：独立组件与独立保存接口，不参与页面底部的整体保存 -->
+          <InvoiceSettingsSection
+            v-if="form.payment_enabled"
+            :active="activeTab === 'payment'"
+          />
         </div>
 
         <div v-show="activeTab === 'email'" class="space-y-6">
@@ -9010,6 +9016,7 @@ import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue"
 import CommunityContactSettings from "@/views/admin/settings/CommunityContactSettings.vue";
 import ModelPlazaMonitorSettings from "@/components/admin/settings/ModelPlazaMonitorSettings.vue";
 import ClaudePoolSettingsCard from "@/components/admin/settings/ClaudePoolSettingsCard.vue";
+import InvoiceSettingsSection from "@/components/admin/invoices/InvoiceSettingsSection.vue";
 import OpenAICollaborationSettings from "@/components/admin/settings/OpenAICollaborationSettings.vue";
 import {
   normalizeCommunityContact,

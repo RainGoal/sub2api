@@ -38,6 +38,7 @@ func TestApplyWeChatPaymentResumeClaims(t *testing.T) {
 		PaymentType: payment.TypeWxpay,
 		Amount:      "12.50",
 		OrderType:   payment.OrderTypeSubscription,
+		InvoiceType: service.InvoiceTypeSpecial,
 		PlanID:      7,
 	})
 	if err != nil {
@@ -55,6 +56,15 @@ func TestApplyWeChatPaymentResumeClaims(t *testing.T) {
 	if req.PlanID != 7 {
 		t.Fatalf("plan_id = %d, want 7", req.PlanID)
 	}
+	require.Equal(t, service.InvoiceTypeSpecial, req.InvoiceType)
+}
+
+func TestApplyWeChatPaymentResumeClaimsRejectsInvoiceTypeMismatch(t *testing.T) {
+	t.Parallel()
+
+	req := CreateOrderRequest{PaymentType: payment.TypeWxpay, InvoiceType: service.InvoiceTypeNormal}
+	claims := &service.WeChatPaymentResumeClaims{OpenID: "openid-123", PaymentType: payment.TypeWxpay, InvoiceType: service.InvoiceTypeSpecial}
+	require.Error(t, applyWeChatPaymentResumeClaims(&req, claims))
 }
 
 func TestApplyWeChatPaymentResumeClaimsRejectsPaymentTypeMismatch(t *testing.T) {

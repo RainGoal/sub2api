@@ -83,7 +83,7 @@ type instanceCandidate struct {
 //  2. Batch-query daily usage (PENDING + PAID + COMPLETED + RECHARGING) for all candidates
 //  3. Filter out instances where: single-min/max violated OR daily remaining < orderAmount
 //  4. Pick from survivors using the configured strategy (round-robin / least-amount)
-//  5. If all filtered out, fall back to full list (let the provider itself reject)
+//  5. If all filtered out, fall back to the candidate list for unrestricted orders
 func (lb *DefaultLoadBalancer) SelectInstance(
 	ctx context.Context,
 	providerKey string,
@@ -98,11 +98,20 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	}
 
 	// Step 2: batch-fetch daily usage for all candidates.
-	candidates := lb.attachDailyUsage(ctx, instances)
+	candidates, err := lb.attachDailyUsage(ctx, instances)
+	if err != nil {
+		if HasAllowedInstanceFilter(ctx) {
+			return nil, fmt.Errorf("query invoice payment channel daily usage: %w", err)
+		}
+		slog.Warn("batch daily usage query failed, treating all as zero", "error", err)
+	}
 
 	// Step 3: filter by limits.
 	available := filterByLimits(candidates, paymentType, orderAmount)
 	if len(available) == 0 {
+		if HasAllowedInstanceFilter(ctx) {
+			return nil, ErrNoInstanceWithinLimits
+		}
 		slog.Warn("all instances exceeded limits, using full candidate list",
 			"provider", providerKey, "payment_type", paymentType,
 			"order_amount", orderAmount, "count", len(candidates))
@@ -137,7 +146,7 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 
 	var matched []*dbent.PaymentProviderInstance
 	expectedWxpayJSAPIAppID := wxpayJSAPIAppIDFromContext(ctx)
-	for _, inst := range instances {
+	for _, inst := range FilterInstancesByContext(ctx, instances) {
 		// Stripe: match by provider_key because supported_types lists sub-types (card,link,alipay,wxpay),
 		// not "stripe" itself. The checkout page aggregates all sub-types under "stripe".
 		if paymentType == TypeStripe {
@@ -169,7 +178,7 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 func (lb *DefaultLoadBalancer) attachDailyUsage(
 	ctx context.Context,
 	instances []*dbent.PaymentProviderInstance,
-) []instanceCandidate {
+) ([]instanceCandidate, error) {
 	todayStart := startOfDay(time.Now())
 
 	// Collect instance IDs.
@@ -196,10 +205,6 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 		GroupBy(paymentorder.FieldProviderInstanceID).
 		Aggregate(dbent.Sum(paymentorder.FieldPayAmount)).
 		Scan(ctx, &rows)
-	if err != nil {
-		slog.Warn("batch daily usage query failed, treating all as zero", "error", err)
-	}
-
 	usageMap := make(map[string]float64, len(rows))
 	for _, r := range rows {
 		usageMap[r.InstanceID] = r.Sum
@@ -212,7 +217,7 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 			dailyUsed: usageMap[fmt.Sprintf("%d", inst.ID)],
 		}
 	}
-	return candidates
+	return candidates, err
 }
 
 // filterByLimits removes instances that cannot accommodate the order:

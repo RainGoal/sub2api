@@ -97,7 +97,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Fetch limits (methods + global range)
-	limitsResp, err := h.configService.GetAvailableMethodLimits(ctx)
+	limitsResp, invoice, err := h.configService.GetCheckoutMethodLimits(ctx)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -157,6 +157,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		StripePublishableKey:          cfg.StripePublishableKey,
 		AlipayForceQRCode:             cfg.AlipayForceQRCode,
 		AlipayMobilePrecreateDeepLink: alipayMobilePrecreateDeepLink,
+		Invoice:                       invoice,
 	})
 }
 
@@ -177,6 +178,7 @@ type checkoutInfoResponse struct {
 	StripePublishableKey          string                          `json:"stripe_publishable_key"`
 	AlipayForceQRCode             bool                            `json:"alipay_force_qrcode"`
 	AlipayMobilePrecreateDeepLink bool                            `json:"alipay_mobile_precreate_deep_link"`
+	Invoice                       *service.InvoiceCheckoutInfo    `json:"invoice,omitempty"`
 }
 
 type checkoutPlan struct {
@@ -241,6 +243,7 @@ type CreateOrderRequest struct {
 	ReturnURL         string  `json:"return_url"`
 	PaymentSource     string  `json:"payment_source"`
 	OrderType         string  `json:"order_type"`
+	InvoiceType       string  `json:"invoice_type"`
 	PlanID            int64   `json:"plan_id"`
 	// IsMobile lets the frontend declare its mobile status directly. When
 	// nil we fall back to User-Agent heuristics (which miss iPadOS / some
@@ -290,6 +293,7 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		ReturnURL:       req.ReturnURL,
 		PaymentSource:   req.PaymentSource,
 		OrderType:       req.OrderType,
+		InvoiceType:     req.InvoiceType,
 		PlanID:          req.PlanID,
 		Locale:          c.GetHeader("Accept-Language"),
 	})
@@ -335,6 +339,10 @@ func applyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *service.WeC
 	if claims.PlanID > 0 {
 		req.PlanID = claims.PlanID
 	}
+	if invoiceType := strings.TrimSpace(req.InvoiceType); invoiceType != "" && invoiceType != claims.InvoiceType {
+		return infraerrors.BadRequest("INVALID_WECHAT_PAYMENT_RESUME_TOKEN", "wechat payment resume token invoice type mismatch")
+	}
+	req.InvoiceType = claims.InvoiceType
 	return nil
 }
 

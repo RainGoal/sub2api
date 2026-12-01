@@ -189,6 +189,9 @@ func (s *PaymentConfigService) resolveVisibleMethodProviderKey(
 	method string,
 	matching []*dbent.PaymentProviderInstance,
 ) (string, error) {
+	if payment.HasAllowedInstanceFilter(ctx) {
+		return "", nil
+	}
 	switch providerKeys := distinctVisibleMethodProviderKeys(matching); len(providerKeys) {
 	case 0:
 		return "", nil
@@ -234,7 +237,7 @@ func (s *PaymentConfigService) resolveEnabledVisibleMethodInstance(
 		return nil, fmt.Errorf("query enabled payment providers: %w", err)
 	}
 
-	matching := filterEnabledVisibleMethodInstances(instances, method)
+	matching := filterEnabledVisibleMethodInstances(payment.FilterInstancesByContext(ctx, instances), method)
 	providerKey, err := s.resolveVisibleMethodProviderKey(ctx, method, matching)
 	if err != nil {
 		return nil, err
@@ -251,6 +254,8 @@ func (s *PaymentConfigService) resolveEnabledVisibleMethodInstance(
 // UsesOfficialAlipayVisibleMethod reports whether the user-facing Alipay method
 // currently resolves to an enabled official Alipay provider instance.
 func (s *PaymentConfigService) UsesOfficialAlipayVisibleMethod(ctx context.Context) (bool, error) {
+	invoiceCfg := s.invoiceConfig.loadForCheckout(ctx)
+	ctx = invoiceCfg.ordinaryPaymentContext(ctx)
 	instance, err := s.resolveEnabledVisibleMethodInstance(ctx, payment.TypeAlipay)
 	if err != nil {
 		return false, err

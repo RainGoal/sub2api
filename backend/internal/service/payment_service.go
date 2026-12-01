@@ -83,6 +83,7 @@ type CreateOrderRequest struct {
 	ReturnURL       string
 	PaymentSource   string
 	OrderType       string
+	InvoiceType     string
 	PlanID          int64
 	Locale          string
 }
@@ -100,6 +101,7 @@ type CreateOrderResponse struct {
 	PayURL                        string                          `json:"pay_url,omitempty"`
 	QRCode                        string                          `json:"qr_code,omitempty"`
 	ClientSecret                  string                          `json:"client_secret,omitempty"`
+	StripePublishableKey          string                          `json:"stripe_publishable_key,omitempty"`
 	IntentID                      string                          `json:"intent_id,omitempty"`
 	Currency                      string                          `json:"currency,omitempty"`
 	CountryCode                   string                          `json:"country_code,omitempty"`
@@ -201,6 +203,7 @@ type PaymentService struct {
 	resumeService            *PaymentResumeService
 	affiliateService         *AffiliateService
 	notificationEmailService *NotificationEmailService
+	invoiceService           *PaymentInvoiceService
 }
 
 func NewPaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService) *PaymentService {

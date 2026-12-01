@@ -120,6 +120,11 @@ var auditSensitiveReads = map[string]string{
 	"GET /api/v1/admin/users/:id/api-keys":                           "admin.users.api_keys.read",
 	"GET /api/v1/admin/groups/:id/api-keys":                          "admin.groups.api_keys.read",
 	"GET /api/v1/admin/backups/s3-config":                            "admin.backups.s3_config.read",
+	"GET /api/v1/admin/invoices/config":                              "admin.invoices.config.read",
+	"GET /api/v1/admin/invoices/applications":                        "admin.invoices.applications.list",
+	"GET /api/v1/admin/invoices/applications/:id":                    "admin.invoices.applications.read",
+	"GET /api/v1/admin/invoices/applications/:id/download":           "admin.invoices.applications.download",
+	"GET /api/v1/invoices/applications/:id/download":                 "invoices.applications.download",
 	"GET /api/v1/admin/data-management/s3/config":                    "admin.data_management.s3_config.read",
 	"GET /api/v1/admin/request-audits/:id/payload":                   "admin.request_audit.payload.read",
 	"GET /api/v1/admin/request-audits/:id/attempts":                  "admin.request_audit.attempts.read",
@@ -173,6 +178,23 @@ var auditBodyOmittedRoutes = map[string]struct{}{
 	"POST /api/v1/admin/prompt-audit/events/delete-by-filter":   {},
 }
 
+// Invoice requests can carry billing identity, bank details, storage secrets,
+// signed external links, or a binary attachment. Keep only operation metadata.
+var auditPrivateInvoiceBodies = map[string]struct{}{
+	"POST /api/v1/invoices/titles":                                  {},
+	"PUT /api/v1/invoices/titles/:id":                               {},
+	"POST /api/v1/invoices/applications":                            {},
+	"PUT /api/v1/invoices/applications/:id":                         {},
+	"PUT /api/v1/admin/invoices/config":                             {},
+	"PUT /api/v1/admin/invoices/config/storage":                     {},
+	"POST /api/v1/admin/invoices/config/test-storage":               {},
+	"POST /api/v1/admin/invoices/applications/:id/request-revision": {},
+	"POST /api/v1/admin/invoices/applications/:id/issue":            {},
+	"POST /api/v1/admin/invoices/applications/:id/file":             {},
+	"POST /api/v1/admin/invoices/applications/:id/cancel":           {},
+	"POST /api/v1/admin/invoices/applications/:id/red-flush":        {},
+}
+
 // NewAuditLogMiddleware 创建审计中间件。
 // 记录范围：变更类请求（POST/PUT/PATCH/DELETE）+ 白名单内的敏感 GET 读取 + MCP OAuth 的全部读取。
 // 挂载位置：admin / user / admin-payment 组挂在各自认证中间件之后（只审计已认证请求，
@@ -210,6 +232,8 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 		var bodyRedacted string
 		if _, omit := auditBodyOmittedRoutes[routeKey]; omit {
 			bodyRedacted = "<credential-bearing body omitted>"
+		} else if _, omit := auditPrivateInvoiceBodies[routeKey]; omit {
+			bodyRedacted = "<invoice body omitted>"
 		} else if c.Request.Body != nil && c.Request.Method != "GET" {
 			orig := c.Request.Body
 			raw, err := io.ReadAll(io.LimitReader(orig, service.AuditRequestBodyCaptureLimit+1))
@@ -305,8 +329,11 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 				}
 				extra["params"] = params
 			}
-			if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
-				extra["query"] = q
+			// Invoice list searches can carry email addresses, title names or tax IDs.
+			if routeKey != "GET /api/v1/admin/invoices/applications" {
+				if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
+					extra["query"] = q
+				}
 			}
 			if len(extra) > 0 {
 				entry.Extra = extra

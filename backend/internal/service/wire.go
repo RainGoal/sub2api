@@ -999,6 +999,10 @@ var ProviderSet = wire.NewSet(
 	ProvideSalesService,
 	ProvidePaymentConfigService,
 	ProvidePaymentService,
+	ProvidePaymentInvoiceConfigService,
+	NewPaymentInvoiceService,
+	NewPaymentInvoiceStorageService,
+	wire.Bind(new(InvoiceNotifier), new(*NotificationEmailService)),
 	ProvidePaymentOrderExpiryService,
 	ProvideBalanceNotifyService,
 	ProvideChannelMonitorService,
@@ -1019,8 +1023,10 @@ func ProvideUserPlatformQuotaUsageFlusher(cfg *config.Config, cache BillingCache
 
 // ProvidePaymentConfigService wraps NewPaymentConfigService to accept the named
 // payment.EncryptionKey type instead of raw []byte, avoiding Wire ambiguity.
-func ProvidePaymentConfigService(entClient *dbent.Client, settingRepo SettingRepository, key payment.EncryptionKey) *PaymentConfigService {
-	return NewPaymentConfigService(entClient, settingRepo, []byte(key))
+func ProvidePaymentConfigService(entClient *dbent.Client, settingRepo SettingRepository, key payment.EncryptionKey, invoice *PaymentInvoiceConfigService) *PaymentConfigService {
+	cfg := NewPaymentConfigService(entClient, settingRepo, []byte(key))
+	cfg.SetInvoiceConfigService(invoice)
+	return cfg
 }
 
 // ProvideBalanceNotifyService creates BalanceNotifyService
@@ -1031,9 +1037,10 @@ func ProvideBalanceNotifyService(emailService *EmailService, settingRepo Setting
 }
 
 // ProvidePaymentService creates PaymentService and attaches notification email delivery.
-func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService) *PaymentService {
+func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, invoiceService *PaymentInvoiceService) *PaymentService {
 	svc := NewPaymentService(entClient, registry, loadBalancer, redeemService, subscriptionSvc, configService, userRepo, groupRepo, affiliateService)
 	svc.SetNotificationEmailService(notificationEmailService)
+	svc.invoiceService = invoiceService
 	return svc
 }
 

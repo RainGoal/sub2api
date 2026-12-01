@@ -158,6 +158,8 @@ var ProviderSet = wire.NewSet(
 	// Backup infrastructure
 	NewPgDumper,
 	NewS3BackupStoreFactory,
+	NewInvoiceObjectStoreFactory,
+	NewPaymentInvoiceRepository,
 
 	// Image storage (async image task result offload)
 	ProvideImageStorageFactory,

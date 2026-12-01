@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/stretchr/testify/require"
 )
@@ -98,6 +99,7 @@ func TestCreateOrderInTx_WritesProviderSnapshot(t *testing.T) {
 				"secretKey": "do-not-copy",
 			},
 		},
+		nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, strconv.FormatInt(instance.ID, 10), valueOrEmpty(order.ProviderInstanceID))
@@ -110,6 +112,43 @@ func TestCreateOrderInTx_WritesProviderSnapshot(t *testing.T) {
 	require.NotContains(t, order.ProviderSnapshot, "secretKey")
 	require.NotContains(t, order.ProviderSnapshot, "supported_types")
 	require.NotContains(t, order.ProviderSnapshot, "instance_name")
+}
+
+func TestCreateOrderInTxInvoiceSnapshotCommitsWithOrder(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	createdUser, err := client.User.Create().SetEmail("invoice-snapshot@example.com").
+		SetUsername("invoice-snapshot").SetPasswordHash("hash").Save(ctx)
+	require.NoError(t, err)
+	user := &User{ID: createdUser.ID, Email: createdUser.Email, Username: createdUser.Username}
+	req := CreateOrderRequest{UserID: user.ID, OrderType: payment.OrderTypeBalance, PaymentType: payment.TypeAlipay, InvoiceType: InvoiceTypeNormal}
+	quote := &invoiceOrderQuote{InvoiceType: req.InvoiceType, TaxRate: 6, MatchBaseCNY: 500, TaxDeductUSD: 30}
+	svc := &PaymentService{entClient: client}
+	cfg := &PaymentConfig{MaxPendingOrders: 3, OrderTimeoutMin: 30}
+	selected := &payment.InstanceSelection{InstanceID: "1", ProviderKey: payment.TypeEasyPay}
+	_, err = svc.createOrderInTx(ctx, req, user, nil, cfg, 470, 500, 1, 505, 0, selected, quote)
+	require.ErrorContains(t, err, "insert payment order invoice snapshot")
+	count, err := client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(user.ID)).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, count, "snapshot insertion failure must roll back the payment order")
+
+	_, err = client.ExecContext(ctx, `CREATE TABLE payment_order_invoices (
+		order_id BIGINT PRIMARY KEY, user_id BIGINT, order_type TEXT, invoice_type TEXT, tax_rate NUMERIC,
+		match_base_cny NUMERIC, tax_deduct_usd NUMERIC, tax_surcharge_cny NUMERIC,
+		invoice_amount_cny NUMERIC, bonus_keep_percent NUMERIC)`)
+	require.NoError(t, err)
+	order, err := svc.createOrderInTx(ctx, req, user, nil, cfg, 470, 500, 1, 505, 0, selected, quote)
+	require.NoError(t, err)
+	rows, err := client.QueryContext(ctx, `SELECT invoice_type, tax_rate, match_base_cny, tax_deduct_usd, invoice_amount_cny
+		FROM payment_order_invoices WHERE order_id = $1`, order.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	require.True(t, rows.Next())
+	var invoiceType string
+	var taxRate, base, deducted, faceValue float64
+	require.NoError(t, rows.Scan(&invoiceType, &taxRate, &base, &deducted, &faceValue))
+	require.Equal(t, InvoiceTypeNormal, invoiceType)
+	require.Equal(t, []float64{6, 500, 30, 505}, []float64{taxRate, base, deducted, faceValue})
 }
 
 func TestBuildPaymentOrderProviderSnapshot_UsesWxpayJSAPIAppIDForOpenIDOrders(t *testing.T) {
@@ -223,6 +262,7 @@ func TestCreateSubscriptionOrderSnapshotsPaymentFXRateToUSD(t *testing.T) {
 			ProviderKey: payment.TypeAlipay,
 			Config:      map[string]string{},
 		},
+		nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, "CNY", order.ProviderSnapshot["currency"])

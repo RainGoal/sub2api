@@ -5,18 +5,26 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/ent/enttest"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	adminhandler "github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -24,6 +32,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
 )
 
 func TestAPIContracts(t *testing.T) {
@@ -1478,6 +1487,79 @@ func TestAPIContracts(t *testing.T) {
 			require.JSONEq(t, tt.wantJSON, body)
 		})
 	}
+}
+
+func TestPaymentInvoiceCheckoutAPIContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:invoice_checkout_api_contract?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	require.NoError(t, err)
+	db.SetMaxOpenConns(1)
+	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(entsql.OpenDB(dialect.SQLite, db))))
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+
+	createChannel := func(name, limits string) int64 {
+		t.Helper()
+		ch, err := client.PaymentProviderInstance.Create().SetProviderKey(payment.TypeEasyPay).
+			SetName(name).SetConfig("{}").SetSupportedTypes(payment.TypeAlipay).SetEnabled(true).SetLimits(limits).Save(ctx)
+		require.NoError(t, err)
+		return ch.ID
+	}
+	invoiceChannelID := createChannel("Invoice Alipay", `{"alipay":{"singleMin":20,"singleMax":900,"dailyLimit":4000}}`)
+	createChannel("Ordinary Alipay", `{"alipay":{"singleMin":2,"singleMax":2000,"dailyLimit":10000}}`)
+	settings := newStubSettingRepo()
+	invoices := service.NewPaymentInvoiceConfigService(settings, nil, client)
+	payments := service.NewPaymentConfigService(client, settings, nil)
+	payments.SetInvoiceConfigService(invoices)
+	paymentHandler := handler.NewPaymentHandler(nil, payments)
+	router := gin.New()
+	router.GET("/api/v1/payment/checkout-info", paymentHandler.GetCheckoutInfo)
+
+	checkout := func() map[string]json.RawMessage {
+		t.Helper()
+		status, body := doRequest(t, router, http.MethodGet, "/api/v1/payment/checkout-info", "", nil)
+		require.Equal(t, http.StatusOK, status, body)
+		var result struct {
+			Code    int                        `json:"code"`
+			Message string                     `json:"message"`
+			Data    map[string]json.RawMessage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Equal(t, 0, result.Code)
+		require.Equal(t, "success", result.Message)
+		return result.Data
+	}
+	before := checkout()
+	require.NotContains(t, before, "invoice")
+	require.JSONEq(t, `{"alipay":{"payment_type":"alipay","currency":"CNY","fee_rate":0,"daily_limit":10000,"single_min":2,"single_max":2000}}`, string(before["methods"]))
+
+	cfg := service.DefaultPaymentInvoiceConfig()
+	cfg.Enabled, cfg.NormalEnabled, cfg.SpecialEnabled = true, true, true
+	cfg.NormalTaxTiers = []service.InvoiceTaxTier{{MinAmount: 0, TaxRatePercent: 6}, {MinAmount: 1000, TaxRatePercent: 3}}
+	cfg.SpecialTaxTiers = []service.InvoiceTaxTier{{MinAmount: 500, TaxRatePercent: 9}}
+	cfg.BonusKeepPercent, cfg.NoticeMarkdown = 25, "Invoice terms"
+	cfg.ChannelInstanceIDs = []string{strconv.FormatInt(invoiceChannelID, 10)}
+	_, err = invoices.UpdateBusinessConfig(ctx, cfg)
+	require.NoError(t, err)
+
+	after := checkout()
+	require.JSONEq(t, `{
+		"enabled":true,
+		"normal_enabled":true,
+		"normal_tax_tiers":[{"min_amount":0,"tax_rate_percent":6},{"min_amount":1000,"tax_rate_percent":3}],
+		"special_enabled":true,
+		"special_tax_tiers":[{"min_amount":500,"tax_rate_percent":9}],
+		"bonus_keep_percent":25,
+		"max_orders_per_application":50,
+		"notice_markdown":"Invoice terms",
+		"methods":{"alipay":{"payment_type":"alipay","currency":"CNY","fee_rate":0,"daily_limit":4000,"single_min":20,"single_max":900}}
+	}`, string(after["invoice"]))
+	delete(after, "invoice")
+	require.Equal(t, before, after)
+	cfg.Enabled = false
+	_, err = invoices.UpdateBusinessConfig(ctx, cfg)
+	require.NoError(t, err)
+	require.Equal(t, before, checkout())
 }
 
 type contractDeps struct {

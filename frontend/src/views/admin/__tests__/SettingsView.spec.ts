@@ -564,6 +564,7 @@ function mountView() {
         ProxySelector: true,
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
+        InvoiceSettingsSection: true,
       },
     },
   });
@@ -1450,6 +1451,7 @@ describe("admin SettingsView payment visible method controls", () => {
           ProxySelector: true,
           ImageUpload: ImageUploadStub,
           BackupSettings: true,
+          InvoiceSettingsSection: true,
         },
       },
     });
@@ -1796,6 +1798,7 @@ describe("admin SettingsView payment visible method controls", () => {
           ProxySelector: true,
           ImageUpload: ImageUploadStub,
           BackupSettings: true,
+          InvoiceSettingsSection: true,
         },
       },
     });

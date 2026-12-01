@@ -43,6 +43,7 @@ type AdminHandlers struct {
 	PromptAudit            *securityaudit.PromptAdminHandler
 	RequestAudit           *admin.RequestAuditHandler
 	Payment                *admin.PaymentHandler
+	PaymentInvoice         *admin.PaymentInvoiceHandler
 	Affiliate              *admin.AffiliateHandler
 	Sales                  *admin.SalesHandler
 	Compliance             *admin.ComplianceHandler
@@ -71,6 +72,7 @@ type Handlers struct {
 	Totp              *TotpHandler
 	Passkey           *PasskeyHandler
 	Payment           *PaymentHandler
+	PaymentInvoice    *PaymentInvoiceHandler
 	PaymentWebhook    *PaymentWebhookHandler
 	AvailableChannel  *AvailableChannelHandler
 	ModelPlaza        *ModelPlazaHandler

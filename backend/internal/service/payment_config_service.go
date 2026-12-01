@@ -210,11 +210,16 @@ type PaymentConfigService struct {
 	entClient     *dbent.Client
 	settingRepo   SettingRepository
 	encryptionKey []byte
+	invoiceConfig *PaymentInvoiceConfigService
 }
 
 // NewPaymentConfigService creates a new PaymentConfigService.
 func NewPaymentConfigService(entClient *dbent.Client, settingRepo SettingRepository, encryptionKey []byte) *PaymentConfigService {
 	return &PaymentConfigService{entClient: entClient, settingRepo: settingRepo, encryptionKey: encryptionKey}
+}
+
+func (s *PaymentConfigService) SetInvoiceConfigService(invoice *PaymentInvoiceConfigService) {
+	s.invoiceConfig = invoice
 }
 
 // IsPaymentEnabled returns whether the payment system is enabled.
@@ -246,8 +251,8 @@ func (s *PaymentConfigService) GetPaymentConfig(ctx context.Context) (*PaymentCo
 		return nil, fmt.Errorf("get payment config settings: %w", err)
 	}
 	cfg := s.parsePaymentConfig(vals)
-	// Load Stripe publishable key from the first enabled Stripe provider instance
-	cfg.StripePublishableKey = s.getStripePublishableKey(ctx)
+	invoiceCfg := s.invoiceConfig.loadForCheckout(ctx)
+	cfg.StripePublishableKey = s.getStripePublishableKey(invoiceCfg.ordinaryPaymentContext(ctx))
 	return cfg, nil
 }
 
@@ -318,19 +323,32 @@ func (s *PaymentConfigService) getStripePublishableKey(ctx context.Context) stri
 	if s.entClient == nil {
 		return ""
 	}
-	instances, err := s.entClient.PaymentProviderInstance.Query().
+	query := s.entClient.PaymentProviderInstance.Query().
 		Where(
 			paymentproviderinstance.EnabledEQ(true),
 			paymentproviderinstance.ProviderKeyEQ(payment.TypeStripe),
-		).Limit(1).All(ctx)
-	if err != nil || len(instances) == 0 {
+		)
+	if !payment.HasInstanceFilter(ctx) {
+		query = query.Limit(1)
+	}
+	instances, err := query.All(ctx)
+	if err != nil {
 		return ""
 	}
-	cfg, err := s.decryptConfig(instances[0].Config)
-	if err != nil || cfg == nil {
-		return ""
+	return s.stripePublishableKeyFromInstances(payment.FilterInstancesByContext(ctx, instances))
+}
+
+func (s *PaymentConfigService) stripePublishableKeyFromInstances(instances []*dbent.PaymentProviderInstance) string {
+	for _, instance := range instances {
+		if instance.ProviderKey != payment.TypeStripe {
+			continue
+		}
+		cfg, err := s.decryptConfig(instance.Config)
+		if err == nil && cfg[payment.ConfigKeyPublishableKey] != "" {
+			return cfg[payment.ConfigKeyPublishableKey]
+		}
 	}
-	return cfg[payment.ConfigKeyPublishableKey]
+	return ""
 }
 
 // UpdatePaymentConfig updates the payment configuration settings.
