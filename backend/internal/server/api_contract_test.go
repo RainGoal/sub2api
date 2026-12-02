@@ -22,6 +22,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/enttest"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	adminhandler "github.com/Wei-Shaw/sub2api/internal/handler/admin"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
@@ -343,8 +344,13 @@ func TestAPIContracts(t *testing.T) {
 				// 也不得包含利润控制配置——它与同响应的 rate_multiplier 相乘即可反推上游成本上限。
 				deps.groupRepo.SetActive([]service.Group{
 					{
-						ID:                   10,
-						Name:                 "Group One",
+						ID:        10,
+						Name:      "Group One",
+						SortOrder: 23,
+						Badges: domain.GroupBadges{
+							{Text: "上新", TextEn: "New", Tone: "accent", IsNew: true},
+							{Text: "过期", Tone: "neutral", ExpiresAt: &deps.now},
+						},
 						Description:          "desc",
 						Platform:             service.PlatformAnthropic,
 						RateMultiplier:       1.5,
@@ -376,6 +382,8 @@ func TestAPIContracts(t *testing.T) {
 					{
 						"id": 10,
 						"name": "Group One",
+						"sort_order": 23,
+						"badges": [{"text":"上新","tone":"accent","is_new":true}],
 						"description": "desc",
 						"platform": "anthropic",
 						"rate_multiplier": 1.5,

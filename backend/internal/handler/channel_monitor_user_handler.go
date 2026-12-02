@@ -57,6 +57,7 @@ type channelMonitorUserListItem struct {
 	Provider             string                               `json:"provider"`
 	GroupName            string                               `json:"group_name"`
 	GroupID              *int64                               `json:"group_id"`
+	GroupBadges          []domain.UserGroupBadge              `json:"group_badges,omitempty"`
 	PrimaryModel         string                               `json:"primary_model"`
 	PrimaryStatus        string                               `json:"primary_status"`
 	PrimaryLatencyMs     *int                                 `json:"primary_latency_ms"`
@@ -79,12 +80,13 @@ type channelMonitorUserTimelinePoint struct {
 }
 
 type channelMonitorUserDetailResponse struct {
-	ID        int64                         `json:"id"`
-	Name      string                        `json:"name"`
-	Provider  string                        `json:"provider"`
-	GroupName string                        `json:"group_name"`
-	GroupID   *int64                        `json:"group_id"`
-	Models    []channelMonitorUserModelStat `json:"models"`
+	ID          int64                         `json:"id"`
+	Name        string                        `json:"name"`
+	Provider    string                        `json:"provider"`
+	GroupName   string                        `json:"group_name"`
+	GroupID     *int64                        `json:"group_id"`
+	GroupBadges []domain.UserGroupBadge       `json:"group_badges,omitempty"`
+	Models      []channelMonitorUserModelStat `json:"models"`
 }
 
 type channelMonitorUserModelStat struct {
@@ -97,7 +99,7 @@ type channelMonitorUserModelStat struct {
 	AvgLatency7dMs  *int    `json:"avg_latency_7d_ms"`
 }
 
-func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channelMonitorUserListItem {
+func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool, acceptLanguage string) channelMonitorUserListItem {
 	extras := make([]dto.ChannelMonitorExtraModelStatus, 0, len(v.ExtraModels))
 	for _, e := range v.ExtraModels {
 		extras = append(extras, dto.ChannelMonitorExtraModelStatus{
@@ -132,10 +134,13 @@ func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channe
 	if includeQuota {
 		item.LatestQuota = v.LatestQuota
 	}
+	if v.GroupID != nil {
+		item.GroupBadges = v.GroupBadges.LocalizeActive(acceptLanguage, time.Now())
+	}
 	return item
 }
 
-func userMonitorDetailToResponse(d *service.UserMonitorDetail) *channelMonitorUserDetailResponse {
+func userMonitorDetailToResponse(d *service.UserMonitorDetail, acceptLanguage string) *channelMonitorUserDetailResponse {
 	models := make([]channelMonitorUserModelStat, 0, len(d.Models))
 	for _, m := range d.Models {
 		models = append(models, channelMonitorUserModelStat{
@@ -148,7 +153,7 @@ func userMonitorDetailToResponse(d *service.UserMonitorDetail) *channelMonitorUs
 			AvgLatency7dMs:  m.AvgLatency7dMs,
 		})
 	}
-	return &channelMonitorUserDetailResponse{
+	out := &channelMonitorUserDetailResponse{
 		ID:        d.ID,
 		Name:      d.Name,
 		Provider:  d.Provider,
@@ -156,12 +161,17 @@ func userMonitorDetailToResponse(d *service.UserMonitorDetail) *channelMonitorUs
 		GroupID:   d.GroupID,
 		Models:    models,
 	}
+	if d.GroupID != nil {
+		out.GroupBadges = d.GroupBadges.LocalizeActive(acceptLanguage, time.Now())
+	}
+	return out
 }
 
 // --- Handlers ---
 
 // List GET /api/v1/channel-monitors
 func (h *ChannelMonitorUserHandler) List(c *gin.Context) {
+	varyAcceptLanguage(c)
 	if !h.featureEnabled(c) {
 		response.Success(c, gin.H{"items": []channelMonitorUserListItem{}})
 		return
@@ -174,13 +184,14 @@ func (h *ChannelMonitorUserHandler) List(c *gin.Context) {
 	includeQuota := h.quotaVisible(c)
 	items := make([]channelMonitorUserListItem, 0, len(views))
 	for _, v := range views {
-		items = append(items, userMonitorViewToItem(v, includeQuota))
+		items = append(items, userMonitorViewToItem(v, includeQuota, c.GetHeader("Accept-Language")))
 	}
 	response.Success(c, gin.H{"items": items})
 }
 
 // GetStatus GET /api/v1/channel-monitors/:id/status
 func (h *ChannelMonitorUserHandler) GetStatus(c *gin.Context) {
+	varyAcceptLanguage(c)
 	if !h.featureEnabled(c) {
 		response.ErrorFrom(c, service.ErrChannelMonitorNotFound)
 		return
@@ -195,5 +206,5 @@ func (h *ChannelMonitorUserHandler) GetStatus(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, userMonitorDetailToResponse(detail))
+	response.Success(c, userMonitorDetailToResponse(detail, c.GetHeader("Accept-Language")))
 }

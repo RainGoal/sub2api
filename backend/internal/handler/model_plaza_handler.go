@@ -2,7 +2,9 @@ package handler
 
 import (
 	"log/slog"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -80,18 +82,21 @@ type modelPlazaModel struct {
 
 // modelPlazaGroup 广场分组条目（白名单字段）。
 type modelPlazaGroup struct {
-	ID                 int64    `json:"id"`
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	Platform           string   `json:"platform"`
-	SubscriptionType   string   `json:"subscription_type"`
-	RateMultiplier     float64  `json:"rate_multiplier"`
-	UserRateMultiplier *float64 `json:"user_rate_multiplier,omitempty"`
-	PeakRateEnabled    bool     `json:"peak_rate_enabled"`
-	PeakStart          string   `json:"peak_start"`
-	PeakEnd            string   `json:"peak_end"`
-	PeakRateMultiplier float64  `json:"peak_rate_multiplier"`
-	IsExclusive        bool     `json:"is_exclusive"`
+	SortOrder          int                     `json:"sort_order"`
+	CreatedAt          time.Time               `json:"created_at"`
+	Badges             []domain.UserGroupBadge `json:"badges,omitempty"`
+	ID                 int64                   `json:"id"`
+	Name               string                  `json:"name"`
+	Description        string                  `json:"description"`
+	Platform           string                  `json:"platform"`
+	SubscriptionType   string                  `json:"subscription_type"`
+	RateMultiplier     float64                 `json:"rate_multiplier"`
+	UserRateMultiplier *float64                `json:"user_rate_multiplier,omitempty"`
+	PeakRateEnabled    bool                    `json:"peak_rate_enabled"`
+	PeakStart          string                  `json:"peak_start"`
+	PeakEnd            string                  `json:"peak_end"`
+	PeakRateMultiplier float64                 `json:"peak_rate_multiplier"`
+	IsExclusive        bool                    `json:"is_exclusive"`
 	// 生图独立倍率：为 true 时图片计费模型的实付倍率取 ImageRateMultiplier，
 	// 不取分组/用户专属倍率。
 	ImageRateIndependent bool    `json:"image_rate_independent"`
@@ -157,7 +162,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 
 	// 广场可匿名访问，分组文案随请求语言变化，提示中间缓存按语言区分。
 	// 追加而非覆盖：CORS 中间件已为具体来源写入 Vary: Origin。
-	c.Writer.Header().Add("Vary", "Accept-Language")
+	varyAcceptLanguage(c)
 	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"))
 	if h.gatewayService != nil {
 		for i := range visible {
@@ -214,9 +219,20 @@ func filterPlazaVisibleGroups(
 // toLocalizedModelPlazaGroups 转换可见分组，并把名称与描述换成请求首选语言的版本。
 func toLocalizedModelPlazaGroups(visible []service.PlazaGroup, userRates map[int64]float64, acceptLanguage string) []modelPlazaGroup {
 	out := make([]modelPlazaGroup, 0, len(visible))
+	now := time.Now()
 	for i := range visible {
 		group := toModelPlazaGroupDTO(&visible[i], userRates)
 		group.Name, group.Description = visible[i].I18n.Localize(acceptLanguage, group.Name, group.Description)
+		var badges domain.GroupBadges
+		if visible[i].Group != nil {
+			badges = visible[i].Group.Badges
+		} else {
+			badges = make(domain.GroupBadges, 0, len(visible[i].Badges))
+			for _, badge := range visible[i].Badges {
+				badges = append(badges, domain.GroupBadge{Text: badge.Text, Tone: badge.Tone, IsNew: badge.IsNew, ExpiresAt: badge.ExpiresAt})
+			}
+		}
+		group.Badges = badges.LocalizeActive(acceptLanguage, now)
 		out = append(out, group)
 	}
 	return out
@@ -237,6 +253,9 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 		})
 	}
 	dto := modelPlazaGroup{
+		SortOrder:                 g.SortOrder,
+		CreatedAt:                 g.CreatedAt,
+		Badges:                    g.Badges,
 		ID:                        g.ID,
 		Name:                      g.Name,
 		Description:               g.Description,

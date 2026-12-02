@@ -124,10 +124,11 @@
           default-sort-order="asc"
           @sort="handleSort"
         >
-          <template #cell-name="{ value }">
-            <span class="font-medium text-gray-900 dark:text-white">{{
-              value
-            }}</span>
+          <template #cell-name="{ value, row }">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <GroupDisplayBadge v-for="(badge, index) in row.badges || []" :key="index" :badge="badge" />
+            </div>
           </template>
 
           <template #cell-id="{ value }">
@@ -509,6 +510,7 @@
             :placeholder="t('admin.groups.optionalDescription')"
           />
         </div>
+        <GroupBadgesField v-model="createForm.badges" :disabled="submitting" />
         <div>
           <label class="input-label">{{
             t("admin.groups.form.platform")
@@ -2161,6 +2163,7 @@
             rows="3"
           />
         </div>
+        <GroupBadgesField v-model="editForm.badges" :disabled="submitting" />
         <div>
           <label class="input-label">{{
             t("admin.groups.form.platform")
@@ -4327,6 +4330,7 @@ import type {
   CompositeRouteEndpoint,
   CompositeRouteMatchType,
   GroupI18n,
+  GroupBadge,
   GroupPlatform,
   SubscriptionType,
 } from "@/types";
@@ -4348,6 +4352,9 @@ import PlatformIcon from "@/components/common/PlatformIcon.vue";
 import { platformLabel } from "@/utils/platformColors";
 import Icon from "@/components/icons/Icon.vue";
 import GroupI18nField from "@/components/admin/group/GroupI18nField.vue";
+import GroupBadgesField from "@/components/admin/group/GroupBadgesField.vue";
+import GroupDisplayBadge from "@/components/admin/group/GroupDisplayBadge.vue";
+import { validGroupBadges } from "@/components/admin/group/groupBadges";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
 import GroupAccessUsersSelector from "@/components/admin/group/GroupAccessUsersSelector.vue";
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
@@ -4997,6 +5004,7 @@ const createForm = reactive({
   name: "",
   description: "",
   i18n: {} as GroupI18n,
+  badges: [] as GroupBadge[],
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
   is_exclusive: false,
@@ -5363,6 +5371,7 @@ const editForm = reactive({
   name: "",
   description: "",
   i18n: {} as GroupI18n,
+  badges: [] as GroupBadge[],
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
   is_exclusive: false,
@@ -5840,6 +5849,7 @@ const closeCreateModal = () => {
   createForm.name = "";
   createForm.description = "";
   createForm.i18n = {};
+  createForm.badges = [];
   createForm.platform = "anthropic";
   createForm.rate_multiplier = 1.0;
   createForm.is_exclusive = false;
@@ -5954,6 +5964,10 @@ const validateGroupReasoningMultipliers = (pricing: PricingFormEntry[]): boolean
 const handleCreateGroup = async () => {
   if (!createForm.name.trim()) {
     appStore.showError(t("admin.groups.nameRequired"));
+    return;
+  }
+  if (!validGroupBadges(createForm.badges)) {
+    appStore.showError(t("admin.groups.badges.invalid"));
     return;
   }
   if (
@@ -6097,6 +6111,7 @@ const handleCreateGroup = async () => {
           name: createForm.name,
           description: createForm.description,
           i18n: createForm.i18n,
+          badges: createForm.badges,
           platform: createForm.platform,
         }
       : requestData;
@@ -6130,6 +6145,7 @@ const handleEdit = async (group: AdminGroup) => {
   editingGroup.value = group;
   editForm.name = group.name;
   editForm.description = group.description || "";
+  editForm.badges = (group.badges ?? []).map((badge) => ({ ...badge }));
   editForm.i18n = Object.fromEntries(
     Object.entries(group.i18n ?? {}).map(([locale, text]) => [
       locale,
@@ -6302,6 +6318,10 @@ const closeEditModal = () => {
 
 const handleUpdateGroup = async () => {
   if (!editingGroup.value || submitting.value) return;
+  if (!validGroupBadges(editForm.badges)) {
+    appStore.showError(t("admin.groups.badges.invalid"));
+    return;
+  }
   if (editGroupAccessEnabled.value && !editGroupAccessReady.value) {
     appStore.showError(t("admin.groups.accessUsers.notReady"));
     return;
@@ -6471,6 +6491,7 @@ const handleUpdateGroup = async () => {
           name: editForm.name,
           description: editForm.description,
           i18n: editForm.i18n,
+          badges: editForm.badges,
         }
       : payload;
     if (editForm.platform === 'seedance') {

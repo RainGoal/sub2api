@@ -1015,6 +1015,27 @@ export default {
         privacySetOnlyEnabled: '已启用 — Privacy 未设置的账号将被排除',
         disabled: '未启用'
       },
+      badges: {
+        title: '展示标签（最多 3 个）',
+        text: '中文文案（最多 12 字）',
+        textEn: '英文文案（选填，最多 20 字）',
+        tone: '语义色',
+        preview: '预览',
+        isNew: '上新推荐',
+        expiry: '有效期',
+        forever: '永久',
+        days: '{days}天',
+        customDate: '自定义日期',
+        custom: '自定义',
+        expired: '已过期',
+        moveUp: '上移标签',
+        moveDown: '下移标签',
+        remove: '删除标签',
+        empty: '可选：添加预设或自定义标签，用户侧自动隐藏已过期标签。',
+        invalid: '最多添加 3 个标签，中文文案为 1–12 字，英文最多 20 字，请检查颜色和有效期。',
+        presets: { new: '上新（7天）', featured: '推荐', promo: '特惠', stable: '高稳', official: '官转' },
+        tones: { accent: '强调', ok: '稳定', info: '信息', warn: '提醒', neutral: '中性' }
+      },
       i18nField: {
         default: '默认',
         add: '新增 {language} 版',

@@ -11,6 +11,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/DATA-DOG/go-sqlmock"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,9 @@ func TestChannelMonitorGroupNameUsesCurrentGroupAndKeepsLegacyCompatibility(t *t
 	id := int64(17)
 	row.GroupID = &id
 	row.Edges.Group = &dbent.Group{ID: id, Name: "current"}
+	row.Edges.Group.Badges = domain.GroupBadges{{Text: "上新", Tone: "accent", IsNew: true}}
 	require.Equal(t, "current", entToServiceMonitor(row).GroupName)
+	require.Equal(t, row.Edges.Group.Badges, entToServiceMonitor(row).GroupBadges)
 	row.Edges.Group.Name = "renamed"
 	require.Equal(t, "renamed", entToServiceMonitor(row).GroupName)
 
@@ -30,6 +33,7 @@ func TestChannelMonitorGroupNameUsesCurrentGroupAndKeepsLegacyCompatibility(t *t
 	row.Edges.Group.DeletedAt = &now
 	require.Empty(t, entToServiceMonitor(row).GroupName, "a deleted binding must not fall back to a stale copied name")
 	require.Nil(t, entToServiceMonitor(row).GroupID, "deleted groups must not expose navigation targets")
+	require.Empty(t, entToServiceMonitor(row).GroupBadges)
 	row.Edges.Group = nil
 	require.Empty(t, entToServiceMonitor(row).GroupName)
 	require.Nil(t, entToServiceMonitor(row).GroupID)

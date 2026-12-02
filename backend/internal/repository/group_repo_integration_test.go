@@ -13,6 +13,7 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
@@ -292,6 +293,29 @@ func (s *GroupRepoSuite) TestI18n_RoundTrip() {
 	s.Require().NoError(s.repo.Create(s.ctx, plain))
 	s.Require().NoError(scanSingleRow(s.ctx, s.tx, "SELECT i18n::text FROM groups WHERE id = $1", []any{plain.ID}, &stored))
 	s.Require().Equal("{}", stored)
+}
+
+func (s *GroupRepoSuite) TestBadges_RoundTrip() {
+	expires := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	group := &service.Group{
+		Name: "badges-roundtrip", Platform: service.PlatformAnthropic,
+		RateMultiplier: 1, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard,
+		Badges: domain.GroupBadges{{Text: "上新", TextEn: "New", Tone: "accent", IsNew: true, ExpiresAt: &expires}},
+	}
+	s.Require().NoError(s.repo.Create(s.ctx, group))
+	got, err := s.repo.GetByID(s.ctx, group.ID)
+	s.Require().NoError(err)
+	s.Require().Equal(group.Badges, got.Badges)
+	got.Badges = domain.GroupBadges{{Text: "高稳", Tone: "ok"}}
+	s.Require().NoError(s.repo.Update(s.ctx, got))
+	got, err = s.repo.GetByID(s.ctx, group.ID)
+	s.Require().NoError(err)
+	s.Require().Equal(domain.GroupBadges{{Text: "高稳", Tone: "ok"}}, got.Badges)
+	got.Badges = nil
+	s.Require().NoError(s.repo.Update(s.ctx, got))
+	var stored string
+	s.Require().NoError(scanSingleRow(s.ctx, s.tx, "SELECT badges::text FROM groups WHERE id = $1", []any{group.ID}, &stored))
+	s.Require().Equal("[]", stored)
 }
 
 func (s *GroupRepoSuite) TestGetByID_PreservesMessagesDispatchModelConfig() {

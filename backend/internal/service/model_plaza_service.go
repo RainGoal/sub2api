@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 // PlazaOfficialPricing 模型广场展示用的官方参考价（USD per token），与计费同源：
@@ -42,6 +45,9 @@ type PlazaGroup struct {
 	Name               string
 	Description        string
 	I18n               GroupI18n
+	SortOrder          int                     `json:"sort_order"`
+	CreatedAt          time.Time               `json:"created_at"`
+	Badges             []domain.UserGroupBadge `json:"badges,omitempty"`
 	Platform           string
 	SubscriptionType   string
 	RateMultiplier     float64
@@ -130,6 +136,9 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 			Name:                      g.Name,
 			Description:               g.Description,
 			I18n:                      g.I18n,
+			SortOrder:                 g.SortOrder,
+			CreatedAt:                 g.CreatedAt,
+			Badges:                    g.Badges.LocalizeActive("", time.Now()),
 			Platform:                  g.Platform,
 			SubscriptionType:          g.SubscriptionType,
 			RateMultiplier:            g.RateMultiplier,

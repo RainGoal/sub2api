@@ -589,10 +589,25 @@ export interface GroupLocaleText {
 /** 以语言代码（en、zh…）为键的分组文案译文。 */
 export type GroupI18n = Record<string, GroupLocaleText>
 
+export type GroupBadgeTone = 'accent' | 'ok' | 'info' | 'warn' | 'neutral'
+
+export interface UserGroupBadge {
+  text: string
+  tone: GroupBadgeTone
+  is_new?: boolean
+  expires_at?: string | null
+}
+
+export interface GroupBadge extends UserGroupBadge {
+  text_en?: string
+}
+
 // 用户侧接口返回的 name / description 已由后端按请求语言（Accept-Language）选好
 export interface Group {
   id: number
   name: string
+  badges?: UserGroupBadge[]
+  sort_order?: number
   description: string | null
   platform: GroupPlatform
   rate_multiplier: number
@@ -656,6 +671,7 @@ export interface Group {
 export interface AdminGroup extends Group {
   // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
   i18n?: GroupI18n
+  badges?: GroupBadge[]
   force_openai_fast: boolean
   free_openai_fast: boolean
   model_pricing: import('@/api/admin/channels').ChannelModelPricing[]
@@ -824,6 +840,7 @@ export interface CreateGroupRequest {
   name: string
   description?: string | null
   i18n?: GroupI18n
+  badges?: GroupBadge[]
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
@@ -891,6 +908,7 @@ export interface UpdateGroupRequest {
   name?: string
   description?: string | null
   i18n?: GroupI18n
+  badges?: GroupBadge[]
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean

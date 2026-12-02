@@ -11,6 +11,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/group"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -170,6 +171,9 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 
 	if groupIn.I18n != nil {
 		builder = builder.SetI18n(groupIn.I18n)
+	}
+	if groupIn.Badges != nil {
+		builder = builder.SetBadges(groupIn.Badges)
 	}
 
 	created, err := builder.Save(ctx)
@@ -443,6 +447,11 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 		i18n = service.GroupI18n{}
 	}
 	builder = builder.SetI18n(i18n)
+	badges := groupIn.Badges
+	if badges == nil {
+		badges = domain.GroupBadges{}
+	}
+	builder = builder.SetBadges(badges)
 
 	updated, err := builder.Save(ctx)
 	if err != nil {

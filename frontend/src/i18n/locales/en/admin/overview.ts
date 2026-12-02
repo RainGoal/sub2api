@@ -980,6 +980,27 @@ export default {
         yes: 'Yes',
         no: 'No'
       },
+      badges: {
+        title: 'Display badges (up to 3)',
+        text: 'Chinese text (up to 12 characters)',
+        textEn: 'English text (optional, up to 20 characters)',
+        tone: 'Color',
+        preview: 'Preview',
+        isNew: 'New arrival',
+        expiry: 'Validity',
+        forever: 'Permanent',
+        days: '{days} days',
+        customDate: 'Custom date',
+        custom: 'Custom',
+        expired: 'Expired',
+        moveUp: 'Move badge up',
+        moveDown: 'Move badge down',
+        remove: 'Remove badge',
+        empty: 'Optional: add a preset or custom badge. Expired badges are hidden from users.',
+        invalid: 'Use up to 3 badges with 1–12 Chinese characters, up to 20 English characters, and a valid color and expiry.',
+        presets: { new: 'New (7 days)', featured: 'Featured', promo: 'Promo', stable: 'Stable', official: 'Official' },
+        tones: { accent: 'Accent', ok: 'Stable', info: 'Info', warn: 'Warning', neutral: 'Neutral' }
+      },
       i18nField: {
         default: 'Default',
         add: 'Add {language} version',

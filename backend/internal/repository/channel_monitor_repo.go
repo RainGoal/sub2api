@@ -820,6 +820,7 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 		out.GroupName = ""
 		if bound := row.Edges.Group; bound != nil && bound.DeletedAt == nil {
 			out.GroupName = bound.Name
+			out.GroupBadges = bound.Badges
 		} else {
 			out.GroupID = nil
 		}

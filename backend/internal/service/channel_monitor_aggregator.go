@@ -149,12 +149,13 @@ func (s *ChannelMonitorService) GetUserDetail(ctx context.Context, id int64) (*U
 
 	models := mergeModelDetails(m, latest, availMap)
 	return &UserMonitorDetail{
-		ID:        m.ID,
-		Name:      m.Name,
-		Provider:  m.Provider,
-		GroupName: m.GroupName,
-		GroupID:   cloneInt64Pointer(m.GroupID),
-		Models:    models,
+		ID:          m.ID,
+		Name:        m.Name,
+		Provider:    m.Provider,
+		GroupName:   m.GroupName,
+		GroupID:     cloneInt64Pointer(m.GroupID),
+		GroupBadges: m.GroupBadges,
+		Models:      models,
 	}, nil
 }
 
@@ -237,6 +238,7 @@ func buildUserViewFromSummary(
 		Provider:         m.Provider,
 		GroupName:        m.GroupName,
 		GroupID:          cloneInt64Pointer(m.GroupID),
+		GroupBadges:      m.GroupBadges,
 		PrimaryModel:     m.PrimaryModel,
 		PrimaryStatus:    summary.PrimaryStatus,
 		PrimaryLatencyMs: summary.PrimaryLatencyMs,

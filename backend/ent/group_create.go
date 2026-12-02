@@ -98,6 +98,12 @@ func (_c *GroupCreate) SetI18n(v domain.GroupI18n) *GroupCreate {
 	return _c
 }
 
+// SetBadges sets the "badges" field.
+func (_c *GroupCreate) SetBadges(v domain.GroupBadges) *GroupCreate {
+	_c.mutation.SetBadges(v)
+	return _c
+}
+
 // SetRateMultiplier sets the "rate_multiplier" field.
 func (_c *GroupCreate) SetRateMultiplier(v float64) *GroupCreate {
 	_c.mutation.SetRateMultiplier(v)
@@ -1071,6 +1077,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultI18n
 		_c.mutation.SetI18n(v)
 	}
+	if _, ok := _c.mutation.Badges(); !ok {
+		v := group.DefaultBadges
+		_c.mutation.SetBadges(v)
+	}
 	if _, ok := _c.mutation.RateMultiplier(); !ok {
 		v := group.DefaultRateMultiplier
 		_c.mutation.SetRateMultiplier(v)
@@ -1260,6 +1270,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.I18n(); !ok {
 		return &ValidationError{Name: "i18n", err: errors.New(`ent: missing required field "Group.i18n"`)}
+	}
+	if _, ok := _c.mutation.Badges(); !ok {
+		return &ValidationError{Name: "badges", err: errors.New(`ent: missing required field "Group.badges"`)}
 	}
 	if _, ok := _c.mutation.RateMultiplier(); !ok {
 		return &ValidationError{Name: "rate_multiplier", err: errors.New(`ent: missing required field "Group.rate_multiplier"`)}
@@ -1502,6 +1515,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.I18n(); ok {
 		_spec.SetField(group.FieldI18n, field.TypeJSON, value)
 		_node.I18n = value
+	}
+	if value, ok := _c.mutation.Badges(); ok {
+		_spec.SetField(group.FieldBadges, field.TypeJSON, value)
+		_node.Badges = value
 	}
 	if value, ok := _c.mutation.RateMultiplier(); ok {
 		_spec.SetField(group.FieldRateMultiplier, field.TypeFloat64, value)
@@ -1976,6 +1993,18 @@ func (u *GroupUpsert) SetI18n(v domain.GroupI18n) *GroupUpsert {
 // UpdateI18n sets the "i18n" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateI18n() *GroupUpsert {
 	u.SetExcluded(group.FieldI18n)
+	return u
+}
+
+// SetBadges sets the "badges" field.
+func (u *GroupUpsert) SetBadges(v domain.GroupBadges) *GroupUpsert {
+	u.Set(group.FieldBadges, v)
+	return u
+}
+
+// UpdateBadges sets the "badges" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateBadges() *GroupUpsert {
+	u.SetExcluded(group.FieldBadges)
 	return u
 }
 
@@ -3116,6 +3145,20 @@ func (u *GroupUpsertOne) SetI18n(v domain.GroupI18n) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateI18n() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateI18n()
+	})
+}
+
+// SetBadges sets the "badges" field.
+func (u *GroupUpsertOne) SetBadges(v domain.GroupBadges) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetBadges(v)
+	})
+}
+
+// UpdateBadges sets the "badges" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateBadges() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateBadges()
 	})
 }
 
@@ -4590,6 +4633,20 @@ func (u *GroupUpsertBulk) SetI18n(v domain.GroupI18n) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateI18n() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateI18n()
+	})
+}
+
+// SetBadges sets the "badges" field.
+func (u *GroupUpsertBulk) SetBadges(v domain.GroupBadges) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetBadges(v)
+	})
+}
+
+// UpdateBadges sets the "badges" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateBadges() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateBadges()
 	})
 }
 

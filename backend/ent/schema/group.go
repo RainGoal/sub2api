@@ -49,6 +49,10 @@ func (Group) Fields() []ent.Field {
 			Default(domain.GroupI18n{}).
 			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
 			Comment("名称与描述的界面语言译文：语言代码 -> {name, description}；缺失的语言沿用 name/description"),
+		field.JSON("badges", domain.GroupBadges{}).
+			Default(domain.GroupBadges{}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("分组展示标签，最多三个；含英文译文与有效期"),
 		field.Float("rate_multiplier").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(1.0),

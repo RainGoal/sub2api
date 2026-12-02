@@ -7,6 +7,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -243,6 +244,7 @@ type CreateGroupInput struct {
 	Name                      string
 	Description               string
 	I18n                      GroupI18n // 名称与描述的界面语言译文
+	Badges                    domain.GroupBadges
 	Platform                  string
 	RateMultiplier            float64
 	IsExclusive               bool
@@ -324,7 +326,8 @@ type CreateGroupInput struct {
 type UpdateGroupInput struct {
 	Name                      string
 	Description               *string
-	I18n                      *GroupI18n // nil 表示不修改；非 nil 整体替换
+	I18n                      *GroupI18n          // nil 表示不修改；非 nil 整体替换
+	Badges                    *domain.GroupBadges // nil keeps the stored badges; an empty slice clears them.
 	Platform                  string
 	RateMultiplier            *float64 // 使用指针以支持设置为0
 	IsExclusive               *bool

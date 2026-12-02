@@ -93,13 +93,16 @@ type APIKey struct {
 }
 
 type Group struct {
-	ID             int64   `json:"id"`
-	Name           string  `json:"name"`
-	Description    string  `json:"description"`
-	Platform       string  `json:"platform"`
-	RateMultiplier float64 `json:"rate_multiplier"`
-	IsExclusive    bool    `json:"is_exclusive"`
-	Status         string  `json:"status"`
+	ID             int64                   `json:"id"`
+	Name           string                  `json:"name"`
+	Description    string                  `json:"description"`
+	Platform       string                  `json:"platform"`
+	RateMultiplier float64                 `json:"rate_multiplier"`
+	IsExclusive    bool                    `json:"is_exclusive"`
+	Status         string                  `json:"status"`
+	SortOrder      int                     `json:"sort_order"`
+	Badges         []domain.UserGroupBadge `json:"badges,omitempty"`
+	rawBadges      domain.GroupBadges
 
 	// I18n 名称与描述的各语言译文。只有管理端输出；用户侧接口经 Localized 把
 	// name/description 换成请求语言的版本后清空本字段。
@@ -173,6 +176,8 @@ type Group struct {
 // 注意：普通用户接口不得返回 model_routing/account_count/account_groups 等内部信息。
 type AdminGroup struct {
 	Group
+	// The explicit field overrides the embedded user projection in JSON.
+	Badges domain.GroupBadges `json:"badges"`
 	// ForceOpenAIFast 是管理端请求策略，用户侧分组 DTO 无需暴露。
 	ForceOpenAIFast bool `json:"force_openai_fast"`
 	// FreeOpenAIFast 是管理端计费策略，用户侧分组 DTO 无需暴露。
@@ -206,9 +211,6 @@ type AdminGroup struct {
 	AccountCount            int64          `json:"account_count,omitempty"`
 	ActiveAccountCount      int64          `json:"active_account_count,omitempty"`
 	RateLimitedAccountCount int64          `json:"rate_limited_account_count,omitempty"`
-
-	// 分组排序
-	SortOrder int `json:"sort_order"`
 }
 
 type Account struct {

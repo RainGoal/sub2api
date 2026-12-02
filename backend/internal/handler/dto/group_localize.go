@@ -1,5 +1,7 @@
 package dto
 
+import "time"
+
 // 用户侧接口在输出前调用 Localized：把分组的名称与描述换成请求首选语言
 // （Accept-Language）的版本，并去掉译文表。管理端接口不调用，保留原字段与译文表，
 // 分组编辑表单依赖原字段回写。
@@ -10,6 +12,7 @@ func (g *Group) Localized(acceptLanguage string) *Group {
 		return nil
 	}
 	g.Name, g.Description = g.I18n.Localize(acceptLanguage, g.Name, g.Description)
+	g.Badges = g.rawBadges.LocalizeActive(acceptLanguage, time.Now())
 	g.I18n = nil
 	return g
 }

@@ -28,6 +28,8 @@ const (
 	FieldDescription = "description"
 	// FieldI18n holds the string denoting the i18n field in the database.
 	FieldI18n = "i18n"
+	// FieldBadges holds the string denoting the badges field in the database.
+	FieldBadges = "badges"
 	// FieldRateMultiplier holds the string denoting the rate_multiplier field in the database.
 	FieldRateMultiplier = "rate_multiplier"
 	// FieldPeakRateEnabled holds the string denoting the peak_rate_enabled field in the database.
@@ -233,6 +235,7 @@ var Columns = []string{
 	FieldName,
 	FieldDescription,
 	FieldI18n,
+	FieldBadges,
 	FieldRateMultiplier,
 	FieldPeakRateEnabled,
 	FieldPeakStart,
@@ -334,6 +337,8 @@ var (
 	NameValidator func(string) error
 	// DefaultI18n holds the default value on creation for the "i18n" field.
 	DefaultI18n domain.GroupI18n
+	// DefaultBadges holds the default value on creation for the "badges" field.
+	DefaultBadges domain.GroupBadges
 	// DefaultRateMultiplier holds the default value on creation for the "rate_multiplier" field.
 	DefaultRateMultiplier float64
 	// DefaultPeakRateEnabled holds the default value on creation for the "peak_rate_enabled" field.

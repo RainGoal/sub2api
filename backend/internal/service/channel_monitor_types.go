@@ -42,6 +42,7 @@ type ChannelMonitor struct {
 	ExtraModels     []string
 	GroupName       string
 	GroupID         *int64
+	GroupBadges     domain.GroupBadges
 	Enabled         bool
 	IntervalSeconds int
 	JitterSeconds   int // 每次调度 ± [0, jitter] 的随机偏移（秒），0 = 固定间隔
@@ -154,6 +155,7 @@ type UserMonitorView struct {
 	Provider             string
 	GroupName            string
 	GroupID              *int64
+	GroupBadges          domain.GroupBadges
 	PrimaryModel         string
 	PrimaryStatus        string
 	PrimaryLatencyMs     *int
@@ -183,12 +185,13 @@ type ExtraModelStatus struct {
 
 // UserMonitorDetail 用户只读视图：监控详情（含全部模型 7d/15d/30d 可用率与平均延迟）。
 type UserMonitorDetail struct {
-	ID        int64
-	Name      string
-	Provider  string
-	GroupName string
-	GroupID   *int64
-	Models    []ModelDetail
+	ID          int64
+	Name        string
+	Provider    string
+	GroupName   string
+	GroupID     *int64
+	GroupBadges domain.GroupBadges
+	Models      []ModelDetail
 }
 
 // ModelDetail 单个模型的可用率/延迟统计。
