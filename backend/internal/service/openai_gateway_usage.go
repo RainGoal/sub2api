@@ -324,9 +324,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// service_tier for upstream accounting, but evaluate ActualCost once more at
 	// the Standard tier using the same channel, peak, and long-context policy.
 	if groupBillsOpenAIFastAtStandard(apiKey, billingAccount, serviceTier) {
+		standardResult := *result
+		standardResult.ServiceTierBillingMultiplier = nil
 		standardCost, standardErr := s.calculateOpenAIRecordUsageCost(
 			ctx,
-			result,
+			&standardResult,
 			apiKey,
 			billingModels,
 			multiplier,
@@ -513,7 +515,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		accountCostInput := CostInput{
 			Model: sentModel, Tokens: tokens, RequestCount: 1, PricingAt: pricingAt,
 			ServiceTier: serviceTier, ReasoningEffort: optionalStringValue(result.ReasoningEffort),
-			SizeTier: NormalizeImageBillingTierOrDefault(result.ImageSize),
+			ServiceTierBillingMultiplier: result.ServiceTierBillingMultiplier,
+			serviceTierBillingDowngraded: result.serviceTierBillingDowngraded,
+			SizeTier:                     NormalizeImageBillingTierOrDefault(result.ImageSize),
 		}
 		if isVideoUsage {
 			accountCostInput.SizeTier = NormalizeVideoBillingResolutionOrDefault(result.VideoResolution)
@@ -539,6 +543,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			tokens, cost.TotalCost, pricingAt,
 			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt,
+			result.ServiceTierBillingMultiplier, result.serviceTierBillingDowngraded,
 		)
 	}
 	if input.AccountStatsCostOverride != nil {
@@ -707,6 +712,8 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 				tokens,
 				serviceTier,
 				optionalStringValue(result.ReasoningEffort),
+				result.ServiceTierBillingMultiplier,
+				result.serviceTierBillingDowngraded,
 				longContextBillingGate,
 				modelLongContextExempt,
 			)
@@ -813,6 +820,8 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 	tokens UsageTokens,
 	serviceTier string,
 	reasoningEffort string,
+	tierOverride *float64,
+	downgraded bool,
 	longContextBillingGate *bool,
 	modelLongContextExempt bool,
 ) (*CostBreakdown, error) {
@@ -822,6 +831,8 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 			Ctx: ctx, Model: billingModel, GroupID: &gid, Group: apiKey.Group,
 			Tokens: tokens, RequestCount: 1, RateMultiplier: multiplier, PricingAt: pricingAt,
 			ServiceTier: serviceTier, ReasoningEffort: reasoningEffort, Resolver: s.resolver,
+			ServiceTierBillingMultiplier:   tierOverride,
+			serviceTierBillingDowngraded:   downgraded,
 			LongContextBillingEnabled:      longContextBillingGate,
 			DisableModelLongContextPricing: modelLongContextExempt,
 		})
@@ -832,6 +843,9 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageTokenCost(
 		multiplier,
 		serviceTier,
 		(longContextBillingGate == nil || *longContextBillingGate) && !modelLongContextExempt,
+		tierOverride,
+		downgraded,
+		reasoningEffort,
 	)
 }
 

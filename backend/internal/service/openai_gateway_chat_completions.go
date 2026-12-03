@@ -325,7 +325,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if err != nil {
 		return nil, err
 	}
-	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, responsesBody)
+	updatedBody, tierBillingMultiplier, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, responsesBody)
 	if policyErr != nil {
 		var blocked *OpenAIFastBlockedError
 		if errors.As(policyErr, &blocked) {
@@ -468,6 +468,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		notifyOpenAIAutoReset(*account.ParentAccountID)
 	}
 
+	if result != nil {
+		result.ServiceTierBillingMultiplier = tierBillingMultiplier
+	}
 	return result, handleErr
 }
 

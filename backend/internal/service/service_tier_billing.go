@@ -95,6 +95,13 @@ func ApplyOpenAIServiceTierBillingResolution(account *Account, result *OpenAIFor
 	if resolution.Downgraded {
 		billing := resolution.Billing
 		result.ServiceTier = &billing
+		result.serviceTierBillingDowngraded = true
+		// Standard tiers have a fixed 1× base. Flex and Priority can have
+		// model/channel-specific pricing and are capped in the cost calculation.
+		rank, _ := serviceTierCostRank(billing)
+		if rank == 1 && result.ServiceTierBillingMultiplier != nil && *result.ServiceTierBillingMultiplier > 1 {
+			result.ServiceTierBillingMultiplier = nil
+		}
 	}
 	return resolution
 }

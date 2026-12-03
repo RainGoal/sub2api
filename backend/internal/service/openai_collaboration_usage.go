@@ -62,7 +62,7 @@ func (s *OpenAIGatewayService) recordCollaborationFailedAttemptUsage(ctx context
 	}
 	gate := openAILongContextBillingGate(billingAccount)
 	exempt := openAISubscriptionLongContextExempt(billingAccount, tierResult)
-	cost, err := s.calculateOpenAIRecordUsageTokenCost(dbCtx, key, model, 1, pricingAt, tokens, tier, effort, gate, exempt)
+	cost, err := s.calculateOpenAIRecordUsageTokenCost(dbCtx, key, model, 1, pricingAt, tokens, tier, effort, nil, false, gate, exempt)
 	if err != nil || cost == nil || !validSalesCost(cost.TotalCost) {
 		return "cost_unknown", fmt.Errorf("price failed collaboration attempt: %w", errors.Join(err, errors.New("valid token cost is required")))
 	}
@@ -78,7 +78,7 @@ func (s *OpenAIGatewayService) recordCollaborationFailedAttemptUsage(ctx context
 		log.AccountStatsCost, log.AccountRateMultiplier = purchase, &one
 	} else if key.GroupID != nil {
 		applyAccountStatsCost(dbCtx, log, s.channelService, s.billingService, account.ID, *key.GroupID,
-			model, model, tokens, cost.TotalCost, pricingAt, accountStatsLongContextPricingEnabled(gate) && !exempt)
+			model, model, tokens, cost.TotalCost, pricingAt, accountStatsLongContextPricingEnabled(gate) && !exempt, nil, false)
 	}
 	return s.persistCollaborationFailedAttemptUsage(dbCtx, account, body, log)
 }

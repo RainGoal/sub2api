@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -317,16 +318,16 @@ func TestOpenAIFastBilling_FastMultiplierOverridesEnforcedRatio(t *testing.T) {
 	pricing.FastMultiplier = &multiplier
 
 	tokens := UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000}
-	standard := svc.computeTokenBreakdown(pricing, tokens, 1, "", false)
-	fast := svc.computeTokenBreakdown(pricing, tokens, 1, "fast", false)
-	priority := svc.computeTokenBreakdown(pricing, tokens, 1, "priority", false)
+	standard := svc.computeTokenBreakdown(pricing, tokens, 1, "", false, nil, false)
+	fast := svc.computeTokenBreakdown(pricing, tokens, 1, "fast", false, nil, false)
+	priority := svc.computeTokenBreakdown(pricing, tokens, 1, "priority", false, nil, false)
 
 	require.InDelta(t, standard.TotalCost*1.7, fast.TotalCost, 1e-9)
 	require.InDelta(t, fast.TotalCost, priority.TotalCost, 1e-12)
 
 	withoutOverride := *pricing
 	withoutOverride.FastMultiplier = nil
-	enforced := svc.computeTokenBreakdown(&withoutOverride, tokens, 1, "fast", false)
+	enforced := svc.computeTokenBreakdown(&withoutOverride, tokens, 1, "fast", false, nil, false)
 	require.InDelta(t, standard.TotalCost*2.5, enforced.TotalCost, 1e-9,
 		"without FastMultiplier the same enforced prices still bill 2.5x")
 }
@@ -695,6 +696,64 @@ func TestForwardAsChatCompletions_KeepsOutboundAndObservedServiceTiersSeparate(t
 // ---------------------------------------------------------------------------
 // policy filter：删除 service_tier 后不得再按原请求 Fast 计费
 // ---------------------------------------------------------------------------
+
+func TestOpenAIFastPolicyUltrafastHTTPEntryPoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const responsesJSON = `{"model":"gpt-5.5","input":"hello","stream":false}`
+	const chatJSON = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"stream":false}`
+	const responsesReply = `{"id":"resp_1","object":"response","status":"completed","model":"gpt-5.5","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+	const chatReply = `{"id":"chatcmpl_1","object":"chat.completion","model":"gpt-5.5","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
+	const responsesSSE = "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"it_1\",\"output_index\":0,\"delta\":\"hi\"}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":" + responsesReply + "}\n\n"
+	for _, tc := range []struct {
+		name, endpoint, body, response, responseType string
+		supportsResponses, passthrough, fallback     bool
+	}{
+		{"responses", "/v1/responses", responsesJSON, responsesReply, "application/json", true, false, false},
+		{"passthrough", "/v1/responses", responsesJSON, responsesReply, "application/json", true, true, false},
+		{"responses to chat", "/v1/responses", responsesJSON, chatReply, "application/json", false, false, true},
+		{"direct chat", "/v1/chat/completions", chatJSON, chatReply, "application/json", false, false, false},
+		{"chat to responses", "/v1/chat/completions", chatJSON, responsesSSE, "text/event-stream", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, tc.endpoint, strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			account := &Account{
+				ID: 101, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "sk-test", "base_url": "http://upstream.example"},
+				Extra:       map[string]any{"openai_responses_supported": tc.supportsResponses, "openai_passthrough": tc.passthrough},
+			}
+			if tc.fallback {
+				account.Extra[openai_compat.ExtraKeyResponsesMode] = string(openai_compat.ResponsesSupportModeForceChatCompletions)
+			}
+			multiplier := 1.5
+			svc := newOpenAIGatewayServiceWithSettings(t, &OpenAIFastPolicySettings{Rules: []OpenAIFastPolicyRule{{
+				Scope: "apikey", ServiceTier: "missing", Action: "force_ultrafast",
+				AccountIDs: []int64{account.ID}, BillingMultiplier: &multiplier,
+			}}})
+			svc.cfg = &config.Config{}
+			svc.cfg.Security.URLAllowlist.AllowInsecureHTTP = true
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{tc.responseType}},
+				Body: io.NopCloser(strings.NewReader(tc.response)),
+			}}
+			svc.httpUpstream = upstream
+			var result *OpenAIForwardResult
+			var err error
+			if tc.endpoint == "/v1/chat/completions" {
+				result, err = svc.ForwardAsChatCompletions(context.Background(), c, account, []byte(tc.body), "", "gpt-5.5")
+			} else {
+				result, err = svc.Forward(context.Background(), c, account, []byte(tc.body))
+			}
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, "ultrafast", gjson.GetBytes(upstream.lastBody, "service_tier").String())
+			require.Equal(t, "ultrafast", optionalStringValue(result.ServiceTier))
+			require.Equal(t, &multiplier, result.ServiceTierBillingMultiplier)
+		})
+	}
+}
 
 func TestForward_ServiceTierFilteredByPolicyBillsStandard(t *testing.T) {
 	gin.SetMode(gin.TestMode)

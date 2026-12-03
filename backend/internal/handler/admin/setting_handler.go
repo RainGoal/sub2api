@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
@@ -429,7 +430,7 @@ func openaiFastPolicySettingsToDTO(s *service.OpenAIFastPolicySettings) *dto.Ope
 	}
 	rules := make([]dto.OpenAIFastPolicyRule, len(s.Rules))
 	for i, r := range s.Rules {
-		rules[i] = dto.OpenAIFastPolicyRule(r)
+		rules[i] = dto.OpenAIFastPolicyRule(cloneOpenAIFastPolicyRule(r))
 	}
 	return &dto.OpenAIFastPolicySettings{Rules: rules}
 }
@@ -446,7 +447,7 @@ func openaiFastPolicySettingsFromDTO(s *dto.OpenAIFastPolicySettings) *service.O
 	}
 	rules := make([]service.OpenAIFastPolicyRule, len(s.Rules))
 	for i, r := range s.Rules {
-		rules[i] = service.OpenAIFastPolicyRule(r)
+		rules[i] = cloneOpenAIFastPolicyRule(service.OpenAIFastPolicyRule(r))
 		tier := strings.ToLower(strings.TrimSpace(rules[i].ServiceTier))
 		if tier == "" {
 			tier = service.OpenAIFastTierAny
@@ -454,6 +455,17 @@ func openaiFastPolicySettingsFromDTO(s *dto.OpenAIFastPolicySettings) *service.O
 		rules[i].ServiceTier = tier
 	}
 	return &service.OpenAIFastPolicySettings{Rules: rules}
+}
+
+func cloneOpenAIFastPolicyRule(rule service.OpenAIFastPolicyRule) service.OpenAIFastPolicyRule {
+	rule.UserIDs = slices.Clone(rule.UserIDs)
+	rule.AccountIDs = slices.Clone(rule.AccountIDs)
+	rule.ModelWhitelist = slices.Clone(rule.ModelWhitelist)
+	if rule.BillingMultiplier != nil {
+		multiplier := *rule.BillingMultiplier
+		rule.BillingMultiplier = &multiplier
+	}
+	return rule
 }
 
 func loginAgreementDocumentsToDTO(items []service.LoginAgreementDocument) []dto.LoginAgreementDocument {

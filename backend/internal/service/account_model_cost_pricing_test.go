@@ -16,6 +16,23 @@ func modelCostAccount(platform string, entries ...ChannelModelPricing) *Account 
 		Extra:          map[string]any{AccountModelCostPricingExtraKey: entries}}
 }
 
+func TestResolveAccountModelCost_OpenAIFastPolicyTierOverride(t *testing.T) {
+	account := modelCostAccount(PlatformOpenAI, ChannelModelPricing{
+		Models: []string{"gpt-5.6-sol"}, BillingMode: BillingModeToken,
+		InputPrice: testPtrFloat64(0.001), FastMultiplier: testPtrFloat64(3),
+		ReasoningEffortMultipliers: map[string]float64{"high": 2},
+	})
+	for _, multiplier := range []float64{1, 1.5, 6} {
+		cost, err := ResolveAccountModelCost(context.Background(), &BillingService{}, account, CostInput{
+			Model: "gpt-5.6-sol", Tokens: UsageTokens{InputTokens: 100},
+			ServiceTier: "priority", ServiceTierBillingMultiplier: &multiplier, ReasoningEffort: "high",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, cost)
+		require.InDelta(t, 0.2*multiplier, *cost, 1e-12)
+	}
+}
+
 func TestAccountModelCostValidation(t *testing.T) {
 	valid := ChannelModelPricing{Models: []string{"custom"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(0)}
 	for _, tc := range []struct {

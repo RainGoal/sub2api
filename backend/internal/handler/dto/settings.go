@@ -529,6 +529,8 @@ type OpenAIFastPolicyRule struct {
 	Action               string   `json:"action"`
 	Scope                string   `json:"scope"`
 	UserIDs              []int64  `json:"user_ids,omitempty"`
+	AccountIDs           []int64  `json:"account_ids,omitempty"`
+	BillingMultiplier    *float64 `json:"billing_multiplier,omitempty"`
 	ErrorMessage         string   `json:"error_message,omitempty"`
 	ModelWhitelist       []string `json:"model_whitelist,omitempty"`
 	FallbackAction       string   `json:"fallback_action,omitempty"`

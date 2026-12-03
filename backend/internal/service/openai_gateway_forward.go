@@ -715,39 +715,15 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		}
 	}
 
-	rawTier := requestView.ServiceTier
-	if openAIGroupForcesFast(ctx, account) {
-		rawTier = OpenAIFastTierPriority
-		if requestView.ServiceTier != OpenAIFastTierPriority {
-			markPatchSet("service_tier", OpenAIFastTierPriority)
-		}
+	tier, filterTier, tierBillingMultiplier, blocked := s.resolveOpenAIFastPolicyTier(ctx, account, upstreamModel, requestView.ServiceTier)
+	if blocked != nil {
+		writeOpenAIFastPolicyBlockedResponse(c, blocked, account)
+		return nil, blocked
 	}
-	if rawTier != "" {
-		if normTier := normalizedOpenAIServiceTierValue(rawTier); normTier != "" {
-			action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, upstreamModel, normTier)
-			switch action {
-			case BetaPolicyActionBlock:
-				msg := errMsg
-				if msg == "" {
-					msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, upstreamModel)
-				}
-				blocked := &OpenAIFastBlockedError{Message: msg}
-				writeOpenAIFastPolicyBlockedResponse(c, blocked, account)
-				return nil, blocked
-			case BetaPolicyActionFilter:
-				markPatchDelete("service_tier")
-			case OpenAIFastPolicyActionForcePriority:
-				if rawTier != OpenAIFastTierPriority {
-					markPatchSet("service_tier", OpenAIFastTierPriority)
-				}
-			default:
-				if normTier != rawTier {
-					markPatchSet("service_tier", normTier)
-				}
-			}
-		}
-	} else if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, upstreamModel) {
-		markPatchSet("service_tier", OpenAIFastTierPriority)
+	if filterTier {
+		markPatchDelete("service_tier")
+	} else if tier != requestView.ServiceTier {
+		markPatchSet("service_tier", tier)
 	}
 
 	if account.UsesOpenAICodexProtocol() {
@@ -1049,6 +1025,9 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 				)
 			}
 			break
+		}
+		if wsResult != nil {
+			wsResult.ServiceTierBillingMultiplier = tierBillingMultiplier
 		}
 		if IsOpenAIClientPayloadError(wsErr) {
 			if wsResult != nil {
@@ -1434,6 +1413,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
 			UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 			ServiceTier:                   resolvedOpenAIUpstreamServiceTier(c, serviceTier),
+			ServiceTierBillingMultiplier:  tierBillingMultiplier,
 			ReasoningEffort:               reasoningEffort,
 			Stream:                        reqStream,
 			OpenAIWSMode:                  false,

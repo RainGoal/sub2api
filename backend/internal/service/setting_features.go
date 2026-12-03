@@ -1022,7 +1022,7 @@ func (s *SettingService) SetOpenAIFastPolicySettings(ctx context.Context, settin
 
 	validActions := map[string]bool{
 		BetaPolicyActionPass: true, BetaPolicyActionFilter: true, BetaPolicyActionBlock: true,
-		OpenAIFastPolicyActionForcePriority: true,
+		OpenAIFastPolicyActionForcePriority: true, OpenAIFastPolicyActionForceUltrafast: true,
 	}
 	validScopes := map[string]bool{
 		BetaPolicyScopeAll: true, BetaPolicyScopeOAuth: true, BetaPolicyScopeAPIKey: true, BetaPolicyScopeBedrock: true,
@@ -1056,6 +1056,24 @@ func (s *SettingService) SetOpenAIFastPolicySettings(ctx context.Context, settin
 				return fmt.Errorf("rule[%d]: user_ids[%d] duplicates user_id %d", i, j, userID)
 			}
 			seenUserIDs[userID] = struct{}{}
+		}
+		seenAccountIDs := make(map[int64]struct{}, len(rule.AccountIDs))
+		for j, accountID := range rule.AccountIDs {
+			if accountID <= 0 {
+				return fmt.Errorf("rule[%d]: account_ids[%d] must be positive", i, j)
+			}
+			if _, exists := seenAccountIDs[accountID]; exists {
+				return fmt.Errorf("rule[%d]: account_ids[%d] duplicates account_id %d", i, j, accountID)
+			}
+			seenAccountIDs[accountID] = struct{}{}
+		}
+		if m := rule.BillingMultiplier; m != nil {
+			if rule.Action == BetaPolicyActionBlock || rule.Action == BetaPolicyActionFilter {
+				return fmt.Errorf("rule[%d]: billing_multiplier is not allowed with action %q", i, rule.Action)
+			}
+			if *m <= 0 || math.IsNaN(*m) || math.IsInf(*m, 0) {
+				return fmt.Errorf("rule[%d]: billing_multiplier must be a finite positive number", i)
+			}
 		}
 		for j, pattern := range rule.ModelWhitelist {
 			trimmed := strings.TrimSpace(pattern)

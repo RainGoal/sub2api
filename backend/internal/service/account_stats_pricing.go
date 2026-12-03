@@ -35,12 +35,8 @@ func resolveAccountStatsCost(
 	serviceTier string,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
-	reasoningEfforts ...string,
+	tierCost CostInput,
 ) *float64 {
-	reasoningEffort := ""
-	if len(reasoningEfforts) > 0 {
-		reasoningEffort = reasoningEfforts[0]
-	}
 	if channelService == nil || upstreamModel == "" {
 		return nil
 	}
@@ -52,7 +48,7 @@ func resolveAccountStatsCost(
 	platform := channelService.GetGroupPlatform(ctx, groupID)
 
 	// 优先级 1：自定义规则（始终尝试）
-	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestCount, reasoningEffort); cost != nil {
+	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestCount, tierCost); cost != nil {
 		return cost
 	}
 
@@ -67,7 +63,7 @@ func resolveAccountStatsCost(
 
 	// 优先级 3：模型定价文件（LiteLLM）默认价格
 	if billingService != nil {
-		return tryModelFilePricing(billingService, upstreamModel, tokens, serviceTier, pricingAt, longContextPricingEnabled, reasoningEffort)
+		return tryModelFilePricing(billingService, upstreamModel, tokens, serviceTier, pricingAt, longContextPricingEnabled, tierCost)
 	}
 
 	return nil
@@ -77,26 +73,24 @@ func resolveAccountStatsCost(
 // 与用户计费共用同一条定价管线，避免这里维护第二份"单价 × token 数"实现后，
 // 每加一个定价特性都要手工镜像一次。解析器不配置渠道或分组，保持优先级 3 的
 // 语义：只取模型定价文件，不引入自定义售价。
-func tryModelFilePricing(billingService *BillingService, model string, tokens UsageTokens, serviceTier string, pricingAt time.Time, longContextPricingEnabled bool, reasoningEfforts ...string) *float64 {
-	reasoningEffort := ""
-	if len(reasoningEfforts) > 0 {
-		reasoningEffort = reasoningEfforts[0]
-	}
+func tryModelFilePricing(billingService *BillingService, model string, tokens UsageTokens, serviceTier string, pricingAt time.Time, longContextPricingEnabled bool, tierCost CostInput) *float64 {
 	resolver := NewModelPricingResolver(nil, billingService)
 	resolved := resolver.Resolve(context.Background(), PricingInput{Model: model})
 	// 无分组的解析结果默认开启长上下文，CostInput.LongContextBillingEnabled=false 无法否决，
 	// 因此直接覆写解析结果。
 	resolved.longContextPricingEnabled = longContextPricingEnabled
 	breakdown, err := billingService.CalculateCostUnified(CostInput{
-		Ctx:             context.Background(),
-		Model:           model,
-		Tokens:          tokens,
-		RateMultiplier:  1,
-		ServiceTier:     normalizeBillingServiceTier(serviceTier),
-		ReasoningEffort: reasoningEffort,
-		PricingAt:       pricingAt,
-		Resolver:        resolver,
-		Resolved:        resolved,
+		Ctx:                          context.Background(),
+		Model:                        model,
+		Tokens:                       tokens,
+		RateMultiplier:               1,
+		ServiceTier:                  normalizeBillingServiceTier(serviceTier),
+		ReasoningEffort:              tierCost.ReasoningEffort,
+		ServiceTierBillingMultiplier: tierCost.ServiceTierBillingMultiplier,
+		serviceTierBillingDowngraded: tierCost.serviceTierBillingDowngraded,
+		PricingAt:                    pricingAt,
+		Resolver:                     resolver,
+		Resolved:                     resolved,
 	})
 	if err != nil || breakdown == nil || breakdown.TotalCost <= 0 {
 		return nil
@@ -108,12 +102,8 @@ func tryModelFilePricing(billingService *BillingService, model string, tokens Us
 func tryCustomRules(
 	channel *Channel, accountID, groupID int64,
 	platform, model string, tokens UsageTokens, requestCount int,
-	reasoningEfforts ...string,
+	tierCost CostInput,
 ) *float64 {
-	reasoningEffort := ""
-	if len(reasoningEfforts) > 0 {
-		reasoningEffort = reasoningEfforts[0]
-	}
 	modelLower := strings.ToLower(model)
 	for _, rule := range channel.AccountStatsPricingRules {
 		if !matchAccountStatsRule(&rule, accountID, groupID) {
@@ -125,7 +115,14 @@ func tryCustomRules(
 		}
 		cost := calculateStatsCost(pricing, tokens, requestCount)
 		if cost != nil {
-			*cost *= reasoningEffortBillingMultiplier(reasoningEffort, pricing.ReasoningEffortMultipliers)
+			*cost *= reasoningEffortBillingMultiplier(tierCost.ReasoningEffort, pricing.ReasoningEffortMultipliers)
+			switch pricing.BillingMode {
+			case BillingModePerRequest, BillingModeImage, BillingModeVideo:
+			default:
+				if m := tierCost.ServiceTierBillingMultiplier; m != nil && *m > 0 && (!tierCost.serviceTierBillingDowngraded || *m <= 1) {
+					*cost *= *m
+				}
+			}
 		}
 		return cost
 	}
@@ -273,6 +270,8 @@ func applyAccountStatsCost(
 	totalCost float64,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
+	tierOverride *float64,
+	downgraded bool,
 ) {
 	model := upstreamModel
 	if model == "" {
@@ -291,7 +290,8 @@ func applyAccountStatsCost(
 		reasoningEffort = *usageLog.ReasoningEffort
 	}
 	usageLog.AccountStatsCost = resolveAccountStatsCost(
-		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled, reasoningEffort,
+		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled,
+		CostInput{ReasoningEffort: reasoningEffort, ServiceTierBillingMultiplier: tierOverride, serviceTierBillingDowngraded: downgraded},
 	)
 }
 

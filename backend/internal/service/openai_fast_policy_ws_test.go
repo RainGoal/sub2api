@@ -28,7 +28,7 @@ func TestWSResponseCreate_DefaultPassesPriorityAndNormalizesFast(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","input":[{"type":"input_text","text":"hi"}]}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String(), "default policy should preserve priority tier")
@@ -38,14 +38,14 @@ func TestWSResponseCreate_DefaultPassesPriorityAndNormalizesFast(t *testing.T) {
 	require.Equal(t, "hi", gjson.GetBytes(updated, "input.0.text").String())
 
 	frame = []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"fast"}`)
-	updated, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String(), "fast alias should normalize before reaching upstream")
 
 	// Mixed-case + whitespace variant should also normalize.
 	frame = []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"  Fast  "}`)
-	updated, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String())
@@ -56,13 +56,13 @@ func TestWSResponseCreate_ExplicitFilterStripsServiceTier(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","input":[{"type":"input_text","text":"hi"}]}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(updated), `"service_tier"`, "filter action should strip service_tier")
 
 	frame = []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"fast"}`)
-	updated, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(updated), `"service_tier"`)
@@ -89,13 +89,13 @@ func TestWSResponseCreate_UserScopedRuleOverridesGlobalRule(t *testing.T) {
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
 
 	allowedUserCtx := context.WithValue(context.Background(), ctxkey.UserID, int64(42))
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(allowedUserCtx, account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(allowedUserCtx, account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String())
 
 	otherUserCtx := context.WithValue(context.Background(), ctxkey.UserID, int64(43))
-	updated, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(otherUserCtx, account, "gpt-5.5", frame)
+	updated, _, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(otherUserCtx, account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(updated), `"service_tier"`)
@@ -114,7 +114,7 @@ func TestWSResponseCreate_ForcePriorityRewritesKnownTier(t *testing.T) {
 
 	for _, tier := range []string{"flex", "auto", "default", "scale", "fast", "priority", "ultrafast"} {
 		frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"` + tier + `"}`)
-		updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+		updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 		require.NoError(t, err)
 		require.Nil(t, blocked)
 		require.Equal(t, OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String(),
@@ -130,7 +130,7 @@ func TestWSResponseCreate_GroupForceInjectsMissingTier(t *testing.T) {
 	})
 	frame := []byte(`{"type":"response.create","model":"gpt-5.6-sol","input":[]}`)
 
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, "gpt-5.6-sol", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, "gpt-5.6-sol", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
@@ -148,7 +148,7 @@ func TestWSResponseCreate_ForcePriorityInjectsMissingTier(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5"}`)
 
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
@@ -162,7 +162,7 @@ func TestWSResponseCreate_GroupForceDoesNotTouchOtherFrames(t *testing.T) {
 	})
 	frame := []byte(`{"type":"response.cancel","model":"gpt-5.6-sol"}`)
 
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, "gpt-5.6-sol", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, "gpt-5.6-sol", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated))
@@ -174,7 +174,7 @@ func TestWSResponseCreate_FlexPassThrough(t *testing.T) {
 
 	// Default policy has no rules; flex is left untouched.
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"flex"}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, "flex", gjson.GetBytes(updated, "service_tier").String(), "flex frames must reach upstream untouched under default policy")
@@ -195,7 +195,7 @@ func TestWSResponseCreate_BlockReturnsTypedError(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.NotNil(t, blocked)
 	require.Equal(t, "ws fast blocked", blocked.Message)
@@ -208,7 +208,7 @@ func TestWSResponseCreate_NoServiceTierUntouched(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","input":[]}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated), "no service_tier present must result in zero mutation")
@@ -229,7 +229,7 @@ func TestWSResponseCreate_NonResponseCreateFrameUntouched(t *testing.T) {
 
 	// response.cancel happens to carry a service_tier-shaped field — must not be touched.
 	frame := []byte(`{"type":"response.cancel","service_tier":"priority"}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated))
@@ -255,14 +255,14 @@ func TestWSResponseCreate_EmptyTypeFrameUntouched(t *testing.T) {
 	// Frame with no "type" field: must pass through completely unchanged
 	// even with a service_tier-shaped field present.
 	frame := []byte(`{"service_tier":"priority","model":"gpt-5.5"}`)
-	updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated), "empty type must NOT be policy-checked — Realtime spec requires type, malformed frames are passed through")
 
 	// Explicit empty string also passes through.
 	frame = []byte(`{"type":"","service_tier":"priority","model":"gpt-5.5"}`)
-	updated, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+	updated, _, blocked, err = svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated))
@@ -380,7 +380,8 @@ func TestPolicyEnforcingFrameConn_FollowupFrameWithoutModelUsesCapturedModel(t *
 			if model == "" {
 				model = capturedSessionModel
 			}
-			return svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			out, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			return out, blocked, err
 		},
 	}
 
@@ -428,7 +429,8 @@ func TestPolicyEnforcingFrameConn_WithoutCapturedFallbackPolicyMisses(t *testing
 		filter: func(msgType coderws.MessageType, payload []byte) ([]byte, *OpenAIFastBlockedError, error) {
 			// NO fallback — emulate the pre-fix behavior.
 			model := openAIWSPassthroughPolicyModelForFrame(account, payload)
-			return svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			out, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			return out, blocked, err
 		},
 	}
 
@@ -446,7 +448,7 @@ func TestPolicyEnforcingFrameConn_WithoutCapturedFallbackPolicyMisses(t *testing
 // captureConn upstream and asserts that a client frame with service_tier=fast
 // is normalized + filtered out by an explicit admin policy before being
 // written upstream.
-func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) {
+func TestWSResponseCreate_IngressAppliesServiceTierPolicyPerTurn(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	cfg := &config.Config{}
@@ -467,6 +469,8 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
 			[]byte(`{"type":"response.completed","response":{"id":"resp_ws_filter_1","model":"gpt-5.5","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_ws_ultrafast_2","model":"gpt-5.5","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			[]byte(`{"type":"response.completed","response":{"id":"resp_ws_filter_3","model":"gpt-5.5","usage":{"input_tokens":1,"output_tokens":1}}}`),
 		},
 	}
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
@@ -474,7 +478,12 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 	pool.setClientDialerForTest(captureDialer)
 
 	repo := &openAIFastPolicyRepoStub{values: map[string]string{}}
-	filterPolicyJSON, err := json.Marshal(openAIFastFilterPriorityPolicy())
+	policy := openAIFastFilterPriorityPolicy()
+	policy.Rules = append(policy.Rules, OpenAIFastPolicyRule{
+		Scope: "apikey", ServiceTier: "missing", Action: "force_ultrafast",
+		AccountIDs: []int64{901}, BillingMultiplier: float64Ptr(1.5),
+	})
+	filterPolicyJSON, err := json.Marshal(policy)
 	require.NoError(t, err)
 	repo.values[SettingKeyOpenAIFastPolicySettings] = string(filterPolicyJSON)
 
@@ -503,6 +512,7 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 	}
 
 	serverErrCh := make(chan error, 1)
+	turnResults := make([]*OpenAIForwardResult, 0, 3)
 	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := coderws.Accept(w, r, &coderws.AcceptOptions{
 			CompressionMode: coderws.CompressionContextTakeover,
@@ -527,7 +537,10 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 			serverErrCh <- readErr
 			return
 		}
-		serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "sk-test", firstMessage, nil)
+		hooks := &OpenAIWSIngressHooks{AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+			turnResults = append(turnResults, result)
+		}}
+		serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, account, "sk-test", firstMessage, hooks)
 	}))
 	defer wsServer.Close()
 
@@ -547,6 +560,18 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 	require.NoError(t, readErr)
 	require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
 
+	for _, frame := range []string{
+		`{"type":"response.create","model":"gpt-5.5","input":[]}`,
+		`{"type":"response.create","model":"gpt-5.5","input":[],"service_tier":"fast"}`,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		require.NoError(t, clientConn.Write(ctx, coderws.MessageText, []byte(frame)))
+		_, event, err := clientConn.Read(ctx)
+		cancel()
+		require.NoError(t, err)
+		require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
+	}
+
 	require.NoError(t, clientConn.Close(coderws.StatusNormalClosure, "done"))
 
 	select {
@@ -556,12 +581,19 @@ func TestWSResponseCreate_IngressFiltersServiceTierBeforeUpstream(t *testing.T) 
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
 
-	require.Len(t, captureConn.writes, 1, "上游应只收到一条 response.create")
+	require.Len(t, captureConn.writes, 3)
 	upstream := captureConn.writes[0]
 	_, hasServiceTier := upstream["service_tier"]
 	require.False(t, hasServiceTier, "上游收到的 response.create 不应包含 service_tier 字段（已被 fast policy filter 删除）")
 	require.Equal(t, "response.create", upstream["type"])
 	require.Equal(t, "gpt-5.5", upstream["model"])
+	require.Equal(t, "ultrafast", captureConn.writes[1]["service_tier"])
+	require.NotContains(t, captureConn.writes[2], "service_tier")
+	require.Len(t, turnResults, 3)
+	require.Nil(t, turnResults[0].ServiceTierBillingMultiplier)
+	require.Equal(t, "ultrafast", optionalStringValue(turnResults[1].ServiceTier))
+	require.Equal(t, float64Ptr(1.5), turnResults[1].ServiceTierBillingMultiplier)
+	require.Nil(t, turnResults[2].ServiceTierBillingMultiplier)
 }
 
 // TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream is the
@@ -756,7 +788,7 @@ func TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 
 	body := []byte(`{"model":"gpt-5.5","service_tier":"priority","input":[]}`)
-	updated, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", body)
+	updated, _, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", body)
 	require.Error(t, err)
 	var blocked *OpenAIFastBlockedError
 	require.True(t, errors.As(err, &blocked), "block must surface as typed error so caller can skip upstream HTTP request")
@@ -793,7 +825,7 @@ func TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault(
 	require.NoError(t, err)
 	require.Equal(t, "priority", gjson.GetBytes(responsesBody, "service_tier").String(), "前置：beta 翻译应当注入 priority")
 
-	upstreamBody, policyErr := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", responsesBody)
+	upstreamBody, _, policyErr := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", responsesBody)
 	require.NoError(t, policyErr)
 
 	// Step 4: default policy must preserve the explicit fast/priority request.
@@ -841,7 +873,8 @@ func TestPolicyEnforcingFrameConn_SessionUpdateRotatesCapturedModel(t *testing.T
 			if model == "" {
 				model = capturedSessionModel
 			}
-			return svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			out, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+			return out, blocked, err
 		},
 	}
 
@@ -909,26 +942,26 @@ func TestApplyOpenAIFastPolicyToBody_PassNormalizesFastAlias(t *testing.T) {
 
 	// gpt-4 + "fast" → fallback pass. Body must be rewritten to "priority".
 	body := []byte(`{"model":"gpt-4","service_tier":"fast"}`)
-	updated, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
+	updated, _, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
 	require.NoError(t, err)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String(),
 		"fix2: pass action must still normalize 'fast' → 'priority' so upstream OpenAI accepts the slug")
 
 	// Already-canonical "priority" on pass: zero mutation (byte-equal).
 	body = []byte(`{"model":"gpt-4","service_tier":"priority"}`)
-	updated, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
+	updated, _, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
 	require.NoError(t, err)
 	require.Equal(t, string(body), string(updated))
 
 	// Mixed-case alias → normalized.
 	body = []byte(`{"model":"gpt-4","service_tier":"  Fast  "}`)
-	updated, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
+	updated, _, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
 	require.NoError(t, err)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String())
 
 	// Unrecognized tier → still no-op (not normalized, since normTier == "").
 	body = []byte(`{"model":"gpt-4","service_tier":"turbo"}`)
-	updated, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
+	updated, _, err = svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-4", body)
 	require.NoError(t, err)
 	require.Equal(t, string(body), string(updated))
 }
@@ -956,7 +989,7 @@ func TestPassthroughBilling_PostFilterServiceTier(t *testing.T) {
 		"sanity: raw first frame carries priority that pre-fix billing would have reported")
 
 	// Apply explicit policy filter (gpt-5.5 + priority → filter).
-	filtered, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", raw)
+	filtered, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", raw)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(filtered), `"service_tier"`)
@@ -970,7 +1003,7 @@ func TestPassthroughBilling_PostFilterServiceTier(t *testing.T) {
 	// And the byte-level invariant the adapter relies on: filtering an
 	// already-filtered frame is a no-op (idempotent), so re-running the
 	// policy doesn't accidentally re-introduce the field.
-	again, blocked2, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", filtered)
+	again, _, blocked2, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", filtered)
 	require.NoError(t, err)
 	require.Nil(t, blocked2)
 	require.Equal(t, string(filtered), string(again),
@@ -997,7 +1030,7 @@ func TestApplyOpenAIFastPolicyToBody_NonStringServiceTier(t *testing.T) {
 		[]byte(`{"model":"gpt-5.5","service_tier":true}`),
 	}
 	for _, body := range cases {
-		updated, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", body)
+		updated, _, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", body)
 		require.NoError(t, err, "non-string service_tier must not error: %s", string(body))
 		require.Equal(t, string(body), string(updated),
 			"non-string service_tier must pass through unchanged: %s", string(body))
@@ -1006,7 +1039,7 @@ func TestApplyOpenAIFastPolicyToBody_NonStringServiceTier(t *testing.T) {
 	// Same guard for the WS response.create entry.
 	for _, body := range cases {
 		frame := body
-		updated, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
+		updated, _, blocked, err := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", frame)
 		require.NoError(t, err, "non-string service_tier ws frame must not error: %s", string(frame))
 		require.Nil(t, blocked, "non-string service_tier must not trigger block: %s", string(frame))
 		require.Equal(t, string(frame), string(updated),
@@ -1053,7 +1086,7 @@ func TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames(t *testing
 		if model == "" {
 			model = capturedSessionModel
 		}
-		out, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+		out, _, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
 		if policyErr == nil && blocked == nil &&
 			strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 			requestServiceTierPtr.Store(extractOpenAIServiceTierFromBody(out))
@@ -1064,7 +1097,7 @@ func TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames(t *testing
 	// First-frame initialization mirrors the adapter: extract from the
 	// post-filter payload so a filter-on-first-frame clears the outbound tier.
 	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
-	firstOut, firstBlocked, firstErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", firstFrame)
+	firstOut, _, firstBlocked, firstErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", firstFrame)
 	require.NoError(t, firstErr)
 	require.Nil(t, firstBlocked)
 	requestServiceTierPtr.Store(extractOpenAIServiceTierFromBody(firstOut))
@@ -1113,7 +1146,7 @@ func TestPassthroughUsageMeta_TracksReasoningEffortAcrossTurns(t *testing.T) {
 	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5","reasoning":{"effort":"medium"},"service_tier":"priority"}`)
 	meta := newOpenAIWSPassthroughUsageMeta("", firstFrame)
 	capturedSessionModel := openAIWSPassthroughPolicyModelForFrame(account, firstFrame)
-	firstOut, firstBlocked, firstErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, capturedSessionModel, firstFrame)
+	firstOut, _, firstBlocked, firstErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, capturedSessionModel, firstFrame)
 	require.NoError(t, firstErr)
 	require.Nil(t, firstBlocked)
 	meta.initFromFirstFrame(firstOut, capturedSessionModel)
@@ -1130,7 +1163,7 @@ func TestPassthroughUsageMeta_TracksReasoningEffortAcrossTurns(t *testing.T) {
 		if model == "" {
 			model = capturedSessionModel
 		}
-		out, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
+		out, _, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, payload)
 		if policyErr == nil && blocked == nil &&
 			strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 			meta.updateFromResponseCreate(out, model, requestModelForThisFrame)
@@ -1188,7 +1221,7 @@ func TestPassthroughBilling_BlockedFrameDoesNotMutateServiceTier(t *testing.T) {
 		if msgType != coderws.MessageText {
 			return payload, nil, nil
 		}
-		out, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", payload)
+		out, _, blocked, policyErr := svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-5.5", payload)
 		if policyErr == nil && blocked == nil &&
 			strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 			requestServiceTierPtr.Store(extractOpenAIServiceTierFromBody(out))

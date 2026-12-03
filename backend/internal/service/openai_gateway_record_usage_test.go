@@ -3071,6 +3071,47 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierDowngradedByUpstreamResponse
 	require.InDelta(t, baseCost.TotalCost, usageRepo.lastLog.TotalCost, 1e-10, "a request served at default must not pay the priority price")
 }
 
+func TestOpenAIFastPolicyRecordUsageBillingMultiplier(t *testing.T) {
+	for _, tc := range []struct {
+		name, observed string
+		override       *float64
+		wantMultiplier float64
+	}{
+		{"default fallback tier pricing", "", nil, 2},
+		{"standard price", "", float64Ptr(1), 1},
+		{"fractional multiplier", "", float64Ptr(1.5), 1.5},
+		{"sixfold", "", float64Ptr(6), 6},
+		{"cleared on downgrade to standard", "default", float64Ptr(3), 1},
+		{"one retained on downgrade to standard", "default", float64Ptr(1), 1},
+		{"capped on downgrade to flex", "flex", float64Ptr(1), 0.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+			svc := newOpenAIRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+			tier := OpenAIFastTierUltrafast
+			tokens := UsageTokens{InputTokens: 100, OutputTokens: 50}
+			result := &OpenAIForwardResult{
+				RequestID: "resp_override", Model: "gpt-5.6-sol", ServiceTier: &tier,
+				ServiceTierBillingMultiplier: tc.override, UpstreamResponseServiceTier: tc.observed,
+				Usage: OpenAIUsage{InputTokens: tokens.InputTokens, OutputTokens: tokens.OutputTokens},
+			}
+			require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+				Result: result, APIKey: &APIKey{ID: 1}, User: &User{ID: 2},
+				Account: &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+			}))
+			require.NotNil(t, usageRepo.lastLog)
+			base, err := svc.billingService.CalculateCost(result.Model, tokens, 1)
+			require.NoError(t, err)
+			require.InDelta(t, base.TotalCost*tc.wantMultiplier, usageRepo.lastLog.TotalCost, 1e-12)
+			if tc.observed == "default" && *tc.override > 1 {
+				require.Nil(t, result.ServiceTierBillingMultiplier)
+			} else {
+				require.Equal(t, tc.override, result.ServiceTierBillingMultiplier)
+			}
+		})
+	}
+}
+
 func TestOpenAIGatewayServiceRecordUsage_CodexDefaultEchoKeepsFastBilling(t *testing.T) {
 	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
 		t.Run(accountType, func(t *testing.T) {

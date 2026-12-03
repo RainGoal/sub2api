@@ -704,15 +704,18 @@ const (
 
 	// OpenAIFastPolicyActionForcePriority 会保留 service_tier 字段并强制写成
 	// priority，用于把 flex/auto/default/scale 等已识别 tier 收敛为 fast。
-	OpenAIFastPolicyActionForcePriority = "force_priority"
+	OpenAIFastPolicyActionForcePriority  = "force_priority"
+	OpenAIFastPolicyActionForceUltrafast = "force_ultrafast"
 )
 
 // OpenAIFastPolicyRule 单条 OpenAI fast/flex 策略规则
 type OpenAIFastPolicyRule struct {
 	ServiceTier          string   `json:"service_tier"`                     // "priority" | "ultrafast" | "flex" | "missing" | "all"
-	Action               string   `json:"action"`                           // "pass" | "filter" | "block" | "force_priority"
+	Action               string   `json:"action"`                           // "pass" | "filter" | "block" | "force_priority" | "force_ultrafast"
 	Scope                string   `json:"scope"`                            // "all" | "oauth" | "apikey" | "bedrock"
 	UserIDs              []int64  `json:"user_ids,omitempty"`               // 空=所有 Sub2API 用户；非空=仅指定 API Key 所属用户
+	AccountIDs           []int64  `json:"account_ids,omitempty"`            // 空=所有上游账号
+	BillingMultiplier    *float64 `json:"billing_multiplier,omitempty"`     // 空=按实际档位默认计费
 	ErrorMessage         string   `json:"error_message,omitempty"`          // 自定义错误消息 (action=block 时生效)
 	ModelWhitelist       []string `json:"model_whitelist,omitempty"`        // 模型匹配模式列表（为空=对所有模型生效）
 	FallbackAction       string   `json:"fallback_action,omitempty"`        // 未匹配白名单的模型的处理方式

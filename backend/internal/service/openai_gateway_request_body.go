@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -2040,78 +2041,48 @@ type OpenAIFastBlockedError struct {
 
 func (e *OpenAIFastBlockedError) Error() string { return e.Message }
 
-// evaluateOpenAIFastPolicy returns the action and error message that should be
-// applied for a request with the given account/model/service_tier. When the
-// policy service is unavailable or no rule matches, it returns
-// (BetaPolicyActionPass, "") so callers can short-circuit safely.
-//
-// Matching rules:
-//   - Scope filters by account type (all / oauth / apikey / bedrock)
-//   - UserIDs, when present, filters by the trusted Sub2API user that owns the API key
-//   - ServiceTier must be empty (= any), "all", "missing", or equal the normalized tier
-//   - ModelWhitelist narrows the rule to specific models; FallbackAction
-//     handles the non-matching case (default: pass)
-//   - User-specific rules take precedence over global rules; each group keeps
-//     the configured first-match order
-//
-// 与 Claude BetaPolicy 的差异（保留首条匹配 short-circuit）：
-//   - BetaPolicy 处理的是 anthropic-beta header 中的 token 集合，不同
-//     规则可能针对不同 token，filter 需要累加成 set；block 则 first-match。
-//   - OpenAI fast policy 操作的是单个字段 service_tier：filter 即删字段，
-//     没有可累加的对象。一次请求只携带一个 service_tier，规则的 tier
-//     维度天然互斥；同一 (scope, tier) 下若多条规则的 model whitelist
-//     发生重叠，admin 可通过规则顺序明确意图。因此采用 first-match 而
-//     非 BetaPolicy 那样的"block 覆盖 filter 覆盖 pass"语义。
-func (s *OpenAIGatewayService) evaluateOpenAIFastPolicy(ctx context.Context, account *Account, model, serviceTier string) (action, errMsg string) {
+func (s *OpenAIGatewayService) evaluateOpenAIFastPolicy(ctx context.Context, account *Account, model, serviceTier string) (action, errMsg string, multiplier *float64) {
 	if s == nil || s.settingService == nil {
-		return BetaPolicyActionPass, ""
+		return BetaPolicyActionPass, "", nil
 	}
 	tier := strings.ToLower(strings.TrimSpace(serviceTier))
 	if tier == "" {
-		return BetaPolicyActionPass, ""
+		return BetaPolicyActionPass, "", nil
 	}
 	settings := openAIFastPolicySettingsFromContext(ctx)
 	if settings == nil {
 		fetched, err := s.settingService.GetOpenAIFastPolicySettings(ctx)
 		if err != nil || fetched == nil {
-			return BetaPolicyActionPass, ""
+			return BetaPolicyActionPass, "", nil
 		}
 		settings = fetched
 	}
 	return evaluateOpenAIFastPolicyWithSettings(settings, openAIFastPolicyUserID(ctx), account, model, tier)
 }
 
-// shouldForceOpenAIFastPriorityForMissingTier reports whether a request that
-// omitted service_tier should be upgraded to priority. This is opt-in through
-// the dedicated "missing" tier matcher; legacy "all" rules continue to apply
-// only to requests that explicitly selected a recognized tier.
-func (s *OpenAIGatewayService) shouldForceOpenAIFastPriorityForMissingTier(ctx context.Context, account *Account, model string) bool {
-	if account == nil || account.Platform != PlatformOpenAI {
-		return false
-	}
-	action, _ := s.evaluateOpenAIFastPolicy(ctx, account, model, OpenAIFastTierMissing)
-	return action == OpenAIFastPolicyActionForcePriority
-}
-
-// evaluateOpenAIFastPolicyWithSettings is the pure-function core extracted so
-// long-lived sessions (e.g. WS) can prefetch settings once and avoid hitting
-// the settingService on every frame. See WSSession entry and
-// openAIFastPolicySettingsFromContext for the caching glue.
-func evaluateOpenAIFastPolicyWithSettings(settings *OpenAIFastPolicySettings, userID int64, account *Account, model, tier string) (action, errMsg string) {
+func evaluateOpenAIFastPolicyWithSettings(settings *OpenAIFastPolicySettings, userID int64, account *Account, model, tier string) (action, errMsg string, multiplier *float64) {
 	if settings == nil {
-		return BetaPolicyActionPass, ""
+		return BetaPolicyActionPass, "", nil
 	}
 	isOAuth := account != nil && account.IsOAuth()
 	isBedrock := account != nil && account.IsBedrock()
-
-	// 用户专属规则先于全局规则。规则组内仍按配置顺序首条命中，允许
-	// 管理员为某位用户配置例外，而不被先出现的全局规则覆盖。
-	for _, userScoped := range []bool{true, false} {
+	// Prefer rules that constrain more dimensions. Preserve configuration order within each tier.
+	for specificity := 2; specificity >= 0; specificity-- {
 		for _, rule := range settings.Rules {
-			if (len(rule.UserIDs) > 0) != userScoped || !openAIFastPolicyUserMatches(rule.UserIDs, userID) {
-				continue
+			dimensions := 0
+			if len(rule.UserIDs) > 0 {
+				if !slices.Contains(rule.UserIDs, userID) {
+					continue
+				}
+				dimensions++
 			}
-			if !betaPolicyScopeMatches(rule.Scope, isOAuth, isBedrock) {
+			if len(rule.AccountIDs) > 0 {
+				if account == nil || !slices.Contains(rule.AccountIDs, account.ID) {
+					continue
+				}
+				dimensions++
+			}
+			if dimensions != specificity || !betaPolicyScopeMatches(rule.Scope, isOAuth, isBedrock) {
 				continue
 			}
 			ruleTier := strings.ToLower(strings.TrimSpace(rule.ServiceTier))
@@ -2122,17 +2093,19 @@ func evaluateOpenAIFastPolicyWithSettings(settings *OpenAIFastPolicySettings, us
 			} else if ruleTier != "" && ruleTier != OpenAIFastTierAny && ruleTier != tier {
 				continue
 			}
-			eff := BetaPolicyRule{
-				Action:               rule.Action,
-				ErrorMessage:         rule.ErrorMessage,
-				ModelWhitelist:       rule.ModelWhitelist,
-				FallbackAction:       rule.FallbackAction,
-				FallbackErrorMessage: rule.FallbackErrorMessage,
+			if len(rule.ModelWhitelist) > 0 && !matchModelWhitelist(model, rule.ModelWhitelist) {
+				if rule.FallbackAction != "" {
+					return rule.FallbackAction, rule.FallbackErrorMessage, nil
+				}
+				return BetaPolicyActionPass, "", nil
 			}
-			return resolveRuleAction(eff, model)
+			if rule.Action != BetaPolicyActionBlock && rule.Action != BetaPolicyActionFilter {
+				multiplier = rule.BillingMultiplier
+			}
+			return rule.Action, rule.ErrorMessage, multiplier
 		}
 	}
-	return BetaPolicyActionPass, ""
+	return BetaPolicyActionPass, "", nil
 }
 
 func openAIFastPolicyUserID(ctx context.Context) int64 {
@@ -2144,18 +2117,6 @@ func openAIFastPolicyUserID(ctx context.Context) int64 {
 		return 0
 	}
 	return userID
-}
-
-func openAIFastPolicyUserMatches(ruleUserIDs []int64, userID int64) bool {
-	if len(ruleUserIDs) == 0 {
-		return true
-	}
-	for _, ruleUserID := range ruleUserIDs {
-		if ruleUserID == userID {
-			return true
-		}
-	}
-	return false
 }
 
 // openAIFastPolicyCtxKey 是 context 中预取的 OpenAIFastPolicySettings 缓存
@@ -2196,78 +2157,65 @@ func openAIGroupForcesFast(ctx context.Context, account *Account) bool {
 	return IsGroupContextValid(group) && groupSupportsOpenAIFast(group.Platform) && group.ForceOpenAIFast
 }
 
-// applyOpenAIFastPolicyToBody applies the OpenAI fast policy to a raw request
-// body. When action=filter it removes the service_tier field; when
-// action=block it returns (body, *OpenAIFastBlockedError). On pass it
-// normalizes the service_tier value (e.g. client alias "fast" → "priority").
-// action=force_priority rewrites any matched known tier to "priority". Before
-// the global policy is evaluated, a trusted request Group with
-// ForceOpenAIFast enabled unconditionally sets service_tier to "priority".
-// The global policy remains authoritative and may still pass, filter, or block
-// that final value.
-//
-// Rationale for normalize-on-pass: chat-completions / messages 入口在调用本
-// 函数之前已经通过 normalizeResponsesBodyServiceTier 把 service_tier 归一化
-// 到了上游可识别值；passthrough（OpenAI 自动透传） / native /responses 等
-// 入口没有这一前置步骤，pass 路径下若不在此处归一化，"fast" 就会被原样
-// 透传到 OpenAI 上游导致 400/拒绝。把归一化收敛到本函数，所有入口行为一致。
-func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, account *Account, model string, body []byte) ([]byte, error) {
-	if len(body) == 0 {
-		return body, nil
-	}
+// resolveOpenAIFastPolicyTier is shared by native Responses and raw HTTP/WS payloads.
+func (s *OpenAIGatewayService) resolveOpenAIFastPolicyTier(ctx context.Context, account *Account, model, rawTier string) (tier string, filter bool, multiplier *float64, blocked *OpenAIFastBlockedError) {
 	if openAIGroupForcesFast(ctx, account) {
-		updated, err := sjson.SetBytes(body, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return body, fmt.Errorf("force group service_tier priority on body: %w", err)
-		}
-		body = updated
+		rawTier = OpenAIFastTierPriority
 	}
-	rawTier := gjson.GetBytes(body, "service_tier").String()
-	if rawTier == "" {
-		if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, model) {
-			updated, err := sjson.SetBytes(body, "service_tier", OpenAIFastTierPriority)
-			if err != nil {
-				return body, fmt.Errorf("force missing service_tier priority on body: %w", err)
-			}
-			return updated, nil
-		}
-		return body, nil
+	tier = normalizedOpenAIServiceTierValue(rawTier)
+	if rawTier == "" && account != nil && account.Platform == PlatformOpenAI {
+		tier = OpenAIFastTierMissing
 	}
-	normTier := normalizedOpenAIServiceTierValue(rawTier)
-	if normTier == "" {
-		return body, nil
+	if tier == "" {
+		return rawTier, false, nil, nil
 	}
-	action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, model, normTier)
+	action, message, multiplier := s.evaluateOpenAIFastPolicy(ctx, account, model, tier)
+	switch action {
+	case OpenAIFastPolicyActionForcePriority:
+		return OpenAIFastTierPriority, false, multiplier, nil
+	case OpenAIFastPolicyActionForceUltrafast:
+		return OpenAIFastTierUltrafast, false, multiplier, nil
+	}
+	// Preserve existing behavior for filter/block rules when the field is omitted.
+	if tier == OpenAIFastTierMissing {
+		return "", false, multiplier, nil
+	}
 	switch action {
 	case BetaPolicyActionBlock:
-		msg := errMsg
-		if msg == "" {
-			msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, model)
+		if message == "" {
+			message = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", tier, model)
 		}
-		return body, &OpenAIFastBlockedError{Message: msg}
+		return rawTier, false, nil, &OpenAIFastBlockedError{Message: message}
 	case BetaPolicyActionFilter:
-		trimmed, err := sjson.DeleteBytes(body, "service_tier")
-		if err != nil {
-			return body, fmt.Errorf("strip service_tier from body: %w", err)
-		}
-		return trimmed, nil
-	case OpenAIFastPolicyActionForcePriority:
-		updated, err := sjson.SetBytes(body, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return body, fmt.Errorf("force service_tier priority on body: %w", err)
-		}
-		return updated, nil
+		return "", true, nil, nil
 	default:
-		// pass：把别名（如 "fast"）写回为规范值（"priority"）。
-		if normTier == rawTier {
-			return body, nil
-		}
-		updated, err := sjson.SetBytes(body, "service_tier", normTier)
-		if err != nil {
-			return body, fmt.Errorf("normalize service_tier on pass: %w", err)
-		}
-		return updated, nil
+		return tier, false, multiplier, nil
 	}
+}
+
+func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, account *Account, model string, body []byte) ([]byte, *float64, error) {
+	if len(body) == 0 {
+		return body, nil, nil
+	}
+	rawTier := gjson.GetBytes(body, "service_tier").String()
+	tier, filter, multiplier, blocked := s.resolveOpenAIFastPolicyTier(ctx, account, model, rawTier)
+	if blocked != nil {
+		return body, nil, blocked
+	}
+	var updated []byte
+	var err error
+	switch {
+	case filter:
+		updated, err = sjson.DeleteBytes(body, "service_tier")
+	case tier != rawTier:
+		updated, err = sjson.SetBytes(body, "service_tier", tier)
+	default:
+		return body, multiplier, nil
+	}
+	if err != nil {
+		return body, nil, fmt.Errorf("rewrite service_tier: %w", err)
+	}
+	return updated, multiplier, nil
 }
 
 // writeOpenAIFastPolicyBlockedResponse writes a 403 JSON response for a
@@ -2297,107 +2245,22 @@ func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlocked
 	})
 }
 
-// applyOpenAIFastPolicyToWSResponseCreate evaluates the OpenAI fast policy
-// against a single client→upstream WebSocket frame whose top-level
-// "type"=="response.create". It mirrors the HTTP-side
-// applyOpenAIFastPolicyToBody contract but operates on a Realtime/Responses
-// WS payload:
-//
-//   - pass: keeps service_tier, normalizing aliases such as "fast" to "priority"
-//   - filter: returns a copy with top-level service_tier removed
-//   - force_priority: keeps service_tier and rewrites it to "priority"
-//   - block: returns (frame, *OpenAIFastBlockedError)
-//   - Group ForceOpenAIFast: sets priority first, then applies the global rule
-//
-// Only frames whose "type" field strictly equals "response.create" are
-// inspected/mutated. Any other frame type — including the empty string —
-// passes through untouched. The OpenAI Realtime client-event spec requires
-// "type" to be set, so an empty type is treated as a malformed frame we do
-// not police; the upstream is the source of truth for rejecting it.
-//
-// service_tier lives at the top level of response.create — same as the
-// Responses HTTP body shape (see openai_gateway_chat_completions.go:304 +
-// extractOpenAIServiceTierFromBody at line 5593, and the test fixture at
-// openai_ws_forwarder_ingress_session_test.go:402). We therefore only need
-// to inspect / strip the top-level field; there is no nested form in the
-// schema today.
-//
-// The caller is responsible for choosing the upstream model passed in —
-// this helper does not re-derive it.
+// Only response.create frames have the same top-level service_tier as HTTP requests.
 func (s *OpenAIGatewayService) applyOpenAIFastPolicyToWSResponseCreate(
 	ctx context.Context,
 	account *Account,
 	model string,
 	frame []byte,
-) ([]byte, *OpenAIFastBlockedError, error) {
-	if len(frame) == 0 {
-		return frame, nil, nil
+) ([]byte, *float64, *OpenAIFastBlockedError, error) {
+	if !gjson.ValidBytes(frame) || strings.TrimSpace(gjson.GetBytes(frame, "type").String()) != "response.create" {
+		return frame, nil, nil, nil
 	}
-	if !gjson.ValidBytes(frame) {
-		return frame, nil, nil
+	updated, multiplier, err := s.applyOpenAIFastPolicyToBody(ctx, account, model, frame)
+	var blocked *OpenAIFastBlockedError
+	if errors.As(err, &blocked) {
+		return updated, nil, blocked, nil
 	}
-	frameType := strings.TrimSpace(gjson.GetBytes(frame, "type").String())
-	// Strict match: only response.create is policy-checked. Empty / other
-	// types pass through untouched so we never accidentally strip fields
-	// from response.cancel, conversation.item.create, or any future
-	// client-event the spec adds. The Realtime spec requires "type" on
-	// every client event, so an empty type is malformed input — let the
-	// upstream reject it rather than guessing at our layer.
-	if frameType != "response.create" {
-		return frame, nil, nil
-	}
-	if openAIGroupForcesFast(ctx, account) {
-		updated, err := sjson.SetBytes(frame, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return frame, nil, fmt.Errorf("force group service_tier priority in ws frame: %w", err)
-		}
-		frame = updated
-	}
-	rawTier := gjson.GetBytes(frame, "service_tier").String()
-	if rawTier == "" {
-		if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, model) {
-			updated, err := sjson.SetBytes(frame, "service_tier", OpenAIFastTierPriority)
-			if err != nil {
-				return frame, nil, fmt.Errorf("force missing service_tier priority in ws frame: %w", err)
-			}
-			return updated, nil, nil
-		}
-		return frame, nil, nil
-	}
-	normTier := normalizedOpenAIServiceTierValue(rawTier)
-	if normTier == "" {
-		return frame, nil, nil
-	}
-	action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, model, normTier)
-	switch action {
-	case BetaPolicyActionBlock:
-		msg := errMsg
-		if msg == "" {
-			msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, model)
-		}
-		return frame, &OpenAIFastBlockedError{Message: msg}, nil
-	case BetaPolicyActionFilter:
-		trimmed, err := sjson.DeleteBytes(frame, "service_tier")
-		if err != nil {
-			return frame, nil, fmt.Errorf("strip service_tier from ws frame: %w", err)
-		}
-		return trimmed, nil, nil
-	case OpenAIFastPolicyActionForcePriority:
-		updated, err := sjson.SetBytes(frame, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return frame, nil, fmt.Errorf("force service_tier priority in ws frame: %w", err)
-		}
-		return updated, nil, nil
-	default:
-		if normTier == rawTier {
-			return frame, nil, nil
-		}
-		updated, err := sjson.SetBytes(frame, "service_tier", normTier)
-		if err != nil {
-			return frame, nil, fmt.Errorf("normalize service_tier in ws frame: %w", err)
-		}
-		return updated, nil, nil
-	}
+	return updated, multiplier, nil, err
 }
 
 // newOpenAIFastPolicyWSEventID returns a Realtime-style event_id for a

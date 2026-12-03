@@ -221,7 +221,7 @@ func ResolveAccountModelCost(ctx context.Context, billing *BillingService, accou
 			tokens.InputTokens = max(0, tokens.InputTokens-tokens.ImageInputTokens)
 			tokens.ImageInputTokens = 0
 		}
-		cost = billing.computeTokenBreakdown(base, tokens, 1, input.ServiceTier, false).TotalCost
+		cost = billing.computeTokenBreakdown(base, tokens, 1, input.ServiceTier, false, input.ServiceTierBillingMultiplier, input.serviceTierBillingDowngraded).TotalCost
 	} else {
 		unitPrice := pricing.PerRequestPrice
 		for _, tier := range pricing.Intervals {

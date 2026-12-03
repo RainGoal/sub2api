@@ -48,13 +48,13 @@ func TestConfiguredServiceTierMultiplierAppliesToEveryTokenComponent(t *testing.
 	}
 	service := &BillingService{}
 
-	fast := service.computeTokenBreakdown(pricing, tokens, 1, "fast", false)
+	fast := service.computeTokenBreakdown(pricing, tokens, 1, "fast", false, nil, false)
 	require.InDelta(t, 12.5, fast.InputCost, 1e-12)
 	require.InDelta(t, 75, fast.OutputCost, 1e-12)
 	require.InDelta(t, 15.625, fast.CacheCreationCost, 1e-12)
 	require.InDelta(t, 1.25, fast.CacheReadCost, 1e-12)
 
-	flex := service.computeTokenBreakdown(pricing, tokens, 1, "flex", false)
+	flex := service.computeTokenBreakdown(pricing, tokens, 1, "flex", false, nil, false)
 	require.InDelta(t, 2.5, flex.InputCost, 1e-12)
 	require.InDelta(t, 15, flex.OutputCost, 1e-12)
 	require.InDelta(t, 3.125, flex.CacheCreationCost, 1e-12)
@@ -83,7 +83,7 @@ func TestAnthropicFastUsesDefaultMultiplierWithoutCatalogTier(t *testing.T) {
 	pricing := &ModelPricing{InputPricePerToken: 5e-6, OutputPricePerToken: 25e-6}
 	cost := (&BillingService{}).computeTokenBreakdown(pricing, UsageTokens{
 		InputTokens: 1_000_000, OutputTokens: 1_000_000,
-	}, 1, "fast", false)
+	}, 1, "fast", false, nil, false)
 
 	require.InDelta(t, 10, cost.InputCost, 1e-12)
 	require.InDelta(t, 50, cost.OutputCost, 1e-12)

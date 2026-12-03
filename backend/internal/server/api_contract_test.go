@@ -679,6 +679,7 @@ func TestAPIContracts(t *testing.T) {
 					service.SettingKeyEmailVerifyEnabled:               "false",
 					service.SettingKeyRegistrationEmailSuffixWhitelist: "[]",
 					service.SettingKeyPromoCodeEnabled:                 "true",
+					service.SettingKeyOpenAIFastPolicySettings:         `{"rules":[{"service_tier":"missing","scope":"apikey","action":"force_ultrafast","account_ids":[17,42],"user_ids":[23],"billing_multiplier":1.5,"model_whitelist":["gpt-5.6*"],"fallback_action":"force_priority"},{"service_tier":"ultrafast","scope":"all","action":"pass"}]}`,
 
 					service.SettingKeySMTPHost:     "smtp.example.com",
 					service.SettingKeySMTPPort:     "587",
@@ -998,7 +999,10 @@ func TestAPIContracts(t *testing.T) {
 					"claude_code_client_version_synced": "",
 					"claude_code_version_auto_sync_enabled": true,
 					"openai_fast_policy_settings": {
-						"rules": []
+						"rules": [
+							{"service_tier":"missing","scope":"apikey","action":"force_ultrafast","account_ids":[17,42],"user_ids":[23],"billing_multiplier":1.5,"model_whitelist":["gpt-5.6*"],"fallback_action":"force_priority"},
+							{"service_tier":"ultrafast","scope":"all","action":"pass"}
+						]
 					},
 					"openai_collaboration_settings": {
 						"enabled": false,

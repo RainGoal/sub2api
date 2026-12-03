@@ -236,6 +236,7 @@ vi.mock("vue-i18n", async () => {
     "admin.settings.openaiFastPolicy.summaryOtherModels": "其他模型",
     "admin.settings.openaiFastPolicy.summaryAction.filter": "过滤",
     "admin.settings.openaiFastPolicy.summaryAction.pass": "透传",
+    "admin.settings.openaiFastPolicy.summaryAction.force_ultrafast": "强制 Ultrafast",
     "admin.settings.security.passkeyDeploymentHint":
       "请由服务器运维在部署配置中将 webauthn.enabled 设为 true，填写 webauthn.rp_id（仅域名）与 webauthn.rp_origins（完整 HTTPS 来源），然后重启服务。",
     "admin.settings.site.uploadImage": "上传图片",
@@ -561,6 +562,7 @@ function mountView() {
         PaymentProviderDialog: true,
         GroupBadge: true,
         GroupOptionItem: true,
+        OpenAIFastPolicyAccountSelector: true,
         ProxySelector: true,
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
@@ -1512,6 +1514,48 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(summary.text()).toContain("过滤");
     expect(summary.text()).not.toContain("其他模型");
     expect(summary.text()).not.toContain("透传");
+  });
+
+  it("saves account IDs and a numeric Ultrafast multiplier, then clears it for filter", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_fast_policy_settings: {
+        rules: [{
+          service_tier: "missing", action: "force_ultrafast", scope: "apikey",
+          account_ids: [123], billing_multiplier: 1, model_whitelist: ["gpt-5*"],
+          fallback_action: "force_ultrafast",
+        }],
+      },
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const selector = wrapper.getComponent({ name: "OpenAIFastPolicyAccountSelector" });
+    expect(selector.props("modelValue")).toEqual([123]);
+    selector.vm.$emit("update:modelValue", [123, 456]);
+    const multiplier = "#openai-fast-policy-multiplier-0";
+    await wrapper.get(multiplier).setValue("1.5");
+    expect(wrapper.get('[data-testid="openai-fast-policy-summary-0"]').text()).toContain("强制 Ultrafast");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      openai_fast_policy_settings: { rules: [expect.objectContaining({
+        account_ids: [123, 456], action: "force_ultrafast", billing_multiplier: 1.5,
+        fallback_action: "force_ultrafast",
+      })] },
+    }));
+
+    const primaryAction = wrapper.findAll("select").find((select) =>
+      select.find('option[value="force_ultrafast"]').exists());
+    expect(primaryAction).toBeDefined();
+    await primaryAction?.setValue("filter");
+    expect(wrapper.find(multiplier).exists()).toBe(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.lastCall?.[0].openai_fast_policy_settings.rules[0].billing_multiplier).toBeUndefined();
+    await primaryAction?.setValue("pass");
+    expect((wrapper.get(multiplier).element as HTMLInputElement).value).toBe("");
   });
 
   it("loads and saves upstream billing probe settings from the gateway tab", async () => {

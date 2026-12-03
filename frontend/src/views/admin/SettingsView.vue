@@ -1108,6 +1108,9 @@
                   >
                     {{ openaiFastPolicyActionSummary(rule.action) }}
                   </span>
+                  <span v-if="openaiFastPolicyBillingMultiplier(rule) !== undefined">
+                    {{ t("admin.settings.openaiFastPolicy.summaryBillingMultiplier", { multiplier: rule.billing_multiplier }) }}
+                  </span>
                   <template v-if="hasOpenAIFastPolicyTargetModels(rule)">
                     <span aria-hidden="true">·</span>
                     <span class="font-medium text-gray-700 dark:text-gray-300">
@@ -1141,11 +1144,7 @@
                     <Select
                       :modelValue="rule.service_tier"
                       @update:modelValue="
-                        rule.service_tier = $event as
-                          | 'all'
-                          | 'priority'
-                          | 'flex'
-                          | 'missing'
+                        rule.service_tier = $event as OpenAIFastPolicyRule['service_tier']
                       "
                       :options="openaiFastPolicyTierOptions"
                     />
@@ -1161,11 +1160,7 @@
                     <Select
                       :modelValue="rule.action"
                       @update:modelValue="
-                        rule.action = $event as
-                          | 'pass'
-                          | 'filter'
-                          | 'block'
-                          | 'force_priority'
+                        setOpenAIFastPolicyAction(rule, $event as OpenAIFastPolicyRule['action'])
                       "
                       :options="openaiFastPolicyActionOptions"
                     />
@@ -1206,6 +1201,40 @@
                     :model-value="rule.user_ids || []"
                     @update:model-value="rule.user_ids = $event"
                   />
+                </div>
+
+                <div class="mt-3">
+                  <p class="mb-1 text-xs font-medium text-gray-600 dark:text-gray-400">
+                    {{ t("admin.settings.openaiFastPolicy.accountIds") }}
+                  </p>
+                  <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.openaiFastPolicy.accountIdsHint") }}
+                  </p>
+                  <OpenAIFastPolicyAccountSelector
+                    :model-value="rule.account_ids ?? []"
+                    @update:model-value="rule.account_ids = $event"
+                  />
+                </div>
+
+                <div v-if="allowsOpenAIFastPolicyBillingMultiplier(rule.action)" class="mt-3">
+                  <label
+                    :for="`openai-fast-policy-multiplier-${ruleIndex}`"
+                    class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400"
+                  >
+                    {{ t("admin.settings.openaiFastPolicy.billingMultiplier") }}
+                  </label>
+                  <input
+                    :id="`openai-fast-policy-multiplier-${ruleIndex}`"
+                    :value="rule.billing_multiplier ?? ''"
+                    type="number"
+                    step="any"
+                    inputmode="decimal"
+                    class="input input-sm w-full sm:max-w-40"
+                    @input="setOpenAIFastPolicyBillingMultiplier(rule, $event)"
+                  />
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.openaiFastPolicy.billingMultiplierHint") }}
+                  </p>
                 </div>
 
                 <!-- Error Message (only when action=block) -->
@@ -1323,11 +1352,7 @@
                   <Select
                     :modelValue="rule.fallback_action || 'pass'"
                     @update:modelValue="
-                      rule.fallback_action = $event as
-                        | 'pass'
-                        | 'filter'
-                        | 'block'
-                        | 'force_priority'
+                      rule.fallback_action = $event as OpenAIFastPolicyRule['action']
                     "
                     :options="openaiFastPolicyActionOptions"
                   />
@@ -9033,6 +9058,7 @@ import {
 } from "@/utils/rechargeBonus";
 import RegistrationEmailBlacklistEditor from "@/components/admin/settings/RegistrationEmailBlacklistEditor.vue";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
+import OpenAIFastPolicyAccountSelector from "@/views/admin/settings/OpenAIFastPolicyAccountSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
 import {
   useStepUp,
@@ -11206,13 +11232,7 @@ async function loadSettings() {
       Array.isArray(settings.openai_fast_policy_settings.rules)
     ) {
       openaiFastPolicyForm.rules =
-        settings.openai_fast_policy_settings.rules.map((rule) => ({
-          ...rule,
-          user_ids: rule.user_ids ? [...rule.user_ids] : [],
-          model_whitelist: rule.model_whitelist
-            ? [...rule.model_whitelist]
-            : [],
-        }));
+        settings.openai_fast_policy_settings.rules.map(copyOpenAIFastPolicyRule);
       openaiFastPolicyLoaded.value = true;
     }
 
@@ -11323,6 +11343,18 @@ async function saveSettings() {
     appStore.showError(t(`admin.settings.site.communityContact.errors.${contactError.message}`));
     await nextTick();
     document.getElementById(`community-contact-${contactError.field}`)?.focus();
+    return;
+  }
+  const invalidFastPolicyRule = openaiFastPolicyForm.rules.findIndex(
+    (rule) => allowsOpenAIFastPolicyBillingMultiplier(rule.action) &&
+      rule.billing_multiplier !== undefined &&
+      openaiFastPolicyBillingMultiplier(rule) === undefined,
+  );
+  if (invalidFastPolicyRule >= 0) {
+    activeTab.value = "gateway";
+    appStore.showError(t("admin.settings.openaiFastPolicy.billingMultiplierInvalid"));
+    await nextTick();
+    document.getElementById(`openai-fast-policy-multiplier-${invalidFastPolicyRule}`)?.focus();
     return;
   }
   form.community_contact = normalizeCommunityContact(form.community_contact);
@@ -11831,6 +11863,8 @@ async function saveSettings() {
               rule.user_ids && rule.user_ids.length > 0
                 ? [...rule.user_ids]
                 : undefined,
+            account_ids: rule.account_ids?.length ? [...rule.account_ids] : undefined,
+            billing_multiplier: openaiFastPolicyBillingMultiplier(rule),
             error_message:
               rule.action === "block" ? rule.error_message : undefined,
             model_whitelist: hasWhitelist ? whitelist : undefined,
@@ -11922,13 +11956,7 @@ async function saveSettings() {
       Array.isArray(updated.openai_fast_policy_settings.rules)
     ) {
       openaiFastPolicyForm.rules =
-        updated.openai_fast_policy_settings.rules.map((rule) => ({
-          ...rule,
-          user_ids: rule.user_ids ? [...rule.user_ids] : [],
-          model_whitelist: rule.model_whitelist
-            ? [...rule.model_whitelist]
-            : [],
-        }));
+        updated.openai_fast_policy_settings.rules.map(copyOpenAIFastPolicyRule);
       openaiFastPolicyLoaded.value = true;
     }
     // Save web search emulation config separately (errors handled internally)
@@ -12482,8 +12510,48 @@ const openaiFastPolicyActionOptions = computed(() => [
     value: "force_priority",
     label: t("admin.settings.openaiFastPolicy.actionForcePriority"),
   },
+  {
+    value: "force_ultrafast",
+    label: t("admin.settings.openaiFastPolicy.actionForceUltrafast"),
+  },
   { value: "block", label: t("admin.settings.openaiFastPolicy.actionBlock") },
 ]);
+
+function copyOpenAIFastPolicyRule(rule: OpenAIFastPolicyRule): OpenAIFastPolicyRule {
+  return {
+    ...rule,
+    user_ids: [...(rule.user_ids ?? [])],
+    account_ids: [...(rule.account_ids ?? [])],
+    billing_multiplier: rule.billing_multiplier ?? undefined,
+    model_whitelist: [...(rule.model_whitelist ?? [])],
+  };
+}
+
+function allowsOpenAIFastPolicyBillingMultiplier(action: OpenAIFastPolicyRule["action"]) {
+  return action === "pass" || action === "force_priority" || action === "force_ultrafast";
+}
+
+function openaiFastPolicyBillingMultiplier(rule: OpenAIFastPolicyRule) {
+  const multiplier = rule.billing_multiplier;
+  return allowsOpenAIFastPolicyBillingMultiplier(rule.action) &&
+    multiplier !== undefined && Number.isFinite(multiplier) && multiplier > 0
+    ? multiplier
+    : undefined;
+}
+
+function setOpenAIFastPolicyAction(rule: OpenAIFastPolicyRule, action: OpenAIFastPolicyRule["action"]) {
+  rule.action = action;
+  if (!allowsOpenAIFastPolicyBillingMultiplier(action)) {
+    rule.billing_multiplier = undefined;
+  }
+}
+
+function setOpenAIFastPolicyBillingMultiplier(rule: OpenAIFastPolicyRule, event: Event) {
+  const input = event.target as HTMLInputElement;
+  rule.billing_multiplier = input.value || input.validity.badInput
+    ? input.valueAsNumber
+    : undefined;
+}
 
 function openaiFastPolicyActionSummary(
   action: OpenAIFastPolicyRule["action"],
