@@ -77,6 +77,11 @@
 
 `global_permissions` 与资源规则独立，不受所选分组或账户类型约束。例如 `users.read`、`dashboard.read`、`payment.read` 可读取全站相应数据。选择某个分组不会将这些权限限制为该分组；反过来，选择分组也不会隐式获得这些权限。
 
+| 权限 | 接口与授权范围 |
+| --- | --- |
+| `users.read` | 含 `GET /api/v1/admin/users/lookup`。仅传一个 `id`、`email`、`username` 或 `identifier` 精确查找用户。邮箱忽略大小写，用户名按原大小写匹配。含 `@` 的 `identifier` 走邮箱查询，正整数先查 ID，查无该 ID 后查同名用户名。找不到返回 `404 USER_NOT_FOUND`，用户名重名返回 `409 USER_USERNAME_AMBIGUOUS`。 |
+| `redeem.fulfill` | 财务类全站权限，仅允许 `POST /api/v1/admin/redeem-codes/create-and-redeem`。可以对任意用户执行余额、并发或订阅兑换。兑换结果仅返回兑换码字段、状态及相关 ID，省略备注与关联对象。授权、请求和重放规则见 [管理端支付对接 API](ADMIN_PAYMENT_INTEGRATION_API.md)。 |
+
 权限目录按接口与 HTTP 方法精确登记。当前不提供 `payment.mark_paid` 或退款预览权限；不要把退款、取消订单、重新履约等其他权限当作这些动作的替代。
 
 受限响应按用途收窄：

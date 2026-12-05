@@ -25,10 +25,12 @@
 
 说明：管理员 JWT 也可访问 admin 路由，但服务间调用建议使用 Admin API Key。
 
+使用 `x-api-key: adm_sc_…` 时，创建并兑换需授予全站 `redeem.fulfill`。按 ID 或标识查询用户需另授 `users.read`，手动调整余额需另授 `users.balance.write`。
+
 ### 1) 一步完成创建并兑换
 `POST /api/v1/admin/redeem-codes/create-and-redeem`
 
-用途：原子完成“创建兑换码 + 兑换到指定用户”。
+用途：在一次请求内创建兑换码并兑换给指定用户。兑换标记与权益发放在同一事务内，若上次只完成了创建，重试可继续兑换。
 
 请求头：
 - `x-api-key`
@@ -46,9 +48,14 @@
 ```
 
 幂等语义：
-- 同 `code` 且 `used_by` 一致：`200`
-- 同 `code` 但 `used_by` 不一致：`409`
-- 缺少 `Idempotency-Key`：`400`（`IDEMPOTENCY_KEY_REQUIRED`）
+- 同 `code` 已兑换给同一用户时可重放 `200`。受限密钥还需匹配兑换类型及配置（余额、并发的 `value`，或订阅的 `group_id` 和 `validity_days`）。
+- 同 `code` 已兑换给其他用户，或受限密钥请求的配置与已有兑换码冲突，返回 `409 REDEEM_CODE_CONFLICT`。
+- 强制幂等键时，缺少 `Idempotency-Key` 返回 `400 IDEMPOTENCY_KEY_REQUIRED`。
+- 同一 `Idempotency-Key` 命中响应缓存时，返回 `X-Idempotency-Replayed: true`，缓存脱敏可能将响应中的兑换码显示为 `***`。
+
+请求必填 `code` 和正整数 `user_id`。省略 `type` 时默认为 `balance`，与 `concurrency` 一样要求非零 `value`。使用 `subscription` 时须传 `group_id` 和非零 `validity_days`，`value` 可省略或为 `0`。可选填 `notes`，以及未来的 RFC 3339 `expires_at` 或 1–3650 的 `expires_in_days`，两个过期字段互斥。兑换码使用全站共享的 `code`，新建时使用 3–32 字符的唯一值并在重试中保持一致。
+
+成功响应的 `data.redeem_code` 包含兑换码和兑换结果。受限密钥响应包含 `id`、`code`、`type`、`value`、`status`、`used_by`、`used_at`、`created_at`、`group_id`、`validity_days` 和可选的 `expires_at`。
 
 curl 示例：
 ```bash
@@ -67,6 +74,8 @@ curl -X POST "${BASE}/api/v1/admin/redeem-codes/create-and-redeem" \
 
 ### 2) 查询用户（可选前置校验）
 `GET /api/v1/admin/users/:id`
+
+也可使用 `GET /api/v1/admin/users/lookup`，只传一个 `id`、`email`、`username` 或 `identifier`。返回单个用户对象，受限密钥适用现有用户资料字段白名单。
 
 ```bash
 curl -s "${BASE}/api/v1/admin/users/123" \
@@ -145,10 +154,12 @@ Recommended headers:
 
 Note: Admin JWT can also access admin routes, but Admin API Key is recommended for server-to-server integration.
 
+With `x-api-key: adm_sc_…`, grant the global `redeem.fulfill` permission for create-and-redeem. User lookup requires `users.read`, and manual balance adjustment requires `users.balance.write`.
+
 ### 1) Create and Redeem in one step
 `POST /api/v1/admin/redeem-codes/create-and-redeem`
 
-Use case: atomically create a redeem code and redeem it to a target user.
+Use this endpoint to create a redeem code and redeem it for a target user in one request. Marking the code used and applying the entitlement share a transaction. A retry can resume redemption after an earlier request only created the code.
 
 Headers:
 - `x-api-key`
@@ -166,9 +177,14 @@ Request body:
 ```
 
 Idempotency behavior:
-- Same `code` and same `used_by`: `200`
-- Same `code` but different `used_by`: `409`
-- Missing `Idempotency-Key`: `400` (`IDEMPOTENCY_KEY_REQUIRED`)
+- A code already redeemed for the same user can replay with `200`. Scoped keys must also match the stored type and terms (`value` for balance or concurrency, or `group_id` and `validity_days` for subscriptions).
+- A code redeemed for another user, or a scoped request whose terms conflict with the stored code, returns `409 REDEEM_CODE_CONFLICT`.
+- When idempotency keys are enforced, a missing `Idempotency-Key` returns `400 IDEMPOTENCY_KEY_REQUIRED`.
+- A cached response for the same `Idempotency-Key` returns `X-Idempotency-Replayed: true`. Cache redaction may display the redeem code as `***`.
+
+Send `code` and a positive integer `user_id`. Omitting `type` defaults to `balance`. Balance and concurrency require a nonzero `value`. For `subscription`, send `group_id` and nonzero `validity_days`. The `value` may be omitted or set to `0`. You may also send `notes` and either a future RFC 3339 `expires_at` or an `expires_in_days` of 1–3650. Codes share a site-wide namespace. Use a unique 3–32-character `code` for each operation and reuse it on retries.
+
+On success, `data.redeem_code` contains the code and fulfillment result. For scoped keys it contains `id`, `code`, `type`, `value`, `status`, `used_by`, `used_at`, `created_at`, `group_id`, `validity_days`, and optional `expires_at`.
 
 curl example:
 ```bash
@@ -187,6 +203,8 @@ curl -X POST "${BASE}/api/v1/admin/redeem-codes/create-and-redeem" \
 
 ### 2) Query User (optional pre-check)
 `GET /api/v1/admin/users/:id`
+
+`GET /api/v1/admin/users/lookup` also accepts exactly one of `id`, `email`, `username`, or `identifier`. It returns a single user object with the existing field allowlist for scoped keys.
 
 ```bash
 curl -s "${BASE}/api/v1/admin/users/123" \

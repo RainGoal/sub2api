@@ -95,6 +95,32 @@ describe('管理员密钥英文体验', () => {
     expect(wrapper.text()).not.toMatch(/[\u3400-\u9fff]/u)
   })
 
+  it('在中英文界面将兑换履约显示为独立的全站财务权限', async () => {
+    const { wrapper, i18n } = setup('zh')
+    await flushPromises()
+    await wrapper.get('[data-test="create"]').trigger('click')
+    const zhFulfill = wrapper.get<HTMLInputElement>('input[value="redeem.fulfill"]')
+    expect(zhFulfill.element.closest('label')?.textContent).toContain('创建兑换码并为指定用户兑换')
+    expect(zhFulfill.element.closest('fieldset')?.querySelector('legend')?.textContent).toBe('财务')
+    expect(zhFulfill.element.checked).toBe(false)
+
+    i18n.global.locale.value = 'en'
+    await flushPromises()
+    const fulfill = wrapper.get<HTMLInputElement>('input[value="redeem.fulfill"]')
+    expect(fulfill.element.closest('label')?.textContent).toContain('Create a redeem code and redeem it for a specified user')
+    expect(fulfill.element.closest('fieldset')?.querySelector('legend')?.textContent).toBe('Finance')
+    await fulfill.setValue(true)
+    await wrapper.get('[data-test="name"]').setValue('Redeem fulfillment')
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      policy: expect.objectContaining({
+        global_permissions: ['redeem.fulfill'],
+        rules: [expect.objectContaining({ permissions: [] })]
+      })
+    }))
+  })
+
   it('英文环境翻译页面及后端权限目录，未知权限不泄漏中文标签或分类', async () => {
     const { wrapper } = setup()
     await flushPromises()

@@ -246,6 +246,10 @@ export default {
       "label": "Create, edit, and delete payment plans",
       "category": "Finance"
     },
+    "redeem_dfulfill": {
+      "label": "Create a redeem code and redeem it for a specified user",
+      "category": "Finance"
+    },
     "subscriptions_dread": {
       "label": "Read all subscription records",
       "category": "Subscriptions"

@@ -188,6 +188,10 @@ func (s *stubAdminService) GetUserIncludeDeleted(ctx context.Context, id int64) 
 	return s.GetUser(ctx, id)
 }
 
+func (*stubAdminService) LookupUser(context.Context, string, string) (*service.User, error) {
+	return nil, service.ErrUserNotFound
+}
+
 func (s *stubAdminService) CreateUser(ctx context.Context, input *service.CreateUserInput) (*service.User, error) {
 	user := service.User{ID: 100, Email: input.Email, Status: service.StatusActive}
 	return &user, nil

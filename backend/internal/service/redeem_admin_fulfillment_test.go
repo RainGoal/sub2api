@@ -57,3 +57,25 @@ func TestAdminFulfillmentBypassesLimitAndKeepsRedeemAffiliate(t *testing.T) {
 	require.InDelta(t, 2, affiliateRepo.accrueCalls[0].amount, 1e-8)
 	require.Nil(t, affiliateRepo.accrueCalls[0].sourceOrderID)
 }
+
+func TestAdminFulfillmentChecksTermsBeforeApplyingRedeem(t *testing.T) {
+	groupID := int64(42)
+	code := &RedeemCode{
+		ID: 102, Code: "ADMIN-CHANGED", Type: RedeemTypeSubscription, Status: StatusUnused,
+		GroupID: &groupID, ValidityDays: 20,
+	}
+	redeemRepo := &paymentFulfillmentRedeemRepo{
+		paymentOrderLifecycleRedeemRepo: paymentOrderLifecycleRedeemRepo{
+			codesByCode: map[string]*RedeemCode{code.Code: code},
+		},
+	}
+	svc := NewRedeemService(redeemRepo, nil, nil, nil, nil, nil, nil, nil)
+
+	result, err := svc.RedeemForAdminFulfillmentMatching(t.Context(), 7, code.Code, func(current *RedeemCode) bool {
+		return current.ValidityDays == 30
+	})
+
+	require.ErrorIs(t, err, ErrRedeemCodeConflict)
+	require.Nil(t, result)
+	require.Empty(t, redeemRepo.useCalls)
+}

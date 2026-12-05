@@ -42,6 +42,9 @@ func (s *scopedUserResponses) ListUsers(_ context.Context, _, _ int, filters ser
 func (*scopedUserResponses) GetUser(context.Context, int64) (*service.User, error) {
 	return scopedUserFixture(), nil
 }
+func (*scopedUserResponses) LookupUser(context.Context, string, string) (*service.User, error) {
+	return scopedUserFixture(), nil
+}
 func (*scopedUserResponses) GetUserIncludeDeleted(context.Context, int64) (*service.User, error) {
 	return scopedUserFixture(), nil
 }
@@ -76,7 +79,7 @@ func TestScopedAdminUserResponsesRequireIndependentPermissions(t *testing.T) {
 				Account: &adminhandler.AccountHandler{}, User: adminhandler.NewUserHandler(stub, nil, nil, nil, nil, nil, nil),
 				Setting: adminhandler.NewSettingHandler(settings, nil, nil, nil, nil, nil, nil),
 			}}, auth, middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }), middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }), nil, nil)
-			paths := []string{"/users", "/users?include_subscriptions=true", "/users/7", "/users/7?include_deleted=true"}
+			paths := []string{"/users", "/users?include_subscriptions=true", "/users/7", "/users/7?include_deleted=true", "/users/lookup?id=7"}
 			balanceWrite := tc.name == "仅余额写入"
 			if balanceWrite {
 				paths = []string{"/users/7/balance"}
@@ -128,6 +131,14 @@ func TestScopedAdminUserResponsesRequireIndependentPermissions(t *testing.T) {
 					r.ServeHTTP(w, req)
 					require.Equal(t, 403, w.Code, path)
 				}
+			}
+			if balanceWrite {
+				req := httptest.NewRequest("GET", "/api/v1/admin/users/lookup?id=7", nil)
+				req.Header.Set("x-api-key", key)
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				require.Equal(t, 403, w.Code)
+				require.Contains(t, w.Body.String(), "FORBIDDEN")
 			}
 		})
 	}

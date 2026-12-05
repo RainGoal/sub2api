@@ -246,6 +246,10 @@ export default {
       "label": "创建、修改和删除支付套餐",
       "category": "财务"
     },
+    "redeem_dfulfill": {
+      "label": "创建兑换码并为指定用户兑换",
+      "category": "财务"
+    },
     "subscriptions_dread": {
       "label": "读取全站订阅记录",
       "category": "订阅"

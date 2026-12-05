@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // RedeemHandler handles admin redeem code management
@@ -48,7 +50,7 @@ type GenerateRedeemCodesRequest struct {
 type CreateAndRedeemCodeRequest struct {
 	Code          string     `json:"code" binding:"required,min=3,max=128"`
 	Type          string     `json:"type" binding:"omitempty,oneof=balance concurrency subscription invitation"` // 不传时默认 balance（向后兼容）
-	Value         float64    `json:"value" binding:"required"`
+	Value         float64    `json:"value" binding:"required_unless=Type subscription"`
 	UserID        int64      `json:"user_id" binding:"required,gt=0"`
 	GroupID       *int64     `json:"group_id"`      // subscription 类型必填
 	ValidityDays  int        `json:"validity_days"` // subscription 类型：正数增加，负数退款扣减
@@ -183,6 +185,11 @@ func (h *RedeemHandler) CreateAndRedeem(c *gin.Context) {
 		req.Type = "balance"
 	}
 
+	restricted := adminaccess.RestrictedFromContext(c.Request.Context()) != nil
+	if restricted && req.Type == service.RedeemTypeInvitation {
+		response.ErrorFrom(c, infraerrors.BadRequest("REDEEM_CODE_UNSUPPORTED_TYPE", "invitation codes can only be used during registration"))
+		return
+	}
 	if req.Type == "subscription" {
 		if req.GroupID == nil {
 			response.BadRequest(c, "group_id is required for subscription type")
@@ -203,7 +210,7 @@ func (h *RedeemHandler) CreateAndRedeem(c *gin.Context) {
 	executeAdminIdempotentJSON(c, "admin.redeem_codes.create_and_redeem", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		existing, err := h.redeemService.GetByCode(ctx, req.Code)
 		if err == nil {
-			return h.resolveCreateAndRedeemExisting(ctx, existing, req.UserID)
+			return h.resolveCreateAndRedeemExisting(ctx, existing, req, restricted)
 		}
 		if !errors.Is(err, service.ErrRedeemCodeNotFound) {
 			return nil, err
@@ -223,22 +230,22 @@ func (h *RedeemHandler) CreateAndRedeem(c *gin.Context) {
 			// Unique code race: if code now exists, use idempotent semantics by used_by.
 			existingAfterCreateErr, getErr := h.redeemService.GetByCode(ctx, req.Code)
 			if getErr == nil {
-				return h.resolveCreateAndRedeemExisting(ctx, existingAfterCreateErr, req.UserID)
+				return h.resolveCreateAndRedeemExisting(ctx, existingAfterCreateErr, req, restricted)
 			}
 			return nil, createErr
 		}
 
-		redeemed, redeemErr := h.redeemService.RedeemForAdminFulfillment(ctx, req.UserID, req.Code)
+		redeemed, redeemErr := h.redeemForAdminFulfillment(ctx, req, restricted)
 		if redeemErr != nil {
 			return nil, redeemErr
 		}
-		return gin.H{"redeem_code": dto.RedeemCodeFromServiceAdmin(redeemed)}, nil
+		return createAndRedeemResponse(redeemed, restricted), nil
 	})
 }
 
-func (h *RedeemHandler) resolveCreateAndRedeemExisting(ctx context.Context, existing *service.RedeemCode, userID int64) (any, error) {
-	if existing == nil {
-		return nil, infraerrors.Conflict("REDEEM_CODE_CONFLICT", "redeem code conflict")
+func (h *RedeemHandler) resolveCreateAndRedeemExisting(ctx context.Context, existing *service.RedeemCode, req CreateAndRedeemCodeRequest, restricted bool) (any, error) {
+	if existing == nil || (restricted && !matchesRedeemFulfillment(existing, req)) {
+		return nil, service.ErrRedeemCodeConflict
 	}
 
 	// If previous run created the code but crashed before redeem, redeem it now.
@@ -246,9 +253,9 @@ func (h *RedeemHandler) resolveCreateAndRedeemExisting(ctx context.Context, exis
 		return nil, service.ErrRedeemCodeExpired
 	}
 	if existing.CanUse() {
-		redeemed, err := h.redeemService.RedeemForAdminFulfillment(ctx, userID, existing.Code)
+		redeemed, err := h.redeemForAdminFulfillment(ctx, req, restricted)
 		if err == nil {
-			return gin.H{"redeem_code": dto.RedeemCodeFromServiceAdmin(redeemed)}, nil
+			return createAndRedeemResponse(redeemed, restricted), nil
 		}
 		if !errors.Is(err, service.ErrRedeemCodeUsed) {
 			return nil, err
@@ -256,14 +263,56 @@ func (h *RedeemHandler) resolveCreateAndRedeemExisting(ctx context.Context, exis
 		latest, getErr := h.redeemService.GetByCode(ctx, existing.Code)
 		if getErr == nil {
 			existing = latest
+			if existing == nil || (restricted && !matchesRedeemFulfillment(existing, req)) {
+				return nil, service.ErrRedeemCodeConflict
+			}
 		}
 	}
 
-	if existing.UsedBy != nil && *existing.UsedBy == userID {
-		return gin.H{"redeem_code": dto.RedeemCodeFromServiceAdmin(existing)}, nil
+	if existing.UsedBy != nil && *existing.UsedBy == req.UserID {
+		return createAndRedeemResponse(existing, restricted), nil
 	}
 
 	return nil, infraerrors.Conflict("REDEEM_CODE_CONFLICT", "redeem code already used by another user")
+}
+
+func (h *RedeemHandler) redeemForAdminFulfillment(ctx context.Context, req CreateAndRedeemCodeRequest, restricted bool) (*service.RedeemCode, error) {
+	if restricted {
+		return h.redeemService.RedeemForAdminFulfillmentMatching(ctx, req.UserID, req.Code, func(code *service.RedeemCode) bool {
+			return matchesRedeemFulfillment(code, req)
+		})
+	}
+	return h.redeemService.RedeemForAdminFulfillment(ctx, req.UserID, req.Code)
+}
+
+func matchesRedeemFulfillment(code *service.RedeemCode, req CreateAndRedeemCodeRequest) bool {
+	if code.Type != req.Type {
+		return false
+	}
+	switch code.Type {
+	case service.RedeemTypeBalance, service.RedeemTypeConcurrency:
+		// PostgreSQL stores redeem values as decimal(20,8).
+		return code.Value == req.Value || code.Value == decimal.NewFromFloat(req.Value).Round(8).InexactFloat64()
+	case service.RedeemTypeSubscription:
+		return code.ValidityDays == req.ValidityDays && code.GroupID != nil && req.GroupID != nil && *code.GroupID == *req.GroupID
+	default:
+		return false
+	}
+}
+
+func createAndRedeemResponse(code *service.RedeemCode, restricted bool) gin.H {
+	if !restricted || code == nil {
+		return gin.H{"redeem_code": dto.RedeemCodeFromServiceAdmin(code)}
+	}
+	result := gin.H{
+		"id": code.ID, "code": code.Code, "type": code.Type, "value": code.Value,
+		"status": code.Status, "used_by": code.UsedBy, "used_at": code.UsedAt,
+		"created_at": code.CreatedAt, "group_id": code.GroupID, "validity_days": code.ValidityDays,
+	}
+	if code.ExpiresAt != nil {
+		result["expires_at"] = code.ExpiresAt
+	}
+	return gin.H{"redeem_code": result}
 }
 
 // Delete handles deleting a redeem code
