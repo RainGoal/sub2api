@@ -166,6 +166,20 @@ func (_c *SubscriptionPlanCreate) SetNillableIsPublic(v *bool) *SubscriptionPlan
 	return _c
 }
 
+// SetIsRecommended sets the "is_recommended" field.
+func (_c *SubscriptionPlanCreate) SetIsRecommended(v bool) *SubscriptionPlanCreate {
+	_c.mutation.SetIsRecommended(v)
+	return _c
+}
+
+// SetNillableIsRecommended sets the "is_recommended" field if the given value is not nil.
+func (_c *SubscriptionPlanCreate) SetNillableIsRecommended(v *bool) *SubscriptionPlanCreate {
+	if v != nil {
+		_c.SetIsRecommended(*v)
+	}
+	return _c
+}
+
 // SetSortOrder sets the "sort_order" field.
 func (_c *SubscriptionPlanCreate) SetSortOrder(v int) *SubscriptionPlanCreate {
 	_c.mutation.SetSortOrder(v)
@@ -275,6 +289,10 @@ func (_c *SubscriptionPlanCreate) defaults() {
 		v := subscriptionplan.DefaultIsPublic
 		_c.mutation.SetIsPublic(v)
 	}
+	if _, ok := _c.mutation.IsRecommended(); !ok {
+		v := subscriptionplan.DefaultIsRecommended
+		_c.mutation.SetIsRecommended(v)
+	}
 	if _, ok := _c.mutation.SortOrder(); !ok {
 		v := subscriptionplan.DefaultSortOrder
 		_c.mutation.SetSortOrder(v)
@@ -343,6 +361,9 @@ func (_c *SubscriptionPlanCreate) check() error {
 	}
 	if _, ok := _c.mutation.IsPublic(); !ok {
 		return &ValidationError{Name: "is_public", err: errors.New(`ent: missing required field "SubscriptionPlan.is_public"`)}
+	}
+	if _, ok := _c.mutation.IsRecommended(); !ok {
+		return &ValidationError{Name: "is_recommended", err: errors.New(`ent: missing required field "SubscriptionPlan.is_recommended"`)}
 	}
 	if _, ok := _c.mutation.SortOrder(); !ok {
 		return &ValidationError{Name: "sort_order", err: errors.New(`ent: missing required field "SubscriptionPlan.sort_order"`)}
@@ -427,6 +448,10 @@ func (_c *SubscriptionPlanCreate) createSpec() (*SubscriptionPlan, *sqlgraph.Cre
 	if value, ok := _c.mutation.IsPublic(); ok {
 		_spec.SetField(subscriptionplan.FieldIsPublic, field.TypeBool, value)
 		_node.IsPublic = value
+	}
+	if value, ok := _c.mutation.IsRecommended(); ok {
+		_spec.SetField(subscriptionplan.FieldIsRecommended, field.TypeBool, value)
+		_node.IsRecommended = value
 	}
 	if value, ok := _c.mutation.SortOrder(); ok {
 		_spec.SetField(subscriptionplan.FieldSortOrder, field.TypeInt, value)
@@ -663,6 +688,18 @@ func (u *SubscriptionPlanUpsert) SetIsPublic(v bool) *SubscriptionPlanUpsert {
 // UpdateIsPublic sets the "is_public" field to the value that was provided on create.
 func (u *SubscriptionPlanUpsert) UpdateIsPublic() *SubscriptionPlanUpsert {
 	u.SetExcluded(subscriptionplan.FieldIsPublic)
+	return u
+}
+
+// SetIsRecommended sets the "is_recommended" field.
+func (u *SubscriptionPlanUpsert) SetIsRecommended(v bool) *SubscriptionPlanUpsert {
+	u.Set(subscriptionplan.FieldIsRecommended, v)
+	return u
+}
+
+// UpdateIsRecommended sets the "is_recommended" field to the value that was provided on create.
+func (u *SubscriptionPlanUpsert) UpdateIsRecommended() *SubscriptionPlanUpsert {
+	u.SetExcluded(subscriptionplan.FieldIsRecommended)
 	return u
 }
 
@@ -941,6 +978,20 @@ func (u *SubscriptionPlanUpsertOne) SetIsPublic(v bool) *SubscriptionPlanUpsertO
 func (u *SubscriptionPlanUpsertOne) UpdateIsPublic() *SubscriptionPlanUpsertOne {
 	return u.Update(func(s *SubscriptionPlanUpsert) {
 		s.UpdateIsPublic()
+	})
+}
+
+// SetIsRecommended sets the "is_recommended" field.
+func (u *SubscriptionPlanUpsertOne) SetIsRecommended(v bool) *SubscriptionPlanUpsertOne {
+	return u.Update(func(s *SubscriptionPlanUpsert) {
+		s.SetIsRecommended(v)
+	})
+}
+
+// UpdateIsRecommended sets the "is_recommended" field to the value that was provided on create.
+func (u *SubscriptionPlanUpsertOne) UpdateIsRecommended() *SubscriptionPlanUpsertOne {
+	return u.Update(func(s *SubscriptionPlanUpsert) {
+		s.UpdateIsRecommended()
 	})
 }
 
@@ -1390,6 +1441,20 @@ func (u *SubscriptionPlanUpsertBulk) SetIsPublic(v bool) *SubscriptionPlanUpsert
 func (u *SubscriptionPlanUpsertBulk) UpdateIsPublic() *SubscriptionPlanUpsertBulk {
 	return u.Update(func(s *SubscriptionPlanUpsert) {
 		s.UpdateIsPublic()
+	})
+}
+
+// SetIsRecommended sets the "is_recommended" field.
+func (u *SubscriptionPlanUpsertBulk) SetIsRecommended(v bool) *SubscriptionPlanUpsertBulk {
+	return u.Update(func(s *SubscriptionPlanUpsert) {
+		s.SetIsRecommended(v)
+	})
+}
+
+// UpdateIsRecommended sets the "is_recommended" field to the value that was provided on create.
+func (u *SubscriptionPlanUpsertBulk) UpdateIsRecommended() *SubscriptionPlanUpsertBulk {
+	return u.Update(func(s *SubscriptionPlanUpsert) {
+		s.UpdateIsRecommended()
 	})
 }
 

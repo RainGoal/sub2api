@@ -61,6 +61,9 @@ func (SubscriptionPlan) Fields() []ent.Field {
 			Default(true),
 		field.Bool("is_public").
 			Default(false),
+		field.Bool("is_recommended").
+			Default(false).
+			StructTag(`json:"is_recommended"`),
 		field.Int("sort_order").
 			Default(0),
 		field.Time("created_at").

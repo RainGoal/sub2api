@@ -26,6 +26,7 @@ export interface CreateSubscriptionPlanRequest {
   product_name?: string
   for_sale?: boolean
   is_public?: boolean
+  is_recommended?: boolean
   sort_order?: number
 }
 

@@ -230,6 +230,20 @@ func (_u *SubscriptionPlanUpdate) SetNillableIsPublic(v *bool) *SubscriptionPlan
 	return _u
 }
 
+// SetIsRecommended sets the "is_recommended" field.
+func (_u *SubscriptionPlanUpdate) SetIsRecommended(v bool) *SubscriptionPlanUpdate {
+	_u.mutation.SetIsRecommended(v)
+	return _u
+}
+
+// SetNillableIsRecommended sets the "is_recommended" field if the given value is not nil.
+func (_u *SubscriptionPlanUpdate) SetNillableIsRecommended(v *bool) *SubscriptionPlanUpdate {
+	if v != nil {
+		_u.SetIsRecommended(*v)
+	}
+	return _u
+}
+
 // SetSortOrder sets the "sort_order" field.
 func (_u *SubscriptionPlanUpdate) SetSortOrder(v int) *SubscriptionPlanUpdate {
 	_u.mutation.ResetSortOrder()
@@ -385,6 +399,9 @@ func (_u *SubscriptionPlanUpdate) sqlSave(ctx context.Context) (_node int, err e
 	}
 	if value, ok := _u.mutation.IsPublic(); ok {
 		_spec.SetField(subscriptionplan.FieldIsPublic, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.IsRecommended(); ok {
+		_spec.SetField(subscriptionplan.FieldIsRecommended, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.SortOrder(); ok {
 		_spec.SetField(subscriptionplan.FieldSortOrder, field.TypeInt, value)
@@ -617,6 +634,20 @@ func (_u *SubscriptionPlanUpdateOne) SetNillableIsPublic(v *bool) *SubscriptionP
 	return _u
 }
 
+// SetIsRecommended sets the "is_recommended" field.
+func (_u *SubscriptionPlanUpdateOne) SetIsRecommended(v bool) *SubscriptionPlanUpdateOne {
+	_u.mutation.SetIsRecommended(v)
+	return _u
+}
+
+// SetNillableIsRecommended sets the "is_recommended" field if the given value is not nil.
+func (_u *SubscriptionPlanUpdateOne) SetNillableIsRecommended(v *bool) *SubscriptionPlanUpdateOne {
+	if v != nil {
+		_u.SetIsRecommended(*v)
+	}
+	return _u
+}
+
 // SetSortOrder sets the "sort_order" field.
 func (_u *SubscriptionPlanUpdateOne) SetSortOrder(v int) *SubscriptionPlanUpdateOne {
 	_u.mutation.ResetSortOrder()
@@ -802,6 +833,9 @@ func (_u *SubscriptionPlanUpdateOne) sqlSave(ctx context.Context) (_node *Subscr
 	}
 	if value, ok := _u.mutation.IsPublic(); ok {
 		_spec.SetField(subscriptionplan.FieldIsPublic, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.IsRecommended(); ok {
+		_spec.SetField(subscriptionplan.FieldIsRecommended, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.SortOrder(); ok {
 		_spec.SetField(subscriptionplan.FieldSortOrder, field.TypeInt, value)

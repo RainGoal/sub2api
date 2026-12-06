@@ -41415,6 +41415,7 @@ type SubscriptionPlanMutation struct {
 	product_name      *string
 	for_sale          *bool
 	is_public         *bool
+	is_recommended    *bool
 	sort_order        *int
 	addsort_order     *int
 	created_at        *time.Time
@@ -42049,6 +42050,42 @@ func (m *SubscriptionPlanMutation) ResetIsPublic() {
 	m.is_public = nil
 }
 
+// SetIsRecommended sets the "is_recommended" field.
+func (m *SubscriptionPlanMutation) SetIsRecommended(b bool) {
+	m.is_recommended = &b
+}
+
+// IsRecommended returns the value of the "is_recommended" field in the mutation.
+func (m *SubscriptionPlanMutation) IsRecommended() (r bool, exists bool) {
+	v := m.is_recommended
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIsRecommended returns the old "is_recommended" field's value of the SubscriptionPlan entity.
+// If the SubscriptionPlan object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *SubscriptionPlanMutation) OldIsRecommended(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIsRecommended is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIsRecommended requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIsRecommended: %w", err)
+	}
+	return oldValue.IsRecommended, nil
+}
+
+// ResetIsRecommended resets all changes to the "is_recommended" field.
+func (m *SubscriptionPlanMutation) ResetIsRecommended() {
+	m.is_recommended = nil
+}
+
 // SetSortOrder sets the "sort_order" field.
 func (m *SubscriptionPlanMutation) SetSortOrder(i int) {
 	m.sort_order = &i
@@ -42211,7 +42248,7 @@ func (m *SubscriptionPlanMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *SubscriptionPlanMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.group_id != nil {
 		fields = append(fields, subscriptionplan.FieldGroupID)
 	}
@@ -42247,6 +42284,9 @@ func (m *SubscriptionPlanMutation) Fields() []string {
 	}
 	if m.is_public != nil {
 		fields = append(fields, subscriptionplan.FieldIsPublic)
+	}
+	if m.is_recommended != nil {
+		fields = append(fields, subscriptionplan.FieldIsRecommended)
 	}
 	if m.sort_order != nil {
 		fields = append(fields, subscriptionplan.FieldSortOrder)
@@ -42289,6 +42329,8 @@ func (m *SubscriptionPlanMutation) Field(name string) (ent.Value, bool) {
 		return m.ForSale()
 	case subscriptionplan.FieldIsPublic:
 		return m.IsPublic()
+	case subscriptionplan.FieldIsRecommended:
+		return m.IsRecommended()
 	case subscriptionplan.FieldSortOrder:
 		return m.SortOrder()
 	case subscriptionplan.FieldCreatedAt:
@@ -42328,6 +42370,8 @@ func (m *SubscriptionPlanMutation) OldField(ctx context.Context, name string) (e
 		return m.OldForSale(ctx)
 	case subscriptionplan.FieldIsPublic:
 		return m.OldIsPublic(ctx)
+	case subscriptionplan.FieldIsRecommended:
+		return m.OldIsRecommended(ctx)
 	case subscriptionplan.FieldSortOrder:
 		return m.OldSortOrder(ctx)
 	case subscriptionplan.FieldCreatedAt:
@@ -42426,6 +42470,13 @@ func (m *SubscriptionPlanMutation) SetField(name string, value ent.Value) error 
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetIsPublic(v)
+		return nil
+	case subscriptionplan.FieldIsRecommended:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIsRecommended(v)
 		return nil
 	case subscriptionplan.FieldSortOrder:
 		v, ok := value.(int)
@@ -42604,6 +42655,9 @@ func (m *SubscriptionPlanMutation) ResetField(name string) error {
 		return nil
 	case subscriptionplan.FieldIsPublic:
 		m.ResetIsPublic()
+		return nil
+	case subscriptionplan.FieldIsRecommended:
+		m.ResetIsRecommended()
 		return nil
 	case subscriptionplan.FieldSortOrder:
 		m.ResetSortOrder()

@@ -154,7 +154,7 @@ func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanReq
 		SetGroupID(req.GroupID).SetName(req.Name).SetDescription(req.Description).
 		SetPrice(req.Price).SetCurrency(currency).SetValidityDays(req.ValidityDays).SetValidityUnit(req.ValidityUnit).
 		SetFeatures(req.Features).SetProductName(req.ProductName).
-		SetForSale(req.ForSale).SetIsPublic(req.IsPublic).SetSortOrder(req.SortOrder)
+		SetForSale(req.ForSale).SetIsPublic(req.IsPublic).SetIsRecommended(req.IsRecommended).SetSortOrder(req.SortOrder)
 	if req.OriginalPrice != nil {
 		b.SetOriginalPrice(*req.OriginalPrice)
 	}
@@ -208,6 +208,9 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 	}
 	if req.IsPublic != nil {
 		u.SetIsPublic(*req.IsPublic)
+	}
+	if req.IsRecommended != nil {
+		u.SetIsRecommended(*req.IsRecommended)
 	}
 	if req.SortOrder != nil {
 		u.SetSortOrder(*req.SortOrder)

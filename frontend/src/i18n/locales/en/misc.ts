@@ -575,6 +575,8 @@ export default {
       validityUnit: 'Validity Unit',
       sortOrder: 'Sort Order',
       forSale: 'For Sale',
+      recommendedPlan: 'Recommended plan',
+      recommendedBadge: 'Recommended',
       publicBadge: 'Public',
       publicDisplay: 'Show on the public homepage',
       publicDisplayHint: 'Visitors can browse this plan on the homepage when it is for sale.',

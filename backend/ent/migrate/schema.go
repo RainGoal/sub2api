@@ -1586,6 +1586,7 @@ var (
 		{Name: "product_name", Type: field.TypeString, Size: 100, Default: ""},
 		{Name: "for_sale", Type: field.TypeBool, Default: true},
 		{Name: "is_public", Type: field.TypeBool, Default: false},
+		{Name: "is_recommended", Type: field.TypeBool, Default: false},
 		{Name: "sort_order", Type: field.TypeInt, Default: 0},
 		{Name: "created_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "updated_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
@@ -1609,7 +1610,7 @@ var (
 			{
 				Name:    "idx_subscription_plans_public_for_sale",
 				Unique:  false,
-				Columns: []*schema.Column{SubscriptionPlansColumns[12], SubscriptionPlansColumns[11], SubscriptionPlansColumns[13], SubscriptionPlansColumns[0]},
+				Columns: []*schema.Column{SubscriptionPlansColumns[12], SubscriptionPlansColumns[11], SubscriptionPlansColumns[14], SubscriptionPlansColumns[0]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "is_public = true AND for_sale = true",
 				},

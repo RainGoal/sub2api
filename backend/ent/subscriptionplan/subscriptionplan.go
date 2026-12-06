@@ -37,6 +37,8 @@ const (
 	FieldForSale = "for_sale"
 	// FieldIsPublic holds the string denoting the is_public field in the database.
 	FieldIsPublic = "is_public"
+	// FieldIsRecommended holds the string denoting the is_recommended field in the database.
+	FieldIsRecommended = "is_recommended"
 	// FieldSortOrder holds the string denoting the sort_order field in the database.
 	FieldSortOrder = "sort_order"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
@@ -62,6 +64,7 @@ var Columns = []string{
 	FieldProductName,
 	FieldForSale,
 	FieldIsPublic,
+	FieldIsRecommended,
 	FieldSortOrder,
 	FieldCreatedAt,
 	FieldUpdatedAt,
@@ -102,6 +105,8 @@ var (
 	DefaultForSale bool
 	// DefaultIsPublic holds the default value on creation for the "is_public" field.
 	DefaultIsPublic bool
+	// DefaultIsRecommended holds the default value on creation for the "is_recommended" field.
+	DefaultIsRecommended bool
 	// DefaultSortOrder holds the default value on creation for the "sort_order" field.
 	DefaultSortOrder int
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
@@ -178,6 +183,11 @@ func ByForSale(opts ...sql.OrderTermOption) OrderOption {
 // ByIsPublic orders the results by the is_public field.
 func ByIsPublic(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldIsPublic, opts...).ToFunc()
+}
+
+// ByIsRecommended orders the results by the is_recommended field.
+func ByIsRecommended(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldIsRecommended, opts...).ToFunc()
 }
 
 // BySortOrder orders the results by the sort_order field.

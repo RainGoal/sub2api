@@ -148,6 +148,7 @@ export interface SubscriptionPlan {
   features: string[]
   for_sale: boolean
   is_public?: boolean
+  is_recommended: boolean
   sort_order: number
 }
 

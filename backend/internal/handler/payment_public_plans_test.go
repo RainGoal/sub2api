@@ -90,7 +90,7 @@ func TestGetPublicPlansFiltersAndReturnsOnlyPublicFields(t *testing.T) {
 	firstTie := createPlan("First tie", 30, true, true, 4).SaveX(ctx)
 	secondTie := createPlan("Second tie", 50, true, true, 4).SaveX(ctx)
 	first := createPlan("First", 15, true, true, 2).SetDescription("Public details").SetOriginalPrice(25).
-		SetCurrency("USD").SetFeatures(" feature A \n\nfeature B").SaveX(ctx)
+		SetCurrency("USD").SetIsRecommended(true).SetFeatures(" feature A \n\nfeature B").SaveX(ctx)
 	createPlan("Private", 30, false, true, 1).SaveX(ctx)
 	createPlan("Off sale", 30, true, false, 1).SaveX(ctx)
 	createPlan("Free", 0, true, true, 1).SaveX(ctx)
@@ -113,9 +113,9 @@ func TestGetPublicPlansFiltersAndReturnsOnlyPublicFields(t *testing.T) {
 	expected := `{
 		"code": 0, "message": "success", "data": {
 			"plans": [
-				{"id": %d, "name": "First", "description": "Public details", "group_platform": "openai", "price": 15, "original_price": 25, "currency": "USD", "validity_days": 30, "validity_unit": "day", "features": ["feature A", "feature B"], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 2},
-				{"id": %d, "name": "First tie", "description": "", "group_platform": "openai", "price": 30, "validity_days": 30, "validity_unit": "day", "features": [], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 4},
-				{"id": %d, "name": "Second tie", "description": "", "group_platform": "openai", "price": 50, "validity_days": 30, "validity_unit": "day", "features": [], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 4}
+				{"id": %d, "name": "First", "description": "Public details", "group_platform": "openai", "price": 15, "original_price": 25, "currency": "USD", "validity_days": 30, "validity_unit": "day", "features": ["feature A", "feature B"], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 2, "is_recommended": true},
+				{"id": %d, "name": "First tie", "description": "", "group_platform": "openai", "price": 30, "validity_days": 30, "validity_unit": "day", "features": [], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 4, "is_recommended": false},
+				{"id": %d, "name": "Second tie", "description": "", "group_platform": "openai", "price": 50, "validity_days": 30, "validity_unit": "day", "features": [], "daily_limit_usd": 20, "weekly_limit_usd": null, "monthly_limit_usd": 300, "sort_order": 4, "is_recommended": false}
 			],
 			"subscription_usd_to_cny_rate": 7.2, "has_cny_payment_method": %t,
 			"recharge_bonus_tiers": [{"min_amount": 10, "bonus_percent": 5}], "recharge_bonus_mode": "discount"

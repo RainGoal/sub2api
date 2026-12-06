@@ -15,6 +15,7 @@
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="text-sm font-medium" :class="getPlanNameClass(row.group_id)">{{ value }}</span>
             <span v-if="row.is_public" class="badge badge-primary">{{ t('payment.admin.publicBadge') }}</span>
+            <span v-if="row.is_recommended" class="badge badge-success">{{ t('payment.admin.recommendedBadge') }}</span>
           </div>
         </template>
         <template #cell-group_id="{ value }">

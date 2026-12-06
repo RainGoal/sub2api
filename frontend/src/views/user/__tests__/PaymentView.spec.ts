@@ -160,6 +160,7 @@ function checkoutInfoWithPlansFixture(options: {
     group_platform: 'openai',
     sort_order: 1,
     for_sale: true,
+    is_recommended: false,
     group_name: 'OpenAI',
     ...options.plan,
   }

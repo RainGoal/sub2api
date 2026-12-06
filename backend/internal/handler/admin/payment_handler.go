@@ -310,6 +310,7 @@ type AdminSubscriptionPlanResult struct {
 	ProductName     string    `json:"product_name"`
 	ForSale         bool      `json:"for_sale"`
 	IsPublic        bool      `json:"is_public"`
+	IsRecommended   bool      `json:"is_recommended"`
 	SortOrder       int       `json:"sort_order"`
 	CreatedAt       time.Time `json:"created_at,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at,omitempty"`
@@ -343,6 +344,7 @@ func adminSubscriptionPlansForResponse(plans []*dbent.SubscriptionPlan, groupInf
 			ProductName:     p.ProductName,
 			ForSale:         p.ForSale,
 			IsPublic:        p.IsPublic,
+			IsRecommended:   p.IsRecommended,
 			SortOrder:       p.SortOrder,
 			CreatedAt:       p.CreatedAt,
 			UpdatedAt:       p.UpdatedAt,

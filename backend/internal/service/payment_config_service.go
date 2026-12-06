@@ -185,6 +185,7 @@ type CreatePlanRequest struct {
 	ProductName   string   `json:"product_name"`
 	ForSale       bool     `json:"for_sale"`
 	IsPublic      bool     `json:"is_public"`
+	IsRecommended bool     `json:"is_recommended"`
 	SortOrder     int      `json:"sort_order"`
 }
 
@@ -201,6 +202,7 @@ type UpdatePlanRequest struct {
 	ProductName   *string  `json:"product_name"`
 	ForSale       *bool    `json:"for_sale"`
 	IsPublic      *bool    `json:"is_public"`
+	IsRecommended *bool    `json:"is_recommended"`
 	SortOrder     *int     `json:"sort_order"`
 }
 

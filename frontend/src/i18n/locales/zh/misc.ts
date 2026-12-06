@@ -599,6 +599,8 @@ export default {
       validityUnit: '有效期单位',
       sortOrder: '排序',
       forSale: '上架状态',
+      recommendedPlan: '推荐套餐',
+      recommendedBadge: '推荐',
       publicBadge: '公开',
       publicDisplay: '公开展示',
       publicDisplayHint: '开启且在售时，未登录访客可在首页浏览该套餐',

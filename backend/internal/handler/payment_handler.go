@@ -136,7 +136,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 			Name:        p.Name, Description: p.Description, Price: p.Price, OriginalPrice: p.OriginalPrice,
 			Currency:     p.Currency,
 			ValidityDays: p.ValidityDays, ValidityUnit: p.ValidityUnit, Features: parseFeatures(p.Features),
-			ProductName: p.ProductName,
+			ProductName:   p.ProductName,
+			IsRecommended: p.IsRecommended,
 		})
 	}
 
@@ -204,6 +205,7 @@ type checkoutPlan struct {
 	ValidityUnit       string   `json:"validity_unit"`
 	Features           []string `json:"features"`
 	ProductName        string   `json:"product_name"`
+	IsRecommended      bool     `json:"is_recommended"`
 }
 
 // parseFeatures splits a newline-separated features string into a string slice.

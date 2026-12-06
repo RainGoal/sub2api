@@ -1,0 +1,2 @@
+ALTER TABLE subscription_plans
+    ADD COLUMN IF NOT EXISTS is_recommended BOOLEAN NOT NULL DEFAULT FALSE;

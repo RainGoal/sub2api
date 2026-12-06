@@ -22,6 +22,7 @@ type publicSubscriptionPlan struct {
 	WeeklyLimitUSD  *float64 `json:"weekly_limit_usd"`
 	MonthlyLimitUSD *float64 `json:"monthly_limit_usd"`
 	SortOrder       int      `json:"sort_order"`
+	IsRecommended   bool     `json:"is_recommended"`
 }
 
 type publicPlansResponse struct {
@@ -89,6 +90,7 @@ func (h *PaymentHandler) GetPublicPlans(c *gin.Context) {
 			WeeklyLimitUSD:  group.WeeklyLimitUSD,
 			MonthlyLimitUSD: group.MonthlyLimitUSD,
 			SortOrder:       plan.SortOrder,
+			IsRecommended:   plan.IsRecommended,
 		})
 	}
 	result.SubscriptionUSDToCNYRate = cfg.SubscriptionUSDToCNYRate

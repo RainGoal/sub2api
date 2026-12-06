@@ -40,6 +40,7 @@ const DataTableStub = {
   template: `
     <div>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-name" :value="row.name" :row="row" />
         <slot name="cell-price" :value="row.price" :row="row" />
       </div>
     </div>
@@ -55,6 +56,7 @@ describe('AdminPaymentPlansView', () => {
         {
           id: 1,
           name: 'CNY plan',
+          is_recommended: true,
           group_id: 1,
           price: 499,
           original_price: 599,
@@ -68,6 +70,7 @@ describe('AdminPaymentPlansView', () => {
         {
           id: 2,
           name: 'Legacy plan',
+          is_recommended: false,
           group_id: 1,
           price: 10,
           original_price: 0,
@@ -102,5 +105,7 @@ describe('AdminPaymentPlansView', () => {
     expect(wrapper.text()).toContain('¥499.00CNY')
     expect(wrapper.text()).toContain('¥599.00')
     expect(wrapper.text()).toContain('$10.00')
+    expect(wrapper.findAll('.badge-success')).toHaveLength(1)
+    expect(wrapper.find('.badge-success').text()).toBe('payment.admin.recommendedBadge')
   })
 })

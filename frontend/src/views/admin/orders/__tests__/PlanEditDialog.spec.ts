@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 import PlanEditDialog from '../PlanEditDialog.vue'
 import type { AdminGroup } from '@/types'
+import { adminPaymentAPI } from '@/api/admin/payment'
+import type { SubscriptionPlan } from '@/types/payment'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
@@ -139,6 +141,36 @@ function mountDialog({
 }
 
 describe('PlanEditDialog', () => {
+  it.each([false, true])('submits the recommendation flag on create: %s', async (recommended) => {
+    const wrapper = mountDialog({ groups: [groupFixture({})] })
+    await wrapper.find('select').setValue('1')
+    await wrapper.find('input[type="number"]').setValue('10')
+    expect(wrapper.get('#plan-is-recommended').attributes('aria-checked')).toBe('false')
+    if (recommended) await wrapper.get('#plan-is-recommended').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(adminPaymentAPI.createPlan).toHaveBeenLastCalledWith(expect.objectContaining({ is_recommended: recommended }))
+  })
+
+  it('loads and clears recommendation when editing, and resets it for a new plan', async () => {
+    const wrapper = mountDialog({ groups: [groupFixture({})] })
+    const plan: SubscriptionPlan = {
+      id: 1, group_id: 1, name: 'Pro', description: '', price: 10,
+      validity_days: 30, validity_unit: 'days', sort_order: 0,
+      features: [], for_sale: true, is_recommended: true,
+    }
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true, plan })
+    expect(wrapper.get('#plan-is-recommended').attributes('aria-checked')).toBe('true')
+    await wrapper.get('#plan-is-recommended').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(adminPaymentAPI.updatePlan).toHaveBeenLastCalledWith(1, expect.objectContaining({ is_recommended: false }))
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true, plan: null })
+    expect(wrapper.get('#plan-is-recommended').attributes('aria-checked')).toBe('false')
+  })
+
   it('shows CNY channel charge using the configured subscription rate and fee', async () => {
     const wrapper = mountDialog({
       paymentConfig: {

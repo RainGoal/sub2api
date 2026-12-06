@@ -69,6 +69,10 @@
           <label for="plan-for-sale" class="text-sm font-medium text-gray-900 dark:text-white">{{ t('payment.admin.forSale') }}</label>
           <Toggle id="plan-for-sale" v-model="planForm.for_sale" :disabled="saving" />
         </div>
+        <div class="flex items-center gap-3 self-start">
+          <label for="plan-is-recommended" class="text-sm font-medium text-gray-900 dark:text-white">{{ t('payment.admin.recommendedPlan') }}</label>
+          <Toggle id="plan-is-recommended" v-model="planForm.is_recommended" :disabled="saving" />
+        </div>
         <div>
           <div class="flex items-center gap-3">
             <label for="plan-is-public" class="text-sm font-medium text-gray-900 dark:text-white">{{ t('payment.admin.publicDisplay') }}</label>
@@ -120,7 +124,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const saving = ref(false)
-const planForm = reactive({ name: '', group_id: null as number | null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true, is_public: false })
+const planForm = reactive({ name: '', group_id: null as number | null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true, is_public: false, is_recommended: false })
 const planFeaturesText = ref('')
 
 const validityUnitOptions = computed(() => [
@@ -173,6 +177,7 @@ const subscriptionCnyPreview = computed(() => {
 watch(() => props.show, (visible) => {
   if (!visible) return
   planForm.is_public = props.plan?.is_public ?? false
+  planForm.is_recommended = props.plan?.is_recommended ?? false
   if (props.plan) {
     Object.assign(planForm, { name: props.plan.name, group_id: props.plan.group_id, description: props.plan.description, price: props.plan.price, original_price: props.plan.original_price || 0, currency: props.plan.currency || '', validity_days: props.plan.validity_days, validity_unit: props.plan.validity_unit || 'days', sort_order: props.plan.sort_order || 0, for_sale: props.plan.for_sale })
     planFeaturesText.value = (props.plan.features || []).join('\n')
@@ -196,6 +201,7 @@ function buildPlanPayload(groupId: number): CreateSubscriptionPlanRequest {
     validity_unit: planForm.validity_unit,
     sort_order: planForm.sort_order,
     for_sale: planForm.for_sale,
+    is_recommended: planForm.is_recommended,
     is_public: props.plan && planForm.is_public === (props.plan.is_public ?? false)
       ? undefined
       : planForm.is_public,

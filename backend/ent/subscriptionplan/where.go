@@ -114,6 +114,11 @@ func IsPublic(v bool) predicate.SubscriptionPlan {
 	return predicate.SubscriptionPlan(sql.FieldEQ(FieldIsPublic, v))
 }
 
+// IsRecommended applies equality check predicate on the "is_recommended" field. It's identical to IsRecommendedEQ.
+func IsRecommended(v bool) predicate.SubscriptionPlan {
+	return predicate.SubscriptionPlan(sql.FieldEQ(FieldIsRecommended, v))
+}
+
 // SortOrder applies equality check predicate on the "sort_order" field. It's identical to SortOrderEQ.
 func SortOrder(v int) predicate.SubscriptionPlan {
 	return predicate.SubscriptionPlan(sql.FieldEQ(FieldSortOrder, v))
@@ -707,6 +712,16 @@ func IsPublicEQ(v bool) predicate.SubscriptionPlan {
 // IsPublicNEQ applies the NEQ predicate on the "is_public" field.
 func IsPublicNEQ(v bool) predicate.SubscriptionPlan {
 	return predicate.SubscriptionPlan(sql.FieldNEQ(FieldIsPublic, v))
+}
+
+// IsRecommendedEQ applies the EQ predicate on the "is_recommended" field.
+func IsRecommendedEQ(v bool) predicate.SubscriptionPlan {
+	return predicate.SubscriptionPlan(sql.FieldEQ(FieldIsRecommended, v))
+}
+
+// IsRecommendedNEQ applies the NEQ predicate on the "is_recommended" field.
+func IsRecommendedNEQ(v bool) predicate.SubscriptionPlan {
+	return predicate.SubscriptionPlan(sql.FieldNEQ(FieldIsRecommended, v))
 }
 
 // SortOrderEQ applies the EQ predicate on the "sort_order" field.
