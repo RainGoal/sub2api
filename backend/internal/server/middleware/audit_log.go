@@ -110,10 +110,13 @@ func truncateAuditExtraString(value string, limit int) string {
 	return string(runes[:limit])
 }
 
+const auditCouponIssueCandidatesRoute = "GET /api/v1/admin/payment/coupons/:id/issue/candidates"
+
 // auditSensitiveReads 需要审计的敏感 GET 读取（method+FullPath → 动作名）。
 var auditSensitiveReads = map[string]string{
 	"GET /api/v1/admin/payment/coupons":                              "admin.payment.coupons.list",
 	"GET /api/v1/admin/payment/coupons/:id":                          "admin.payment.coupons.read",
+	auditCouponIssueCandidatesRoute:                                  "admin.payment.coupons.issue.candidates.list",
 	"GET /api/v1/admin/payment/coupons/:id/batches":                  "admin.payment.coupons.batches.list",
 	"GET /api/v1/admin/payment/coupons/:id/grants":                   "admin.payment.coupons.grants.list",
 	"GET /api/v1/admin/accounts/data":                                "admin.accounts.export",
@@ -345,7 +348,9 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 				extra["params"] = params
 			}
 			// Invoice and coupon recipient searches can carry personal data.
-			if routeKey != "GET /api/v1/admin/invoices/applications" && routeKey != "GET /api/v1/admin/payment/coupons/:id/grants" {
+			switch routeKey {
+			case "GET /api/v1/admin/invoices/applications", "GET /api/v1/admin/payment/coupons/:id/grants", auditCouponIssueCandidatesRoute:
+			default:
 				if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
 					extra["query"] = q
 				}

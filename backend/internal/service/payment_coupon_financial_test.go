@@ -15,7 +15,7 @@ import (
 func TestCouponSubscriptionFulfillmentRecordsDiscountedRevenue(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)
-	installSQLiteCouponTables(t, client)
+	installSQLiteCouponTables(t, client, true)
 	ensurePaymentAuditOrderActionUniqueIndex(t, ctx, client)
 	coupons := NewPaymentCouponService(client)
 	user := couponFixtureUser(t, coupons, "subscription-coupon@example.com", "active")

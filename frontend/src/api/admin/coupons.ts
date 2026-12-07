@@ -6,7 +6,7 @@ export type CouponCurrency = 'CNY' | 'USD' | 'ANY'
 export type CouponDiscountType = 'percent' | 'fixed_amount'
 export type CouponValidityType = 'fixed_range' | 'relative_days'
 export type CouponTemplateStatus = 'active' | 'disabled'
-export type CouponIssueTarget = 'specific_users' | 'all_active_users'
+export type CouponIssueTarget = 'specific_users' | 'all_active_users' | 'filtered_users'
 export type CouponGrantStatus = 'available' | 'locked' | 'used' | 'expired' | 'revoked'
 
 export interface CouponTemplateInput {
@@ -62,10 +62,45 @@ export interface CouponTemplateFilter extends PageParams {
   keyword?: string
 }
 
+export interface CouponIssueUserFilter {
+  keyword?: string
+  role?: 'user' | 'admin'
+  subscription_status?: 'active' | 'none'
+  subscription_group_id?: number
+  has_recharged?: boolean
+  min_total_recharged?: number
+  min_balance?: number
+  registered_after?: string
+  registered_before?: string
+  active_within_days?: number
+  eligible_only?: boolean
+}
+
+export type CouponIssueCandidateParams = PageParams & CouponIssueUserFilter
+
+export interface CouponIssueCandidate {
+  id: number
+  email: string
+  username: string
+  role: 'user' | 'admin'
+  notes: string
+  balance: number
+  total_recharged: number
+  created_at: string
+  last_active_at: string | null
+  active_subscription_groups: string[]
+  holdings: number
+  max_per_user: number
+  eligible: boolean
+}
+
 export interface CouponIssueInput {
   target_type: CouponIssueTarget
   user_ids?: number[]
   identifiers?: string[]
+  filter?: CouponIssueUserFilter
+  exclude_user_ids?: number[]
+  exclude_identifiers?: string[]
   grant_note?: string
   remark?: string
 }
@@ -77,6 +112,8 @@ export interface CouponIssuePreview {
   inactive_count: number
   max_per_user_count: number
   missing_identifiers: string[] | null
+  excluded_count: number
+  missing_exclude_identifiers: string[] | null
 }
 
 export interface CouponIssueResult extends CouponIssuePreview {
@@ -146,6 +183,9 @@ export const adminCouponsAPI = {
   },
   setTemplateStatus(id: number, status: CouponTemplateStatus) {
     return apiClient.post<AdminCouponTemplate>(`${base}/${id}/status`, { status })
+  },
+  listIssueCandidates(id: number, params?: CouponIssueCandidateParams, signal?: AbortSignal) {
+    return apiClient.get<BasePaginationResponse<CouponIssueCandidate>>(`${base}/${id}/issue/candidates`, { params, signal })
   },
   previewIssue(id: number, data: CouponIssueInput) {
     return apiClient.post<CouponIssuePreview>(`${base}/${id}/issue/preview`, data)

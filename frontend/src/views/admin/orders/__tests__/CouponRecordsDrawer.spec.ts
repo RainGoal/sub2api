@@ -24,7 +24,7 @@ const template: AdminCouponTemplate = {
 }
 
 const batch: CouponIssueBatch = {
-  id: 23, template_id: 12, target_type: 'specific_users', requested_count: 3,
+  id: 23, template_id: 12, target_type: 'filtered_users', requested_count: 3,
   issued_count: 2, skipped_count: 1, grant_note: 'Thanks for your support!', remark: 'December campaign',
   issued_by: 1, revoked_count: 0, revoked_by: null, revoked_at: null, created_at: '2026-12-07T02:00:00Z'
 }
@@ -37,7 +37,7 @@ function renderDrawer() {
         BaseDialog: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' },
         DataTable: {
           props: ['data'],
-          template: '<div><div v-for="row in data" :key="row.id"><slot name="cell-notes" :row="row" /><slot name="cell-actions" :row="row" /></div></div>'
+          template: '<div><div v-for="row in data" :key="row.id"><slot name="cell-target_type" :row="row" /><slot name="cell-notes" :row="row" /><slot name="cell-actions" :row="row" /></div></div>'
         },
         Pagination: true
       }
@@ -57,6 +57,7 @@ describe('CouponRecordsDrawer', () => {
     const wrapper = renderDrawer()
     await flushPromises()
     expect(wrapper.text()).toContain('Thanks for your support!')
+    expect(wrapper.text()).toContain('admin.coupons.records.target.filtered_users')
     expect(wrapper.text()).toContain('December campaign')
     expect(listGrants).toHaveBeenCalledWith(12, { page: 1, page_size: 1, status: 'available', batch_id: 23 })
 

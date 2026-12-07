@@ -161,6 +161,66 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	require.Contains(t, request(http.MethodGet, orderPath, "", http.StatusOK), `"status":"refunded_returned"`)
 }
 
+func TestPaymentCouponIssueCandidates(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := testutil.OpenPaymentCouponTestDB(t)
+	coupons := service.NewPaymentCouponService(db)
+	template, err := coupons.CreateTemplate(ctx, 42, service.CouponTemplateInput{
+		Name: "Candidates", Scope: "all", DiscountType: "percent", DiscountValue: 10,
+	})
+	require.NoError(t, err)
+	alice, err := db.User.Create().SetEmail("alice@example.com").SetPasswordHash("test").SetTotalRecharged(20).Save(ctx)
+	require.NoError(t, err)
+	_, err = db.User.Create().SetEmail("bob@example.com").SetPasswordHash("test").Save(ctx)
+	require.NoError(t, err)
+	_, _, err = coupons.IssueCoupons(ctx, template.ID, 42, service.CouponIssueInput{
+		TargetType: service.CouponTargetSpecificUsers, UserIDs: []int64{alice.ID},
+	})
+	require.NoError(t, err)
+	h := NewPaymentCouponHandler(coupons)
+	r := gin.New()
+	r.GET("/coupons/:id/issue/candidates", func(c *gin.Context) {
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
+		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
+	}, h.ListIssueCandidates)
+	path := fmt.Sprintf("/coupons/%d/issue/candidates", template.ID)
+	request := func(path string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	defaultPage := request(path, http.StatusOK)
+	require.Contains(t, defaultPage, `"total":1`)
+	require.Contains(t, defaultPage, `"email":"bob@example.com"`)
+	require.NotContains(t, defaultPage, `"email":"alice@example.com"`)
+	all := request(path+"?eligible_only=false&page_size=500", http.StatusOK)
+	require.Contains(t, all, `"total":2`)
+	require.Contains(t, all, `"page_size":100`)
+	require.Contains(t, all, `"email":"alice@example.com"`)
+	require.Contains(t, all, `"eligible":false`)
+	filtered := request(path+"?keyword=BOB&role=user&has_recharged=false&registered_after=2000-01-01T00:00:00Z&registered_before=2100-01-01T00:00:00Z", http.StatusOK)
+	require.Contains(t, filtered, `"total":1`)
+	require.Contains(t, filtered, `"email":"bob@example.com"`)
+	request("/coupons/0/issue/candidates", http.StatusBadRequest)
+	request("/coupons/999/issue/candidates", http.StatusNotFound)
+	for _, query := range []string{
+		"role=owner", "subscription_status=expired", "subscription_group_id=invalid", "subscription_group_id=-1",
+		"eligible_only=", "eligible_only=0", "has_recharged=", "has_recharged=maybe",
+		"min_total_recharged=NaN", "min_total_recharged=", "min_balance=%2BInf", "min_balance=-1",
+		"active_within_days=0", "active_within_days=3651", "registered_after=invalid", "registered_before=",
+		"registered_after=2026-01-01T00:00:00Z&registered_before=2025-01-01T00:00:00Z", "keyword=%ZZ",
+	} {
+		t.Run(query, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path+"?"+query, nil))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		})
+	}
+}
+
 func couponAdminResponseID(t *testing.T, body, field string) int64 {
 	t.Helper()
 	var result struct {

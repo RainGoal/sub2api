@@ -98,16 +98,24 @@ func TestCouponAuditOmitsGrantContentAndRecipientSearch(t *testing.T) {
 	router.GET("/api/v1/admin/payment/coupons/:id/grants", func(c *gin.Context) {
 		c.Status(http.StatusOK)
 	})
+	router.GET("/api/v1/admin/payment/coupons/:id/issue/candidates", func(c *gin.Context) {
+		require.Equal(t, "recipient@example.com", c.Query("keyword"))
+		c.Status(http.StatusOK)
+	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/payment/coupons/1/issue", strings.NewReader(`{"grant_note":"private gift","remark":"internal note"}`))
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(httptest.NewRecorder(), req)
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons/1/grants?user_email=user%40example.com&keyword=private", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons/1/issue/candidates?keyword=recipient%40example.com", nil))
 	auditService.Stop()
 
-	require.Len(t, repository.logs, 2)
+	require.Len(t, repository.logs, 3)
 	require.Equal(t, "<coupon body omitted>", repository.logs[0].RequestBody)
 	require.Equal(t, "admin.payment.coupons.grants.list", repository.logs[1].Action)
 	require.NotContains(t, repository.logs[1].Extra, "query")
+	require.Equal(t, "admin.payment.coupons.issue.candidates.list", repository.logs[2].Action)
+	require.Equal(t, map[string]string{"id": "1"}, repository.logs[2].Extra["params"])
+	require.NotContains(t, repository.logs[2].Extra, "query")
 }
 
 func TestDeviceBanMutationsRecordStableActionsAndSafeDetails(t *testing.T) {

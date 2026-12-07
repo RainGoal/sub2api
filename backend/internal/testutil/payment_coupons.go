@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/enttest"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	"github.com/Wei-Shaw/sub2api/migrations"
+	"github.com/Wei-Shaw/sub2api/internal/testutil/couponfixture"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
@@ -30,11 +29,7 @@ func OpenPaymentCouponTestDB(t *testing.T) *dbent.Client {
 	require.NoError(t, err)
 	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(entsql.OpenDB(dialect.SQLite, db))))
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	migration, err := migrations.FS.ReadFile("262_payment_coupons.sql")
-	require.NoError(t, err)
-	sqliteDDL := strings.NewReplacer("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
-		"'[]'::jsonb", "'[]'", "TIMESTAMPTZ", "DATETIME", "NOW()", "CURRENT_TIMESTAMP")
-	_, err = db.Exec(sqliteDDL.Replace(string(migration)))
+	_, err = db.Exec(couponfixture.SQLiteDDL(t, true))
 	require.NoError(t, err)
 	return client
 }

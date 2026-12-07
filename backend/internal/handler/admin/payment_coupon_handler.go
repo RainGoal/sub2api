@@ -2,6 +2,7 @@ package admin
 
 import (
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 )
 
 type PaymentCouponHandler struct {
@@ -148,6 +150,39 @@ func (h *PaymentCouponHandler) SetTemplateStatus(c *gin.Context) {
 		return
 	}
 	response.Success(c, couponTemplateResponse(item))
+}
+
+func (h *PaymentCouponHandler) ListIssueCandidates(c *gin.Context) {
+	id, ok := couponAdminResource(c, "id")
+	if !ok {
+		return
+	}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		response.BadRequest(c, "Invalid coupon candidate query")
+		return
+	}
+	for _, name := range []string{"subscription_group_id", "has_recharged", "min_total_recharged", "min_balance", "registered_after", "registered_before", "active_within_days"} {
+		if query.Has(name) && query.Get(name) == "" {
+			response.BadRequest(c, "Invalid "+name)
+			return
+		}
+	}
+	if eligible := query.Get("eligible_only"); query.Has("eligible_only") && eligible != "true" && eligible != "false" {
+		response.BadRequest(c, "Invalid eligible_only")
+		return
+	}
+	filter := service.CouponIssueUserFilter{EligibleOnly: true}
+	if err := binding.MapFormWithTag(&filter, query, "form"); err != nil {
+		response.BadRequest(c, "Invalid coupon candidate filter")
+		return
+	}
+	page, size := couponPagination(c)
+	items, total, err := h.coupons.ListIssueCandidates(c.Request.Context(), id, filter, page, size)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Paginated(c, items, total, page, size)
 }
 
 func (h *PaymentCouponHandler) PreviewIssue(c *gin.Context) {

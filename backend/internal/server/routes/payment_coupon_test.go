@@ -4,6 +4,8 @@ package routes
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +59,7 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 		"GET " + admin + "/:id":                       true,
 		"PUT " + admin + "/:id":                       true,
 		"POST " + admin + "/:id/status":               true,
+		"GET " + admin + "/:id/issue/candidates":      true,
 		"POST " + admin + "/:id/issue/preview":        true,
 		"POST " + admin + "/:id/issue":                true,
 		"GET " + admin + "/:id/batches":               true,
@@ -84,6 +87,7 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 		{http.MethodGet, user + "/unnotified"},
 		{http.MethodPost, user + "/ack-notified"},
 		{http.MethodGet, admin},
+		{http.MethodGet, admin + "/3/issue/candidates"},
 		{http.MethodPost, admin + "/3/issue"},
 	} {
 		w := send(tc.method, tc.path, "", "")
@@ -91,17 +95,31 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 		require.Empty(t, w.Header().Get("X-Audited-Route"))
 	}
 	require.Equal(t, http.StatusForbidden, send(http.MethodGet, admin, service.RoleUser, "").Code)
+	require.Equal(t, http.StatusForbidden, send(http.MethodGet, admin+"/3/issue/candidates", service.RoleUser, "").Code)
 	w := send(http.MethodPost, user+"/ack-notified", service.RoleUser, `{"coupon_ids":[3]}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, user+"/ack-notified", w.Header().Get("X-Audited-Route"))
 	w = send(http.MethodPost, admin, service.RoleAdmin, `{"name":"Test","scope":"all","discount_type":"percent","discount_value":10}`)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	require.Equal(t, admin, w.Header().Get("X-Audited-Route"))
+	var created struct {
+		Data struct {
+			ID int64 `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	w = send(http.MethodGet, fmt.Sprintf("%s/%d/issue/candidates", admin, created.Data.ID), service.RoleAdmin, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, admin+"/:id/issue/candidates", w.Header().Get("X-Audited-Route"))
 }
 
 func TestPaymentCouponRoutesRespectAdminKeyScopes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	coupons := service.NewPaymentCouponService(testutil.OpenPaymentCouponTestDB(t))
+	template, err := coupons.CreateTemplate(context.Background(), 9, service.CouponTemplateInput{
+		Name: "Scoped coupon", Scope: "all", DiscountType: "percent", DiscountValue: 10,
+	})
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
 		policy adminaccess.Policy
@@ -122,11 +140,16 @@ func TestPaymentCouponRoutesRespectAdminKeyScopes(t *testing.T) {
 			RegisterAdminRoutes(r.Group("/api/v1"), &handler.Handlers{
 				Admin: &handler.AdminHandlers{PaymentCoupon: adminhandler.NewPaymentCouponHandler(coupons)},
 			}, auth, middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }), nil, nil, nil)
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons", nil)
-			req.Header.Set("x-api-key", key)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-			require.Equal(t, tc.want, w.Code, w.Body.String())
+			for _, path := range []string{
+				"/api/v1/admin/payment/coupons",
+				fmt.Sprintf("/api/v1/admin/payment/coupons/%d/issue/candidates", template.ID),
+			} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("x-api-key", key)
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				require.Equal(t, tc.want, w.Code, w.Body.String())
+			}
 		})
 	}
 }
@@ -147,10 +170,12 @@ func TestPaymentCouponRoutesEnforceComplianceAndPanelRateLimit(t *testing.T) {
 	settings := service.NewSettingService(nil, nil)
 	r := gin.New()
 	RegisterAdminRoutes(r.Group("/api/v1"), handlers, middleware.AdminAuthMiddleware(auth), audit, nil, settings, nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons", nil))
-	require.Equal(t, http.StatusLocked, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "ADMIN_COMPLIANCE_ACK_REQUIRED")
+	for _, path := range []string{"/api/v1/admin/payment/coupons", "/api/v1/admin/payment/coupons/1/issue/candidates"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusLocked, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), "ADMIN_COMPLIANCE_ACK_REQUIRED")
+	}
 
 	redisServer := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
@@ -159,7 +184,7 @@ func TestPaymentCouponRoutesEnforceComplianceAndPanelRateLimit(t *testing.T) {
 	limiter := middleware.NewPanelRateLimiter(redisClient, rateSettings)
 	RegisterUserRoutes(r.Group("/api/v1"), handlers, middleware.JWTAuthMiddleware(auth), audit, nil, limiter)
 	for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
-		w = httptest.NewRecorder()
+		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/payment/coupons/my", nil))
 		require.Equal(t, want, w.Code, w.Body.String())
 	}

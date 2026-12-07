@@ -37,6 +37,7 @@ const (
 	CouponStatusRevoked        = "revoked"
 	CouponTargetSpecificUsers  = "specific_users"
 	CouponTargetAllActiveUsers = "all_active_users"
+	CouponTargetFilteredUsers  = "filtered_users"
 )
 
 var (

@@ -20,12 +20,17 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
-	"github.com/Wei-Shaw/sub2api/migrations"
+	"github.com/Wei-Shaw/sub2api/internal/testutil/couponfixture"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
 
 func newCouponTestService(t *testing.T) *PaymentCouponService {
+	t.Helper()
+	return newCouponTestServiceWithTargetMigration(t, true)
+}
+
+func newCouponTestServiceWithTargetMigration(t *testing.T, filteredTargets bool) *PaymentCouponService {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
@@ -34,17 +39,13 @@ func newCouponTestService(t *testing.T) *PaymentCouponService {
 	require.NoError(t, err)
 	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(entsql.OpenDB(dialect.SQLite, db))))
 	t.Cleanup(func() { _ = client.Close() })
-	installSQLiteCouponTables(t, client)
+	installSQLiteCouponTables(t, client, filteredTargets)
 	return NewPaymentCouponService(client)
 }
 
-func installSQLiteCouponTables(t *testing.T, client *dbent.Client) {
+func installSQLiteCouponTables(t *testing.T, client *dbent.Client, filteredTargets bool) {
 	t.Helper()
-	migration, err := migrations.FS.ReadFile("262_payment_coupons.sql")
-	require.NoError(t, err)
-	ddl := strings.NewReplacer("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
-		"'[]'::jsonb", "'[]'", "TIMESTAMPTZ", "DATETIME", "NOW()", "CURRENT_TIMESTAMP").Replace(string(migration))
-	_, err = client.ExecContext(context.Background(), ddl)
+	_, err := client.ExecContext(context.Background(), couponfixture.SQLiteDDL(t, filteredTargets))
 	require.NoError(t, err)
 }
 

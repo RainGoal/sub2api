@@ -36,4 +36,13 @@ describe('admin coupons API', () => {
       [`${base}/grants/12/revoke`, { reason: 'Duplicate grant' }]
     ])
   })
+
+  it('lists issue candidates with pagination, filters, and an abort signal', async () => {
+    const params = { page: 2, page_size: 20, role: 'admin', eligible_only: false } as const
+    const { signal } = new AbortController()
+
+    await adminCouponsAPI.listIssueCandidates(7, params, signal)
+
+    expect(get).toHaveBeenCalledWith(`${base}/7/issue/candidates`, { params, signal })
+  })
 })

@@ -29,3 +29,13 @@ func TestPaymentCouponsMigration(t *testing.T) {
 	require.NotContains(t, sql, "alter table")
 	require.NotContains(t, sql, "promo_code")
 }
+
+func TestPaymentCouponFilteredTargetMigration(t *testing.T) {
+	raw, err := FS.ReadFile("263_payment_coupon_filtered_target.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Equal(t, "alter table payment_coupon_issue_batches "+
+		"drop constraint if exists payment_coupon_issue_batches_target_type_check, "+
+		"add constraint payment_coupon_issue_batches_target_type_check "+
+		"check (target_type in ('specific_users', 'all_active_users', 'filtered_users'));", sql)
+}
