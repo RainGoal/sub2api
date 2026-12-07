@@ -18198,6 +18198,7 @@ type ChannelMonitorHistoryMutation struct {
 	addping_latency_ms *int
 	message            *string
 	quota              **domain.MonitorQuotaSnapshot
+	diagnostic         **domain.MonitorProbeDiagnostic
 	checked_at         *time.Time
 	clearedFields      map[string]struct{}
 	monitor            *int64
@@ -18651,6 +18652,55 @@ func (m *ChannelMonitorHistoryMutation) ResetQuota() {
 	delete(m.clearedFields, channelmonitorhistory.FieldQuota)
 }
 
+// SetDiagnostic sets the "diagnostic" field.
+func (m *ChannelMonitorHistoryMutation) SetDiagnostic(dpd *domain.MonitorProbeDiagnostic) {
+	m.diagnostic = &dpd
+}
+
+// Diagnostic returns the value of the "diagnostic" field in the mutation.
+func (m *ChannelMonitorHistoryMutation) Diagnostic() (r *domain.MonitorProbeDiagnostic, exists bool) {
+	v := m.diagnostic
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDiagnostic returns the old "diagnostic" field's value of the ChannelMonitorHistory entity.
+// If the ChannelMonitorHistory object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ChannelMonitorHistoryMutation) OldDiagnostic(ctx context.Context) (v *domain.MonitorProbeDiagnostic, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDiagnostic is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDiagnostic requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDiagnostic: %w", err)
+	}
+	return oldValue.Diagnostic, nil
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (m *ChannelMonitorHistoryMutation) ClearDiagnostic() {
+	m.diagnostic = nil
+	m.clearedFields[channelmonitorhistory.FieldDiagnostic] = struct{}{}
+}
+
+// DiagnosticCleared returns if the "diagnostic" field was cleared in this mutation.
+func (m *ChannelMonitorHistoryMutation) DiagnosticCleared() bool {
+	_, ok := m.clearedFields[channelmonitorhistory.FieldDiagnostic]
+	return ok
+}
+
+// ResetDiagnostic resets all changes to the "diagnostic" field.
+func (m *ChannelMonitorHistoryMutation) ResetDiagnostic() {
+	m.diagnostic = nil
+	delete(m.clearedFields, channelmonitorhistory.FieldDiagnostic)
+}
+
 // SetCheckedAt sets the "checked_at" field.
 func (m *ChannelMonitorHistoryMutation) SetCheckedAt(t time.Time) {
 	m.checked_at = &t
@@ -18748,7 +18798,7 @@ func (m *ChannelMonitorHistoryMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ChannelMonitorHistoryMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.monitor != nil {
 		fields = append(fields, channelmonitorhistory.FieldMonitorID)
 	}
@@ -18769,6 +18819,9 @@ func (m *ChannelMonitorHistoryMutation) Fields() []string {
 	}
 	if m.quota != nil {
 		fields = append(fields, channelmonitorhistory.FieldQuota)
+	}
+	if m.diagnostic != nil {
+		fields = append(fields, channelmonitorhistory.FieldDiagnostic)
 	}
 	if m.checked_at != nil {
 		fields = append(fields, channelmonitorhistory.FieldCheckedAt)
@@ -18795,6 +18848,8 @@ func (m *ChannelMonitorHistoryMutation) Field(name string) (ent.Value, bool) {
 		return m.Message()
 	case channelmonitorhistory.FieldQuota:
 		return m.Quota()
+	case channelmonitorhistory.FieldDiagnostic:
+		return m.Diagnostic()
 	case channelmonitorhistory.FieldCheckedAt:
 		return m.CheckedAt()
 	}
@@ -18820,6 +18875,8 @@ func (m *ChannelMonitorHistoryMutation) OldField(ctx context.Context, name strin
 		return m.OldMessage(ctx)
 	case channelmonitorhistory.FieldQuota:
 		return m.OldQuota(ctx)
+	case channelmonitorhistory.FieldDiagnostic:
+		return m.OldDiagnostic(ctx)
 	case channelmonitorhistory.FieldCheckedAt:
 		return m.OldCheckedAt(ctx)
 	}
@@ -18879,6 +18936,13 @@ func (m *ChannelMonitorHistoryMutation) SetField(name string, value ent.Value) e
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetQuota(v)
+		return nil
+	case channelmonitorhistory.FieldDiagnostic:
+		v, ok := value.(*domain.MonitorProbeDiagnostic)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDiagnostic(v)
 		return nil
 	case channelmonitorhistory.FieldCheckedAt:
 		v, ok := value.(time.Time)
@@ -18956,6 +19020,9 @@ func (m *ChannelMonitorHistoryMutation) ClearedFields() []string {
 	if m.FieldCleared(channelmonitorhistory.FieldQuota) {
 		fields = append(fields, channelmonitorhistory.FieldQuota)
 	}
+	if m.FieldCleared(channelmonitorhistory.FieldDiagnostic) {
+		fields = append(fields, channelmonitorhistory.FieldDiagnostic)
+	}
 	return fields
 }
 
@@ -18981,6 +19048,9 @@ func (m *ChannelMonitorHistoryMutation) ClearField(name string) error {
 		return nil
 	case channelmonitorhistory.FieldQuota:
 		m.ClearQuota()
+		return nil
+	case channelmonitorhistory.FieldDiagnostic:
+		m.ClearDiagnostic()
 		return nil
 	}
 	return fmt.Errorf("unknown ChannelMonitorHistory nullable field %s", name)
@@ -19010,6 +19080,9 @@ func (m *ChannelMonitorHistoryMutation) ResetField(name string) error {
 		return nil
 	case channelmonitorhistory.FieldQuota:
 		m.ResetQuota()
+		return nil
+	case channelmonitorhistory.FieldDiagnostic:
+		m.ResetDiagnostic()
 		return nil
 	case channelmonitorhistory.FieldCheckedAt:
 		m.ResetCheckedAt()

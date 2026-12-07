@@ -4,6 +4,7 @@
       <div
         v-if="show"
         class="modal-overlay"
+        :class="{ 'drawer-overlay': placement === 'right' }"
         :style="zIndexStyle"
         :aria-labelledby="dialogId"
         role="dialog"
@@ -11,7 +12,11 @@
         @click.self="handleClose"
       >
         <!-- Modal panel -->
-        <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
+        <div
+          ref="dialogRef"
+          :class="['modal-content', widthClasses, { 'drawer-panel': placement === 'right' }]"
+          @click.stop
+        >
           <!-- Header -->
           <div class="modal-header">
             <h3 :id="dialogId" class="modal-title">
@@ -65,6 +70,7 @@ interface Props {
   show: boolean
   title: string
   width?: DialogWidth
+  placement?: 'center' | 'right'
   closeOnEscape?: boolean
   closeOnClickOutside?: boolean
   showCloseButton?: boolean
@@ -77,6 +83,7 @@ interface Emits {
 
 const props = withDefaults(defineProps<Props>(), {
   width: 'normal',
+  placement: 'center',
   closeOnEscape: true,
   closeOnClickOutside: false,
   showCloseButton: true,
@@ -165,3 +172,30 @@ onUnmounted(() => {
   updateScrollLock(false)
 })
 </script>
+
+<style scoped>
+.modal-overlay.drawer-overlay {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.drawer-overlay .modal-content.drawer-panel {
+  height: 100%;
+  max-height: 100%;
+  border-block-width: 0;
+  border-right-width: 0;
+  border-radius: 0;
+}
+
+.modal-enter-from .drawer-panel,
+.modal-leave-to .drawer-panel {
+  transform: translateX(100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-enter-from .drawer-panel,
+  .modal-leave-to .drawer-panel {
+    transform: none;
+  }
+}
+</style>

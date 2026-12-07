@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 const (
 	ChannelMonitorProbeHeaderName     = "X-Sub2API-Monitor-Probe"
 	channelMonitorProbeVersion        = "v1"
+	channelMonitorTraceProbeVersion   = "v2"
 	channelMonitorProbeMaxAge         = 2 * time.Minute
 	channelMonitorProbeAttemptTimeout = 10 * time.Second
 )
@@ -32,31 +34,63 @@ func BuildChannelMonitorProbeHeader(apiKey string, now time.Time) string {
 		return ""
 	}
 	timestamp := strconv.FormatInt(now.Unix(), 10)
-	signature := channelMonitorProbeSignature(apiKey, timestamp)
-	return channelMonitorProbeVersion + "." + timestamp + "." + hex.EncodeToString(signature)
+	return signChannelMonitorProbe(apiKey, channelMonitorProbeVersion+"."+timestamp)
 }
 
 func VerifyChannelMonitorProbeHeader(value, apiKey string, now time.Time) bool {
-	parts := strings.Split(strings.TrimSpace(value), ".")
-	if len(parts) != 3 || parts[0] != channelMonitorProbeVersion {
-		return false
+	_, valid := ParseChannelMonitorProbeHeader(value, apiKey, now)
+	return valid
+}
+
+func BuildChannelMonitorProbeHeaderWithID(apiKey string, now time.Time, probeID string) string {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" || !validChannelMonitorProbeID(probeID) {
+		return ""
+	}
+	timestamp := strconv.FormatInt(now.Unix(), 10)
+	return signChannelMonitorProbe(apiKey, channelMonitorTraceProbeVersion+"."+timestamp+"."+probeID)
+}
+
+// ParseChannelMonitorProbeHeader returns an empty ID for authenticated legacy probes.
+func ParseChannelMonitorProbeHeader(value, apiKey string, now time.Time) (string, bool) {
+	value, apiKey = strings.TrimSpace(value), strings.TrimSpace(apiKey)
+	if value == "" || apiKey == "" || len(value) > 128 {
+		return "", false
+	}
+	parts := strings.Split(value, ".")
+	var probeID string
+	switch {
+	case len(parts) == 3 && parts[0] == channelMonitorProbeVersion:
+	case len(parts) == 4 && parts[0] == channelMonitorTraceProbeVersion && validChannelMonitorProbeID(parts[2]):
+		probeID = parts[2]
+	default:
+		return "", false
 	}
 	timestamp, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || now.Sub(time.Unix(timestamp, 0)) > channelMonitorProbeMaxAge ||
 		time.Unix(timestamp, 0).Sub(now) > channelMonitorProbeMaxAge {
-		return false
+		return "", false
 	}
-	expected := channelMonitorProbeSignature(strings.TrimSpace(apiKey), parts[1])
-	actual, err := hex.DecodeString(parts[2])
-	if err != nil {
-		return false
+	last := strings.LastIndexByte(value, '.')
+	actual, err := hex.DecodeString(value[last+1:])
+	if err != nil || !hmac.Equal(actual, channelMonitorProbeSignature(apiKey, value[:last])) {
+		return "", false
 	}
-	return hmac.Equal(actual, expected)
+	return probeID, true
 }
 
-func channelMonitorProbeSignature(apiKey, timestamp string) []byte {
+func validChannelMonitorProbeID(probeID string) bool {
+	id, err := uuid.Parse(probeID)
+	return err == nil && id != uuid.Nil && id.String() == probeID
+}
+
+func signChannelMonitorProbe(apiKey, payload string) string {
+	return payload + "." + hex.EncodeToString(channelMonitorProbeSignature(apiKey, payload))
+}
+
+func channelMonitorProbeSignature(apiKey, payload string) []byte {
 	mac := hmac.New(sha256.New, []byte(apiKey))
-	_, _ = mac.Write([]byte(channelMonitorProbeVersion + "." + timestamp))
+	_, _ = mac.Write([]byte(payload))
 	return mac.Sum(nil)
 }
 
@@ -99,6 +133,7 @@ func NewChannelMonitorProbeTimeoutFailoverError(c *gin.Context, resp *http.Respo
 		StatusCode: http.StatusGatewayTimeout, ResponseHeaders: headers,
 		ResponseBody:             []byte(`{"error":{"type":"monitor_probe_timeout","message":"Upstream produced no response before the monitor deadline"}}`),
 		SafeToFailoverAfterWrite: true,
+		MonitorProbeTimeout:      true,
 	}
 }
 

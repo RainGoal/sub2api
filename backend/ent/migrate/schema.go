@@ -773,6 +773,7 @@ var (
 		{Name: "ping_latency_ms", Type: field.TypeInt, Nullable: true},
 		{Name: "message", Type: field.TypeString, Nullable: true, Size: 500, Default: ""},
 		{Name: "quota", Type: field.TypeJSON, Nullable: true},
+		{Name: "diagnostic", Type: field.TypeJSON, Nullable: true},
 		{Name: "checked_at", Type: field.TypeTime},
 		{Name: "monitor_id", Type: field.TypeInt64},
 	}
@@ -784,7 +785,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "channel_monitor_histories_channel_monitors_history",
-				Columns:    []*schema.Column{ChannelMonitorHistoriesColumns[8]},
+				Columns:    []*schema.Column{ChannelMonitorHistoriesColumns[9]},
 				RefColumns: []*schema.Column{ChannelMonitorsColumns[0]},
 				OnDelete:   schema.Cascade,
 			},
@@ -793,12 +794,34 @@ var (
 			{
 				Name:    "channelmonitorhistory_monitor_id_model_checked_at",
 				Unique:  false,
-				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[8], ChannelMonitorHistoriesColumns[1], ChannelMonitorHistoriesColumns[7]},
+				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[9], ChannelMonitorHistoriesColumns[1], ChannelMonitorHistoriesColumns[8]},
 			},
 			{
 				Name:    "channelmonitorhistory_checked_at",
 				Unique:  false,
-				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[7]},
+				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[8]},
+			},
+			{
+				Name:    "idx_cmh_monitor_non_ok_checked_at",
+				Unique:  false,
+				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[9], ChannelMonitorHistoriesColumns[8]},
+				Annotation: &entsql.IndexAnnotation{
+					DescColumns: map[string]bool{
+						ChannelMonitorHistoriesColumns[8].Name: true,
+					},
+					Where: "status <> 'operational' AND diagnostic IS NOT NULL",
+				},
+			},
+			{
+				Name:    "idx_cmh_non_ok_checked_at",
+				Unique:  false,
+				Columns: []*schema.Column{ChannelMonitorHistoriesColumns[8]},
+				Annotation: &entsql.IndexAnnotation{
+					DescColumns: map[string]bool{
+						ChannelMonitorHistoriesColumns[8].Name: true,
+					},
+					Where: "status <> 'operational' AND diagnostic IS NOT NULL",
+				},
 			},
 		},
 	}

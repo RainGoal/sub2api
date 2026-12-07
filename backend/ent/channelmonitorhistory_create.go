@@ -90,6 +90,12 @@ func (_c *ChannelMonitorHistoryCreate) SetQuota(v *domain.MonitorQuotaSnapshot) 
 	return _c
 }
 
+// SetDiagnostic sets the "diagnostic" field.
+func (_c *ChannelMonitorHistoryCreate) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryCreate {
+	_c.mutation.SetDiagnostic(v)
+	return _c
+}
+
 // SetCheckedAt sets the "checked_at" field.
 func (_c *ChannelMonitorHistoryCreate) SetCheckedAt(v time.Time) *ChannelMonitorHistoryCreate {
 	_c.mutation.SetCheckedAt(v)
@@ -236,6 +242,10 @@ func (_c *ChannelMonitorHistoryCreate) createSpec() (*ChannelMonitorHistory, *sq
 	if value, ok := _c.mutation.Quota(); ok {
 		_spec.SetField(channelmonitorhistory.FieldQuota, field.TypeJSON, value)
 		_node.Quota = value
+	}
+	if value, ok := _c.mutation.Diagnostic(); ok {
+		_spec.SetField(channelmonitorhistory.FieldDiagnostic, field.TypeJSON, value)
+		_node.Diagnostic = value
 	}
 	if value, ok := _c.mutation.CheckedAt(); ok {
 		_spec.SetField(channelmonitorhistory.FieldCheckedAt, field.TypeTime, value)
@@ -430,6 +440,24 @@ func (u *ChannelMonitorHistoryUpsert) ClearQuota() *ChannelMonitorHistoryUpsert 
 	return u
 }
 
+// SetDiagnostic sets the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsert) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryUpsert {
+	u.Set(channelmonitorhistory.FieldDiagnostic, v)
+	return u
+}
+
+// UpdateDiagnostic sets the "diagnostic" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsert) UpdateDiagnostic() *ChannelMonitorHistoryUpsert {
+	u.SetExcluded(channelmonitorhistory.FieldDiagnostic)
+	return u
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsert) ClearDiagnostic() *ChannelMonitorHistoryUpsert {
+	u.SetNull(channelmonitorhistory.FieldDiagnostic)
+	return u
+}
+
 // SetCheckedAt sets the "checked_at" field.
 func (u *ChannelMonitorHistoryUpsert) SetCheckedAt(v time.Time) *ChannelMonitorHistoryUpsert {
 	u.Set(channelmonitorhistory.FieldCheckedAt, v)
@@ -619,6 +647,27 @@ func (u *ChannelMonitorHistoryUpsertOne) UpdateQuota() *ChannelMonitorHistoryUps
 func (u *ChannelMonitorHistoryUpsertOne) ClearQuota() *ChannelMonitorHistoryUpsertOne {
 	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
 		s.ClearQuota()
+	})
+}
+
+// SetDiagnostic sets the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsertOne) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.SetDiagnostic(v)
+	})
+}
+
+// UpdateDiagnostic sets the "diagnostic" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsertOne) UpdateDiagnostic() *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.UpdateDiagnostic()
+	})
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsertOne) ClearDiagnostic() *ChannelMonitorHistoryUpsertOne {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.ClearDiagnostic()
 	})
 }
 
@@ -977,6 +1026,27 @@ func (u *ChannelMonitorHistoryUpsertBulk) UpdateQuota() *ChannelMonitorHistoryUp
 func (u *ChannelMonitorHistoryUpsertBulk) ClearQuota() *ChannelMonitorHistoryUpsertBulk {
 	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
 		s.ClearQuota()
+	})
+}
+
+// SetDiagnostic sets the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsertBulk) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.SetDiagnostic(v)
+	})
+}
+
+// UpdateDiagnostic sets the "diagnostic" field to the value that was provided on create.
+func (u *ChannelMonitorHistoryUpsertBulk) UpdateDiagnostic() *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.UpdateDiagnostic()
+	})
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (u *ChannelMonitorHistoryUpsertBulk) ClearDiagnostic() *ChannelMonitorHistoryUpsertBulk {
+	return u.Update(func(s *ChannelMonitorHistoryUpsert) {
+		s.ClearDiagnostic()
 	})
 }
 

@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import { getDiagnostics, listUnstableAccounts, type MonitorProbeDiagnostic } from './channelMonitorDiagnostics'
 
 export type Provider =
   | 'openai'
@@ -171,6 +172,7 @@ export interface CheckResult {
   checked_at: string
   /** 配额模式（quota / quota_probe 主模型行）附带的配额快照 */
   quota?: MonitorQuotaSnapshot | null
+  diagnostic?: MonitorProbeDiagnostic | null
 }
 
 export interface RunNowResponse {
@@ -358,6 +360,8 @@ export const channelMonitorAPI = {
   del,
   runNow,
   listHistory,
+  getDiagnostics,
+  listUnstableAccounts,
 }
 
 export default channelMonitorAPI

@@ -271,6 +271,9 @@ func (r *channelMonitorRepository) InsertHistoryBatch(ctx context.Context, rows 
 		if row.Quota != nil {
 			c = c.SetQuota(row.Quota)
 		}
+		if row.Diagnostic != nil {
+			c = c.SetDiagnostic(row.Diagnostic)
+		}
 		bulk = append(bulk, c)
 	}
 	if _, err := client.ChannelMonitorHistory.CreateBulk(bulk...).Save(ctx); err != nil {
@@ -295,6 +298,9 @@ func (r *channelMonitorRepository) ListHistory(ctx context.Context, monitorID in
 	}
 	rows, err := q.
 		Order(dbent.Desc(channelmonitorhistory.FieldCheckedAt)).
+		Select(channelmonitorhistory.FieldID, channelmonitorhistory.FieldModel, channelmonitorhistory.FieldStatus,
+			channelmonitorhistory.FieldLatencyMs, channelmonitorhistory.FieldPingLatencyMs, channelmonitorhistory.FieldMessage,
+			channelmonitorhistory.FieldCheckedAt, channelmonitorhistory.FieldQuota).
 		Limit(limit).
 		All(ctx)
 	if err != nil {

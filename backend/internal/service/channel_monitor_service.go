@@ -36,6 +36,11 @@ type ChannelMonitorRepository interface {
 	// 历史记录
 	ListHistory(ctx context.Context, monitorID int64, model string, limit int) ([]*ChannelMonitorHistoryEntry, error)
 
+	// Administrative diagnostic reads. User aggregates use separate projections.
+	ListMonitorDiagnosticAccounts(ctx context.Context, groupID int64) ([]Account, error)
+	ListMonitorDiagnosticItems(ctx context.Context, query MonitorDiagnosticQuery) ([]MonitorDiagnosticItem, error)
+	VisitMonitorDiagnosticChecks(ctx context.Context, query MonitorDiagnosticQuery, visit func(MonitorDiagnosticCheck)) error
+
 	// 用户视图聚合
 	ListLatestPerModel(ctx context.Context, monitorID int64) ([]*ChannelMonitorLatest, error)
 	ComputeAvailability(ctx context.Context, monitorID int64, windowDays int) ([]*ChannelMonitorAvailability, error)
@@ -81,7 +86,8 @@ type ChannelMonitorService struct {
 	// quotaFetcher 由 wire 通过 SetQuotaFetcher 注入（accountUsage/CN 服务在本服务
 	// 之后构造，构造参数注入会破坏既有依赖顺序）。nil 时 fail-closed：
 	// 配额模式的检测产出「未配置」错误快照，Create/Update 关联账号直接报错。
-	quotaFetcher *ChannelMonitorQuotaFetcher
+	quotaFetcher    *ChannelMonitorQuotaFetcher
+	probeTraceStore *ProbeTraceStore
 }
 
 const maxChannelMonitorNameRunes = 100
@@ -686,6 +692,7 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 			Message:       r.Message,
 			CheckedAt:     r.CheckedAt,
 			Quota:         r.Quota,
+			Diagnostic:    r.Diagnostic,
 		})
 	}
 	if err := s.repo.InsertHistoryBatch(ctx, rows); err != nil {
@@ -714,6 +721,7 @@ func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *Chan
 		ExtraHeaders:     m.ExtraHeaders,
 		BodyOverrideMode: m.BodyOverrideMode,
 		BodyOverride:     m.BodyOverride,
+		traceStore:       s.probeTraceStore,
 	}
 
 	var eg errgroup.Group

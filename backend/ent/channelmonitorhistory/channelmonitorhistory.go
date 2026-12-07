@@ -29,6 +29,8 @@ const (
 	FieldMessage = "message"
 	// FieldQuota holds the string denoting the quota field in the database.
 	FieldQuota = "quota"
+	// FieldDiagnostic holds the string denoting the diagnostic field in the database.
+	FieldDiagnostic = "diagnostic"
 	// FieldCheckedAt holds the string denoting the checked_at field in the database.
 	FieldCheckedAt = "checked_at"
 	// EdgeMonitor holds the string denoting the monitor edge name in mutations.
@@ -54,6 +56,7 @@ var Columns = []string{
 	FieldPingLatencyMs,
 	FieldMessage,
 	FieldQuota,
+	FieldDiagnostic,
 	FieldCheckedAt,
 }
 

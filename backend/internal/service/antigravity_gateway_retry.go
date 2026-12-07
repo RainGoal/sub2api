@@ -21,6 +21,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func monitorProbeTransportTimeout(ctx context.Context, c *gin.Context) *UpstreamFailoverError {
+	if ProbeTraceFromContext(ctx) == nil || c.Request.Context().Err() != nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil
+	}
+	return NewChannelMonitorProbeTimeoutFailoverError(c, nil, ctx.Err())
+}
+
 // antigravityRetryLoopParams 重试循环的参数
 type antigravityRetryLoopParams struct {
 	ctx             context.Context

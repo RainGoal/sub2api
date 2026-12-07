@@ -30,6 +30,9 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		h.responsesErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
+	}
 
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -304,8 +307,11 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		}
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
+		probeAttempt := beginMonitorProbeAttempt(c)
+		forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
 		if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
+				forwardCancel()
 				h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", "Antigravity compatibility service is not configured")
 				if accountReleaseFunc != nil {
 					accountReleaseFunc()
@@ -313,10 +319,12 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				return
 			}
 			setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-			result, err = h.antigravityGatewayService.ForwardAsResponses(requestCtx, c, account, forwardBody, parsedReq)
+			result, err = h.antigravityGatewayService.ForwardAsResponses(forwardCtx, c, account, forwardBody, parsedReq)
 		} else {
-			result, err = h.gatewayService.ForwardAsResponses(requestCtx, c, account, forwardBody, parsedReq)
+			result, err = h.gatewayService.ForwardAsResponses(forwardCtx, c, account, forwardBody, parsedReq)
 		}
+		err = probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
+		forwardCancel()
 
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()

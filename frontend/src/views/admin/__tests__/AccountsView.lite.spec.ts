@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import { routeLocationKey, START_LOCATION_NORMALIZED } from 'vue-router'
 
 import AccountsView from '../AccountsView.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
@@ -93,10 +94,11 @@ const AccountStatsModalStub = defineComponent({
   template: '<div data-test="stats-account">{{ show ? account?.name : "" }}</div>'
 })
 
-function mountView(stubActionMenu = true) {
+function mountView(stubActionMenu = true, search?: string) {
   return mount(AccountsView, {
     attachTo: document.body,
     global: {
+      provide: search ? { [routeLocationKey]: { ...START_LOCATION_NORMALIZED, query: { search } } } : {},
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: { template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>' },
@@ -185,6 +187,20 @@ describe('admin AccountsView lite account list', () => {
       20,
       expect.objectContaining({ lite: '1' }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    wrapper.unmount()
+  })
+
+  it('prefills the account search without conflicting saved filters when opened from diagnostics', async () => {
+    localStorage.setItem('account-filter-values', JSON.stringify({ platform: 'gemini', status: 'inactive' }))
+    const wrapper = mountView(true, ' compact row ')
+    await flushPromises()
+
+    expect(listAccounts).toHaveBeenCalledWith(
+      1,
+      20,
+      expect.objectContaining({ search: 'compact row', platform: '', status: '', lite: '1' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     wrapper.unmount()
   })

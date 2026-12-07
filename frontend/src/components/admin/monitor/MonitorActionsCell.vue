@@ -9,6 +9,15 @@
       <span class="text-xs">{{ t('admin.channelMonitor.runNow') }}</span>
     </button>
     <button
+      type="button"
+      data-testid="monitor-diagnose"
+      @click="$emit('diagnose', row)"
+      class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+    >
+      <Icon name="chart" size="sm" />
+      <span class="text-xs">{{ t('admin.channelMonitor.diagnostics.open') }}</span>
+    </button>
+    <button
       data-testid="monitor-duplicate"
       :title="duplicateTitle"
       :disabled="duplicating || Boolean(row.api_key_decrypt_failed)"
@@ -51,6 +60,7 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'run', row: ChannelMonitor): void
+  (e: 'diagnose', row: ChannelMonitor): void
   (e: 'duplicate', row: ChannelMonitor): void
   (e: 'edit', row: ChannelMonitor): void
   (e: 'delete', row: ChannelMonitor): void

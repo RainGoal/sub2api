@@ -49,6 +49,7 @@ type OpenAIGatewayHandler struct {
 	opsService                 *service.OpsService
 	concurrencyHelper          *ConcurrencyHelper
 	imageLimiter               *imageConcurrencyLimiter
+	probeTraceStore            *service.ProbeTraceStore
 	maxAccountSwitches         int
 	cfg                        *config.Config
 }
@@ -405,8 +406,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if service.VerifyChannelMonitorProbeHeader(c.GetHeader(service.ChannelMonitorProbeHeaderName), apiKey.Key, time.Now()) {
-		c.Request = c.Request.WithContext(service.WithChannelMonitorProbe(c.Request.Context()))
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
 	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 
@@ -854,6 +855,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		// 从不可变的 canonical forwardBody 派生本次尝试 body 并整块剔除上游私有的加密
 		// reasoning item（含耦合的 id/summary），避免非透传上游 400 拒绝 Kiro reasoning 形态。
 		attemptBody := h.deriveOpenAIForwardAttemptBody(reqLog, forwardBody, account, &passthroughFailoverState)
+		probeAttempt := beginMonitorProbeAttempt(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(c.Request.Context())
 			defer forwardCancel()
@@ -862,7 +864,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
+			result, err := h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
+			return result, probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
 			return
@@ -1240,8 +1243,8 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		h.anthropicErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if service.VerifyChannelMonitorProbeHeader(c.GetHeader(service.ChannelMonitorProbeHeaderName), apiKey.Key, time.Now()) {
-		c.Request = c.Request.WithContext(service.WithChannelMonitorProbe(c.Request.Context()))
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
 	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 
@@ -1508,13 +1511,17 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		// 应用渠道模型映射到请求体
 		forwardBody := mappedBodyForMessages(channelMappingMsg.Mapped, channelMappingMsg.MappedModel)
 		writerSizeBeforeForward := c.Writer.Size()
+		probeAttempt := beginMonitorProbeAttempt(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
+			forwardCtx, forwardCancel := probeAttempt.context(c.Request.Context())
+			defer forwardCancel()
 			defer func() {
 				if accountReleaseFunc != nil {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardAsAnthropic(c.Request.Context(), c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			result, err := h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			return result, probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
 		}()
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {

@@ -375,6 +375,16 @@ func QuotaNotNil() predicate.ChannelMonitorHistory {
 	return predicate.ChannelMonitorHistory(sql.FieldNotNull(FieldQuota))
 }
 
+// DiagnosticIsNil applies the IsNil predicate on the "diagnostic" field.
+func DiagnosticIsNil() predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldIsNull(FieldDiagnostic))
+}
+
+// DiagnosticNotNil applies the NotNil predicate on the "diagnostic" field.
+func DiagnosticNotNil() predicate.ChannelMonitorHistory {
+	return predicate.ChannelMonitorHistory(sql.FieldNotNull(FieldDiagnostic))
+}
+
 // CheckedAtEQ applies the EQ predicate on the "checked_at" field.
 func CheckedAtEQ(v time.Time) predicate.ChannelMonitorHistory {
 	return predicate.ChannelMonitorHistory(sql.FieldEQ(FieldCheckedAt, v))

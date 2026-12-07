@@ -61,6 +61,7 @@ type GatewayHandler struct {
 	maxAccountSwitchesGemini   int
 	cfg                        *config.Config
 	settingService             *service.SettingService
+	probeTraceStore            *service.ProbeTraceStore
 }
 
 // NewGatewayHandler creates a new GatewayHandler
@@ -130,8 +131,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if service.VerifyChannelMonitorProbeHeader(c.GetHeader(service.ChannelMonitorProbeHeaderName), apiKey.Key, time.Now()) {
-		c.Request = c.Request.WithContext(service.WithChannelMonitorProbe(c.Request.Context()))
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
 	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 
@@ -509,9 +510,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			probeAttempt := beginMonitorProbeAttempt(c)
+			forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
 			if account.Platform == service.PlatformAntigravity {
 				result, err = h.antigravityGatewayService.ForwardGemini(
-					requestCtx,
+					forwardCtx,
 					c,
 					account,
 					reqModel,
@@ -522,8 +525,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					service.WithForwardGeminiSession(derefGroupID(apiKey.GroupID), sessionKey),
 				)
 			} else {
-				result, err = h.geminiCompatService.Forward(requestCtx, c, account, body)
+				result, err = h.geminiCompatService.Forward(forwardCtx, c, account, body)
 			}
+			err = probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
+			forwardCancel()
 			if accountReleaseFunc != nil {
 				accountReleaseFunc()
 			}
@@ -954,11 +959,15 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			probeAttempt := beginMonitorProbeAttempt(c)
+			forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
-				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
+				result, err = h.antigravityGatewayService.Forward(forwardCtx, c, account, attemptBody, hasBoundSession)
 			} else {
-				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
+				result, err = h.gatewayService.Forward(forwardCtx, c, account, attemptParsedReq)
 			}
+			err = probeAttempt.finish(c, forwardCtx, currentAPIKey.GroupID, account, err)
+			forwardCancel()
 
 			// 兜底释放串行锁（正常情况已通过回调提前释放）
 			if queueRelease != nil {

@@ -44,6 +44,10 @@
       >
         <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
       </button>
+      <button type="button" class="btn btn-secondary" @click="$emit('unstable-accounts')">
+        <Icon name="exclamationTriangle" size="md" class="mr-2" />
+        {{ t('admin.channelMonitor.diagnostics.unstableAccounts') }}
+      </button>
       <button
         @click="$emit('manage-templates')"
         class="btn btn-secondary"
@@ -87,6 +91,7 @@ defineEmits<{
   (e: 'reload'): void
   (e: 'create'): void
   (e: 'manage-templates'): void
+  (e: 'unstable-accounts'): void
   (e: 'search-input'): void
 }>()
 

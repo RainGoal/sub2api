@@ -158,6 +158,18 @@ func (_u *ChannelMonitorHistoryUpdate) ClearQuota() *ChannelMonitorHistoryUpdate
 	return _u
 }
 
+// SetDiagnostic sets the "diagnostic" field.
+func (_u *ChannelMonitorHistoryUpdate) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryUpdate {
+	_u.mutation.SetDiagnostic(v)
+	return _u
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (_u *ChannelMonitorHistoryUpdate) ClearDiagnostic() *ChannelMonitorHistoryUpdate {
+	_u.mutation.ClearDiagnostic()
+	return _u
+}
+
 // SetCheckedAt sets the "checked_at" field.
 func (_u *ChannelMonitorHistoryUpdate) SetCheckedAt(v time.Time) *ChannelMonitorHistoryUpdate {
 	_u.mutation.SetCheckedAt(v)
@@ -285,6 +297,12 @@ func (_u *ChannelMonitorHistoryUpdate) sqlSave(ctx context.Context) (_node int, 
 	}
 	if _u.mutation.QuotaCleared() {
 		_spec.ClearField(channelmonitorhistory.FieldQuota, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.Diagnostic(); ok {
+		_spec.SetField(channelmonitorhistory.FieldDiagnostic, field.TypeJSON, value)
+	}
+	if _u.mutation.DiagnosticCleared() {
+		_spec.ClearField(channelmonitorhistory.FieldDiagnostic, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.CheckedAt(); ok {
 		_spec.SetField(channelmonitorhistory.FieldCheckedAt, field.TypeTime, value)
@@ -466,6 +484,18 @@ func (_u *ChannelMonitorHistoryUpdateOne) ClearQuota() *ChannelMonitorHistoryUpd
 	return _u
 }
 
+// SetDiagnostic sets the "diagnostic" field.
+func (_u *ChannelMonitorHistoryUpdateOne) SetDiagnostic(v *domain.MonitorProbeDiagnostic) *ChannelMonitorHistoryUpdateOne {
+	_u.mutation.SetDiagnostic(v)
+	return _u
+}
+
+// ClearDiagnostic clears the value of the "diagnostic" field.
+func (_u *ChannelMonitorHistoryUpdateOne) ClearDiagnostic() *ChannelMonitorHistoryUpdateOne {
+	_u.mutation.ClearDiagnostic()
+	return _u
+}
+
 // SetCheckedAt sets the "checked_at" field.
 func (_u *ChannelMonitorHistoryUpdateOne) SetCheckedAt(v time.Time) *ChannelMonitorHistoryUpdateOne {
 	_u.mutation.SetCheckedAt(v)
@@ -623,6 +653,12 @@ func (_u *ChannelMonitorHistoryUpdateOne) sqlSave(ctx context.Context) (_node *C
 	}
 	if _u.mutation.QuotaCleared() {
 		_spec.ClearField(channelmonitorhistory.FieldQuota, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.Diagnostic(); ok {
+		_spec.SetField(channelmonitorhistory.FieldDiagnostic, field.TypeJSON, value)
+	}
+	if _u.mutation.DiagnosticCleared() {
+		_spec.ClearField(channelmonitorhistory.FieldDiagnostic, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.CheckedAt(); ok {
 		_spec.SetField(channelmonitorhistory.FieldCheckedAt, field.TypeTime, value)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -53,6 +54,9 @@ type CheckOptions struct {
 	// BodyOverride 在 merge 模式下做浅合并（key 命中黑名单时静默丢弃），
 	// 在 replace 模式下直接当作完整 body。
 	BodyOverride map[string]any
+
+	traceStore *ProbeTraceStore
+	probeID    string
 }
 
 // runCheckForModel 对单个 (provider, model) 做一次完整检测。
@@ -60,6 +64,12 @@ type CheckOptions struct {
 //
 // opts 承载模板 / 监控快照带来的自定义配置。nil 等同于 "off + 无 extra headers"。
 func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model string, opts *CheckOptions) *CheckResult {
+	var checkOpts CheckOptions
+	if opts != nil {
+		checkOpts = *opts
+	}
+	checkOpts.probeID = uuid.NewString()
+	opts = &checkOpts
 	res := &CheckResult{
 		Model:     model,
 		Status:    MonitorStatusError,
@@ -74,11 +84,16 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 	latency := time.Since(start)
 	latencyMs := int(latency / time.Millisecond)
 	res.LatencyMs = &latencyMs
+	cause := applyMonitorCheckResponse(res, provider, mode, challenge.Expected, respText, rawBody, statusCode, err, latency)
+	res.Diagnostic = BuildProbeDiagnostic(opts.probeID, res.Status, cause, latencyMs, statusCode, opts.traceStore.get(opts.probeID))
+	return res
+}
 
+func applyMonitorCheckResponse(res *CheckResult, provider, mode, expected, respText, rawBody string, statusCode int, err error, latency time.Duration) string {
 	if err != nil {
 		res.Status = MonitorStatusError
 		res.Message = truncateMessage(sanitizeErrorMessage(err.Error()))
-		return res
+		return "error_probe_network"
 	}
 	if statusCode < 200 || statusCode >= 300 {
 		// 错误路径：用 rawBody 而非 respText（gjson textPath 抽取在错误响应里通常为空，
@@ -86,7 +101,7 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 		res.Status = MonitorStatusError
 		bodySnippet := truncateForErrorBody(rawBody)
 		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("upstream HTTP %d: %s", statusCode, bodySnippet)))
-		return res
+		return "error_upstream_non_2xx"
 	}
 
 	// Anthropic 复用账号测试的最小 Claude Code 请求，不发送容易被严格上游识别为
@@ -102,22 +117,26 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 				message = "replace-mode: " + message
 			}
 			res.Message = truncateMessage(message)
-			return res
+			return "error_empty_response"
 		}
-		return finalizeOperationalOrDegraded(res, latency, latencyMs)
+		finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()))
+		return ""
 	}
 
-	if !validateChallenge(respText, challenge.Expected) {
+	if !validateChallenge(respText, expected) {
 		res.Status = MonitorStatusFailed
-		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("challenge mismatch (expected %s, got %q)", challenge.Expected, respText)))
-		return res
+		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("challenge mismatch (expected %s, got %q)", expected, respText)))
+		if strings.TrimSpace(respText) == "" {
+			return "error_empty_response"
+		}
+		return "error_challenge_mismatch"
 	}
 
-	return finalizeOperationalOrDegraded(res, latency, latencyMs)
+	finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()))
+	return ""
 }
 
-// finalizeOperationalOrDegraded 负责走到最后一步的 operational/degraded 判定。
-// 拆出来是为了让 runCheckForModel 不超过 30 行。
+// finalizeOperationalOrDegraded applies the checker's latency threshold.
 func finalizeOperationalOrDegraded(res *CheckResult, latency time.Duration, latencyMs int) *CheckResult {
 	if latency > monitorDegradedThreshold {
 		res.Status = MonitorStatusDegraded
@@ -317,7 +336,7 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 	if err != nil {
 		return "", "", 0, err
 	}
-	if probeHeader := BuildChannelMonitorProbeHeader(apiKey, time.Now()); probeHeader != "" {
+	if probeHeader := monitorOutboundProbeHeader(apiKey, opts); probeHeader != "" {
 		headers[ChannelMonitorProbeHeaderName] = probeHeader
 	}
 	full := joinURL(endpoint, monitorRequestPath(provider, endpoint, adapter, model))
@@ -343,6 +362,14 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 		return extractOpenAIResponsesText(respBytes), string(respBytes), status, nil
 	}
 	return extractMonitorResponseText(adapter, respBytes), string(respBytes), status, nil
+}
+
+func monitorOutboundProbeHeader(apiKey string, opts *CheckOptions) string {
+	now := time.Now()
+	if opts != nil && opts.probeID != "" {
+		return BuildChannelMonitorProbeHeaderWithID(apiKey, now, opts.probeID)
+	}
+	return BuildChannelMonitorProbeHeader(apiKey, now)
 }
 
 func extractMonitorResponseText(adapter providerAdapter, respBytes []byte) string {

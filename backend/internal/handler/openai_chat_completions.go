@@ -31,8 +31,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if service.VerifyChannelMonitorProbeHeader(c.GetHeader(service.ChannelMonitorProbeHeaderName), apiKey.Key, time.Now()) {
-		c.Request = c.Request.WithContext(service.WithChannelMonitorProbe(c.Request.Context()))
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
 	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 
@@ -298,6 +298,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			forwardBody = h.gatewayService.ReplaceModelInBody(body, channelMapping.MappedModel)
 		}
 		writerSizeBeforeForward := c.Writer.Size()
+		probeAttempt := beginMonitorProbeAttempt(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(c.Request.Context())
 			defer forwardCancel()
@@ -306,7 +307,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 					accountReleaseFunc()
 				}
 			}()
-			return h.gatewayService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody, promptCacheKey, "")
+			result, err := h.gatewayService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody, promptCacheKey, "")
+			return result, probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
 		}()
 		var cyberBlockBodyChat []byte
 		if service.GetOpsCyberPolicy(c) != nil {

@@ -1,3 +1,5 @@
+import channelMonitorDiagnostics from './channelMonitorDiagnostics'
+
 export default {
     availableChannels: {
       title: '可用渠道',
@@ -570,6 +572,7 @@ export default {
 
     // Channel Monitor
     channelMonitor: {
+      diagnostics: channelMonitorDiagnostics,
       title: '渠道监控',
       description: '监测各渠道的可用性、延迟和状态',
       searchPlaceholder: '搜索监控名称...',

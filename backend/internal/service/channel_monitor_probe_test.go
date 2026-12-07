@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 func TestChannelMonitorProbeHeaderIsBoundToAPIKeyAndExpires(t *testing.T) {
@@ -23,6 +26,25 @@ func TestChannelMonitorProbeHeaderIsBoundToAPIKeyAndExpires(t *testing.T) {
 	if VerifyChannelMonitorProbeHeader(header, "sk-monitor", now.Add(channelMonitorProbeMaxAge+time.Second)) {
 		t.Fatal("expired probe header must be rejected")
 	}
+}
+
+func TestChannelMonitorProbeHeaderAuthenticatesProbeID(t *testing.T) {
+	const key = "test-monitor-key"
+	now := time.Unix(1_700_000_000, 0)
+	legacy := BuildChannelMonitorProbeHeader(key, now)
+	id, valid := ParseChannelMonitorProbeHeader(legacy, key, now)
+	require.True(t, valid)
+	require.Empty(t, id)
+
+	probeID := uuid.NewString()
+	header := BuildChannelMonitorProbeHeaderWithID(key, now, probeID)
+	id, valid = ParseChannelMonitorProbeHeader(header, key, now)
+	require.True(t, valid)
+	require.Equal(t, probeID, id)
+	require.Empty(t, BuildChannelMonitorProbeHeaderWithID(key, now, "invalid"))
+	require.False(t, VerifyChannelMonitorProbeHeader(strings.Replace(header, probeID, uuid.NewString(), 1), key, now))
+	require.False(t, VerifyChannelMonitorProbeHeader(header, "other-key", now))
+	require.False(t, VerifyChannelMonitorProbeHeader(header, key, now.Add(3*time.Minute)))
 }
 
 func TestChannelMonitorProbeAttemptContextHasPerAccountDeadline(t *testing.T) {

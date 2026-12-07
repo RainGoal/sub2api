@@ -124,13 +124,14 @@ type channelMonitorResponse struct {
 }
 
 type channelMonitorCheckResultResponse struct {
-	Model         string                       `json:"model"`
-	Status        string                       `json:"status"`
-	LatencyMs     *int                         `json:"latency_ms"`
-	PingLatencyMs *int                         `json:"ping_latency_ms"`
-	Message       string                       `json:"message"`
-	CheckedAt     string                       `json:"checked_at"`
-	Quota         *domain.MonitorQuotaSnapshot `json:"quota,omitempty"`
+	Model         string                         `json:"model"`
+	Status        string                         `json:"status"`
+	LatencyMs     *int                           `json:"latency_ms"`
+	PingLatencyMs *int                           `json:"ping_latency_ms"`
+	Message       string                         `json:"message"`
+	CheckedAt     string                         `json:"checked_at"`
+	Quota         *domain.MonitorQuotaSnapshot   `json:"quota,omitempty"`
+	Diagnostic    *domain.MonitorProbeDiagnostic `json:"diagnostic,omitempty"`
 }
 
 type channelMonitorHistoryItemResponse struct {
@@ -207,6 +208,7 @@ func checkResultToResponse(r *service.CheckResult) channelMonitorCheckResultResp
 		Message:       r.Message,
 		CheckedAt:     r.CheckedAt.UTC().Format(time.RFC3339),
 		Quota:         r.Quota,
+		Diagnostic:    r.Diagnostic,
 	}
 }
 
@@ -479,6 +481,7 @@ func (h *ChannelMonitorHandler) Delete(c *gin.Context) {
 
 // Run POST /api/v1/admin/channel-monitors/:id/run
 func (h *ChannelMonitorHandler) Run(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	id, ok := ParseChannelMonitorID(c)
 	if !ok {
 		return

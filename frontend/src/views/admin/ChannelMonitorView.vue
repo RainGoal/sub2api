@@ -59,6 +59,7 @@
           @reload="reload"
           @create="openCreateDialog"
           @manage-templates="showTemplateManager = true"
+          @unstable-accounts="showUnstableAccounts = true"
           @search-input="handleSearch"
         />
       </template>
@@ -106,6 +107,7 @@
               :running="runningId === row.id"
               :duplicating="duplicatingIds.has(row.id)"
               @run="handleRunNow"
+              @diagnose="openDiagnostics"
               @duplicate="handleDuplicate"
               @edit="openEditDialog"
               @delete="handleDelete"
@@ -155,6 +157,17 @@
       @close="showRunResult = false"
     />
 
+    <MonitorUnstableAccountsDialog
+      :show="showUnstableAccounts"
+      @close="showUnstableAccounts = false"
+      @diagnose="openDiagnostics"
+    />
+
+    <MonitorDiagnosticsDrawer
+      :monitor="diagnosticMonitor"
+      @close="diagnosticMonitor = null"
+    />
+
     <ConfirmDialog
       :show="showDeleteDialog"
       :title="t('common.delete')"
@@ -196,6 +209,8 @@ import MonitorTemplateManagerDialog from '@/components/admin/monitor/MonitorTemp
 import MonitorRunResultDialog from '@/components/admin/monitor/MonitorRunResultDialog.vue'
 import MonitorPrimaryModelCell from '@/components/admin/monitor/MonitorPrimaryModelCell.vue'
 import MonitorActionsCell from '@/components/admin/monitor/MonitorActionsCell.vue'
+import MonitorDiagnosticsDrawer from '@/components/admin/monitor/MonitorDiagnosticsDrawer.vue'
+import MonitorUnstableAccountsDialog from '@/components/admin/monitor/MonitorUnstableAccountsDialog.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
@@ -229,6 +244,10 @@ const showDeleteDialog = ref(false)
 const deleting = ref<ChannelMonitor | null>(null)
 const showRunResult = ref(false)
 const runResults = ref<CheckResult[]>([])
+type DiagnosticMonitor = Pick<ChannelMonitor, 'id' | 'name'> &
+  Partial<Pick<ChannelMonitor, 'primary_model' | 'extra_models'>>
+const diagnosticMonitor = ref<DiagnosticMonitor | null>(null)
+const showUnstableAccounts = ref(false)
 const duplicatingIds = reactive(new Set<number>())
 
 let abortController: AbortController | null = null
@@ -307,6 +326,11 @@ function openCreateDialog() {
 function openEditDialog(row: ChannelMonitor) {
   editing.value = row
   showDialog.value = true
+}
+
+function openDiagnostics(monitor: DiagnosticMonitor) {
+  showUnstableAccounts.value = false
+  diagnosticMonitor.value = monitor
 }
 
 function closeDialog() {

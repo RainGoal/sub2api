@@ -36,6 +36,158 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	now := time.Date(2026, 12, 7, 3, 4, 5, 0, time.UTC)
+	repo := &channelMonitorContractRepo{
+		now: now,
+		diagnostic: &domain.MonitorProbeDiagnostic{
+			Version: 1, ProbeID: "internal-probe", CauseCode: "error_all_candidates_failed",
+			Attempts: []domain.MonitorProbeAttempt{{AccountID: 42, AccountName: "Internal account", StatusCode: 503, Outcome: domain.MonitorProbeOutcomeUpstreamError}},
+		},
+	}
+	monitorService := service.NewChannelMonitorService(repo, nil)
+	monitorService.SetRuntimeReader(channelMonitorContractRuntime{})
+	admin := adminhandler.NewChannelMonitorHandler(monitorService)
+	public := handler.NewChannelMonitorUserHandler(monitorService, nil)
+	router := gin.New()
+	router.GET("/api/v1/admin/channel-monitors/:id/diagnostics", admin.Diagnostics)
+	router.GET("/api/v1/admin/channel-monitors/unstable-accounts", admin.UnstableAccounts)
+	router.POST("/api/v1/admin/channel-monitors/:id/run", admin.Run)
+	router.GET("/api/v1/channel-monitors", public.List)
+	router.GET("/api/v1/channel-monitors/:id/status", public.GetStatus)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/channel-monitors/7/diagnostics?window=7d&status=error&limit=999", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Equal(t, "gpt-5", repo.query.Model)
+	require.Equal(t, 7*24*time.Hour, repo.query.Until.Sub(repo.query.Since))
+	require.Equal(t, "error", repo.query.Status)
+	require.Equal(t, 200, repo.query.Limit)
+	var result struct {
+		Data service.MonitorDiagnosticResult
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Equal(t, "gpt-5", result.Data.Monitor.PrimaryModel)
+	require.Equal(t, []string{"gpt-5-mini"}, result.Data.Monitor.ExtraModels)
+	require.Equal(t, 1, result.Data.Summary.ErrorCount)
+	require.Equal(t, 1, result.Data.AccountAttribution[0].ErrorImpactCount)
+	require.Equal(t, "internal-probe", result.Data.Items[0].Diagnostic.ProbeID)
+	require.Nil(t, result.Data.Items[1].Diagnostic)
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/channel-monitors/unstable-accounts", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Equal(t, 24*time.Hour, repo.query.Until.Sub(repo.query.Since))
+	require.Contains(t, rec.Body.String(), `"affected_monitors":[{"id":7,"name":"Probe monitor"}]`)
+
+	for _, path := range []string{
+		"/api/v1/admin/channel-monitors/7/diagnostics?status=failed",
+		"/api/v1/admin/channel-monitors/7/diagnostics?limit=-1",
+		"/api/v1/admin/channel-monitors/unstable-accounts?window=7d",
+	} {
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/channel-monitors/99/diagnostics", nil))
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+
+	for _, path := range []string{"/api/v1/channel-monitors", "/api/v1/channel-monitors/7/status"} {
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "diagnostic")
+		require.NotContains(t, rec.Body.String(), "Internal account")
+		require.NotContains(t, rec.Body.String(), "internal-probe")
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/channel-monitors/8/run", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"quota":`)
+	require.NotContains(t, rec.Body.String(), `"diagnostic":`)
+}
+
+type channelMonitorContractRuntime struct{}
+
+func (channelMonitorContractRuntime) GetChannelMonitorRuntime(context.Context) service.ChannelMonitorRuntime {
+	return service.ChannelMonitorRuntime{Enabled: true, Mode: service.ChannelMonitorModeV1}
+}
+
+type channelMonitorContractRepo struct {
+	service.ChannelMonitorRepository
+	now        time.Time
+	query      service.MonitorDiagnosticQuery
+	diagnostic *domain.MonitorProbeDiagnostic
+}
+
+func (*channelMonitorContractRepo) GetByID(_ context.Context, id int64) (*service.ChannelMonitor, error) {
+	switch id {
+	case 7:
+		return &service.ChannelMonitor{ID: 7, Name: "Probe monitor", Provider: "openai", PrimaryModel: "gpt-5", ExtraModels: []string{"gpt-5-mini"}, Enabled: true}, nil
+	case 8:
+		return &service.ChannelMonitor{ID: 8, Name: "Quota monitor", Provider: "openai", PrimaryModel: "quota", CheckMode: service.MonitorCheckModeQuota}, nil
+	default:
+		return nil, service.ErrChannelMonitorNotFound
+	}
+}
+
+func (r *channelMonitorContractRepo) ListEnabled(ctx context.Context) ([]*service.ChannelMonitor, error) {
+	monitor, err := r.GetByID(ctx, 7)
+	return []*service.ChannelMonitor{monitor}, err
+}
+
+func (*channelMonitorContractRepo) InsertHistoryBatch(context.Context, []*service.ChannelMonitorHistoryRow) error {
+	return nil
+}
+
+func (*channelMonitorContractRepo) MarkChecked(context.Context, int64, time.Time) error {
+	return nil
+}
+
+func (*channelMonitorContractRepo) ListLatestForMonitorIDs(context.Context, []int64) (map[int64][]*service.ChannelMonitorLatest, error) {
+	return nil, nil
+}
+
+func (*channelMonitorContractRepo) ComputeAvailabilityForMonitors(context.Context, []int64, int) (map[int64][]*service.ChannelMonitorAvailability, error) {
+	return nil, nil
+}
+
+func (r *channelMonitorContractRepo) ListRecentHistoryForMonitors(context.Context, []int64, map[int64]string, int) (map[int64][]*service.ChannelMonitorHistoryEntry, error) {
+	return map[int64][]*service.ChannelMonitorHistoryEntry{
+		7: {{ID: 1, Model: "gpt-5", Status: "error", Message: "Internal account", CheckedAt: r.now}},
+	}, nil
+}
+
+func (*channelMonitorContractRepo) ListLatestPerModel(context.Context, int64) ([]*service.ChannelMonitorLatest, error) {
+	return nil, nil
+}
+
+func (*channelMonitorContractRepo) ComputeAvailability(context.Context, int64, int) ([]*service.ChannelMonitorAvailability, error) {
+	return nil, nil
+}
+
+func (r *channelMonitorContractRepo) ListMonitorDiagnosticItems(_ context.Context, query service.MonitorDiagnosticQuery) ([]service.MonitorDiagnosticItem, error) {
+	r.query = query
+	return []service.MonitorDiagnosticItem{
+		{ID: 1, Model: "gpt-5", Status: "error", CheckedAt: r.now, Diagnostic: r.diagnostic},
+		{ID: 2, Model: "gpt-5", Status: "error", CheckedAt: r.now.Add(-time.Minute)},
+	}, nil
+}
+
+func (r *channelMonitorContractRepo) VisitMonitorDiagnosticChecks(_ context.Context, query service.MonitorDiagnosticQuery, visit func(service.MonitorDiagnosticCheck)) error {
+	r.query = query
+	visit(service.MonitorDiagnosticCheck{
+		MonitorID: 7, MonitorName: "Probe monitor", Status: "error", CheckedAt: r.now,
+		CauseCode: r.diagnostic.CauseCode, Attempts: r.diagnostic.Attempts,
+	})
+	return nil
+}
+
 func TestAPIContracts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

@@ -326,6 +326,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		googleError(c, http.StatusUnauthorized, "Invalid API key")
 		return
 	}
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
+	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 	authSubject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -760,9 +763,11 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
+		probeAttempt := beginMonitorProbeAttempt(c)
+		forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
 		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 			result, err = h.antigravityGatewayService.ForwardGemini(
-				requestCtx,
+				forwardCtx,
 				c,
 				account,
 				modelName,
@@ -773,8 +778,10 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				service.WithForwardGeminiSession(sessionGroupID, sessionKey),
 			)
 		} else {
-			result, err = h.geminiCompatService.ForwardNative(requestCtx, c, account, modelName, action, stream, body)
+			result, err = h.geminiCompatService.ForwardNative(forwardCtx, c, account, modelName, action, stream, body)
 		}
+		err = probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
+		forwardCancel()
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}

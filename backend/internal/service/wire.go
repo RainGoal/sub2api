@@ -1005,6 +1005,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(InvoiceNotifier), new(*NotificationEmailService)),
 	ProvidePaymentOrderExpiryService,
 	ProvideBalanceNotifyService,
+	NewProbeTraceStore,
 	ProvideChannelMonitorService,
 	ProvideChannelMonitorRunner,
 	NewChannelMonitorQuotaFetcher,
@@ -1066,9 +1067,11 @@ func ProvideChannelMonitorService(
 	repo ChannelMonitorRepository,
 	encryptor SecretEncryptor,
 	settingService *SettingService,
+	probeTraceStore *ProbeTraceStore,
 ) *ChannelMonitorService {
 	svc := NewChannelMonitorService(repo, encryptor)
 	svc.SetRuntimeReader(settingService)
+	svc.probeTraceStore = probeTraceStore
 	return svc
 }
 

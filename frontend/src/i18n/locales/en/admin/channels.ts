@@ -1,3 +1,5 @@
+import channelMonitorDiagnostics from './channelMonitorDiagnostics'
+
 export default {
     availableChannels: {
       title: 'Available Channels',
@@ -570,6 +572,7 @@ export default {
 
     // Channel Monitor
     channelMonitor: {
+      diagnostics: channelMonitorDiagnostics,
       title: 'Channel Monitor',
       description: 'Monitor channel availability, latency and status',
       searchPlaceholder: 'Search monitor name...',

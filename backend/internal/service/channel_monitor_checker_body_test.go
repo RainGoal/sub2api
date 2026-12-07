@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 // swapMonitorHTTPClient 临时替换 monitorHTTPClient 为不带 SSRF 校验的普通 client，
@@ -123,6 +125,32 @@ func setupFakeOpenAI(t *testing.T, handler *openAICaptureHandler) string {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+func TestMonitorCheckerReadsCorrelatedTrace(t *testing.T) {
+	store := NewProbeTraceStore(nil)
+	swapMonitorHTTPClient(t)
+	const key = "test-monitor-key"
+	gateway := gin.New()
+	gateway.POST(providerOpenAIPath, func(c *gin.Context) {
+		if finish := BeginChannelMonitorProbe(c, key, store); finish != nil {
+			defer finish()
+		}
+		if trace := ProbeTraceFromContext(c.Request.Context()); trace != nil {
+			trace.SetPool(9, MonitorProbePoolSnapshot{EligibleAccounts: 1})
+			trace.RecordAttempt(&Account{ID: 42, Name: "Test account"}, 9, time.Now(), http.StatusBadGateway, MonitorProbeOutcomeUpstreamError, "upstream_http", false)
+		}
+		c.JSON(http.StatusBadGateway, gin.H{"error": "test upstream unavailable"})
+	})
+	server := httptest.NewServer(gateway)
+	t.Cleanup(server.Close)
+	result := runCheckForModel(context.Background(), MonitorProviderOpenAI, server.URL, key, "gpt-test", &CheckOptions{traceStore: store})
+	require.NotNil(t, result.Diagnostic)
+	require.Equal(t, "error_all_candidates_failed", result.Diagnostic.CauseCode)
+	require.EqualValues(t, 9, result.Diagnostic.GroupID)
+	require.False(t, result.Diagnostic.ExternalEndpoint)
+	require.Len(t, result.Diagnostic.Attempts, 1)
+	require.EqualValues(t, 42, result.Diagnostic.Attempts[0].AccountID)
 }
 
 func answerFromOpenAIRequest(body map[string]any) string {

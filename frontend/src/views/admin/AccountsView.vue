@@ -519,7 +519,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { ref, reactive, computed, inject, onMounted, onUnmounted, toRaw, watch } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -572,6 +573,11 @@ import type { Account, AccountListItem, AccountPlatform, AccountSchedulerGroupSc
 const { t } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const route = inject(routeLocationKey, undefined)
+const linkedAccountSearch = computed(() => {
+  const search = route?.query.search
+  return typeof search === 'string' ? search.trim() : ''
+})
 
 const proxies = ref<AccountProxy[]>([])
 const groups = ref<AdminGroup[]>([])
@@ -1139,11 +1145,11 @@ const {
 } = useTableLoader<AccountListItem, any>({
   fetchFn: adminAPI.accounts.list,
   initialParams: {
-    ...loadInitialAccountFilterValues(),
+    ...(linkedAccountSearch.value ? { platform: '', status: '' } : loadInitialAccountFilterValues()),
     type: '',
     privacy_mode: '',
     group: '',
-    search: '',
+    search: linkedAccountSearch.value,
     lite: '1',
     include_scheduler_score: shouldIncludeSchedulerScore() ? '1' : '0',
     sort_by: sortState.sort_by,
@@ -1231,6 +1237,20 @@ const reload = async () => {
   await baseReload()
   await refreshTodayStatsBatch()
 }
+
+watch(linkedAccountSearch, (search, previousSearch) => {
+  if (!search && params.search !== previousSearch) return
+  Object.assign(params, {
+    platform: '',
+    type: '',
+    status: '',
+    group: '',
+    privacy_mode: '',
+    search
+  })
+  clearSelection()
+  void reload()
+})
 
 const buildUpstreamBillingRateFilters = () => {
   const rawParams = toRaw(params) as Record<string, unknown>

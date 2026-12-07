@@ -30,8 +30,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		h.chatCompletionsErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	if service.VerifyChannelMonitorProbeHeader(c.GetHeader(service.ChannelMonitorProbeHeaderName), apiKey.Key, time.Now()) {
-		c.Request = c.Request.WithContext(service.WithChannelMonitorProbe(c.Request.Context()))
+	if finish := service.BeginChannelMonitorProbe(c, apiKey.Key, h.probeTraceStore); finish != nil {
+		defer finish()
 	}
 	service.ApplyModelPlazaMonitorProbe(c, apiKey.Key)
 
@@ -316,6 +316,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		}
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
+		probeAttempt := beginMonitorProbeAttempt(c)
 		forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(c.Request.Context())
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
@@ -341,6 +342,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		} else {
 			result, err = h.gatewayService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody, parsedReq)
 		}
+		err = probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
 		forwardCancel()
 
 		if accountReleaseFunc != nil {

@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/handler"
+	adminhandler "github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -74,6 +77,32 @@ func newChannelMonitorModeSettings(enabled bool, mode string) *service.SettingSe
 			service.SettingKeyChannelMonitorMode:    mode,
 		},
 	}, &config.Config{})
+}
+
+func TestChannelMonitorDiagnosticRoutesRequireAdminAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	handlers := &handler.Handlers{Admin: &handler.AdminHandlers{ChannelMonitor: adminhandler.NewChannelMonitorHandler(nil)}}
+	adminAuth := middleware.AdminAuthMiddleware(func(c *gin.Context) {
+		if c.GetHeader("Authorization") == "" {
+			middleware.AbortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authorization required")
+			return
+		}
+		middleware.AbortWithError(c, http.StatusForbidden, "FORBIDDEN", "Admin access required")
+	})
+	auditLog := middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() })
+	stepUp := middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() })
+	RegisterAdminRoutes(router.Group("/api/v1"), handlers, adminAuth, auditLog, stepUp, nil, nil)
+
+	for _, path := range []string{"/api/v1/admin/channel-monitors/1/diagnostics", "/api/v1/admin/channel-monitors/unstable-accounts"} {
+		for auth, status := range map[string]int{"": http.StatusUnauthorized, "Bearer user-token": http.StatusForbidden} {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", auth)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, status, recorder.Code, path)
+		}
+	}
 }
 
 func TestChannelMonitorAdminFeatureGuard(t *testing.T) {

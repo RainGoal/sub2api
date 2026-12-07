@@ -77,3 +77,14 @@ describe('MonitorActionsCell duplicate action', () => {
     expect(button.attributes('title')).toBe('admin.channelMonitor.duplicateKeyUnavailable')
   })
 })
+
+it('opens diagnostics for the selected monitor', async () => {
+  const row = makeMonitor()
+  const wrapper = mount(MonitorActionsCell, {
+    props: { row, running: false, duplicating: false },
+  })
+
+  await wrapper.get('[data-testid="monitor-diagnose"]').trigger('click')
+
+  expect(wrapper.emitted('diagnose')).toEqual([[row]])
+})

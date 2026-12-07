@@ -49,6 +49,9 @@ func (ChannelMonitorHistory) Fields() []ent.Field {
 		// 归一化配额快照（domain.MonitorQuotaSnapshot，JSONB）；探活模式为 NULL。
 		field.JSON("quota", &domain.MonitorQuotaSnapshot{}).
 			Optional(),
+		field.JSON("diagnostic", &domain.MonitorProbeDiagnostic{}).
+			Optional().
+			Sensitive(),
 		field.Time("checked_at").
 			Default(time.Now),
 	}
@@ -68,5 +71,11 @@ func (ChannelMonitorHistory) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("monitor_id", "model", "checked_at"),
 		index.Fields("checked_at"),
+		index.Fields("monitor_id", "checked_at").
+			StorageKey("idx_cmh_monitor_non_ok_checked_at").
+			Annotations(entsql.IndexWhere("status <> 'operational' AND diagnostic IS NOT NULL"), entsql.DescColumns("checked_at")),
+		index.Fields("checked_at").
+			StorageKey("idx_cmh_non_ok_checked_at").
+			Annotations(entsql.IndexWhere("status <> 'operational' AND diagnostic IS NOT NULL"), entsql.DescColumns("checked_at")),
 	}
 }

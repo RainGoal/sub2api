@@ -239,6 +239,9 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 		sessionHash:     "",
 	})
 	if err != nil {
+		if failoverErr := monitorProbeTransportTimeout(ctx, c); failoverErr != nil {
+			return nil, failoverErr
+		}
 		return nil, s.handleAntigravityCompatTransportError(c, err)
 	}
 
