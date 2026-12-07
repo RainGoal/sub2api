@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"errors"
+	"io"
 	"math"
 	"net/url"
 	"strconv"
@@ -45,10 +47,12 @@ type couponTemplateResult struct {
 	ID int64 `json:"id"`
 	service.CouponTemplateInput
 	adminCouponStats
-	PlanNames []string  `json:"plan_names"`
-	CreatedBy *int64    `json:"created_by"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	PlanNames               []string  `json:"plan_names"`
+	CreatedBy               *int64    `json:"created_by"`
+	CreatedAt               time.Time `json:"created_at"`
+	UpdatedAt               time.Time `json:"updated_at"`
+	HasOrderHistory         bool      `json:"has_order_history"`
+	UnexpiredAvailableCount int64     `json:"unexpired_available_count"`
 }
 
 func couponTemplateResponse(t *service.CouponTemplate) couponTemplateResult {
@@ -57,7 +61,8 @@ func couponTemplateResponse(t *service.CouponTemplate) couponTemplateResult {
 		names = []string{}
 	}
 	return couponTemplateResult{ID: t.ID, CouponTemplateInput: t.CouponTemplateInput, adminCouponStats: couponStatsResponse(t.Stats),
-		PlanNames: names, CreatedBy: t.CreatedBy, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+		PlanNames: names, CreatedBy: t.CreatedBy, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		HasOrderHistory: t.Stats.HasOrderHistory, UnexpiredAvailableCount: t.Stats.UnexpiredAvailableCount}
 }
 
 func (h *PaymentCouponHandler) ListTemplates(c *gin.Context) {
@@ -132,6 +137,39 @@ func (h *PaymentCouponHandler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 	response.Success(c, couponTemplateResponse(item))
+}
+
+func (h *PaymentCouponHandler) DeleteTemplate(c *gin.Context) {
+	adminID, ok := invoiceAdminID(c)
+	if !ok {
+		return
+	}
+	id, ok := couponResourceID(c, "id")
+	if !ok {
+		return
+	}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		response.BadRequest(c, "Invalid coupon deletion query")
+		return
+	}
+	var input service.DeleteCouponTemplateInput
+	if values, present := query["revoke_available"]; present {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			response.BadRequest(c, "Invalid revoke_available")
+			return
+		}
+		input.RevokeAvailable = values[0] == "true"
+	}
+	// A JSON value overrides the query default when both are provided.
+	if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+		response.BadRequest(c, "Invalid coupon request")
+		return
+	}
+	result, err := h.coupons.DeleteTemplate(c.Request.Context(), id, adminID, input)
+	if !response.ErrorFrom(c, err) {
+		response.Success(c, result)
+	}
 }
 
 func (h *PaymentCouponHandler) SetTemplateStatus(c *gin.Context) {

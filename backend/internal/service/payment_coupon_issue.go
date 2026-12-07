@@ -255,7 +255,7 @@ func (s *PaymentCouponService) PreviewIssueCoupons(ctx context.Context, template
 	if err := in.validate(); err != nil {
 		return CouponIssuePreview{}, err
 	}
-	t, err := couponOne(ctx, s.client, scanCouponTemplate, `SELECT `+couponTemplateColumns+` FROM payment_coupon_templates WHERE id=$1`, templateID)
+	t, err := couponOne(ctx, s.client, scanCouponTemplate, `SELECT `+couponTemplateColumns+` FROM payment_coupon_templates WHERE id=$1 AND deleted_at IS NULL`, templateID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = errCouponTemplateNotFound

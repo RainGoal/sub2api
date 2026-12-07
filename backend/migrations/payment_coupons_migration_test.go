@@ -39,3 +39,12 @@ func TestPaymentCouponFilteredTargetMigration(t *testing.T) {
 		"add constraint payment_coupon_issue_batches_target_type_check "+
 		"check (target_type in ('specific_users', 'all_active_users', 'filtered_users'));", sql)
 }
+
+func TestPaymentCouponTemplateSoftDeleteMigration(t *testing.T) {
+	raw, err := FS.ReadFile("264_payment_coupon_template_soft_delete.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Equal(t, "alter table payment_coupon_templates add column if not exists deleted_at timestamptz; "+
+		"create index if not exists idx_coupon_templates_active_created "+
+		"on payment_coupon_templates(status, created_at desc) where deleted_at is null;", sql)
+}

@@ -21,7 +21,7 @@
         </div>
 
         <form class="card flex flex-wrap items-center gap-2 p-3 sm:p-4" @submit.prevent="applyFilters">
-          <button type="button" class="btn btn-primary order-first w-full gap-1.5 sm:order-last sm:w-auto" :disabled="forbidden || loading || editLoading" @click="openCreate">
+          <button type="button" class="btn btn-primary order-first w-full gap-1.5 sm:order-last sm:w-auto" :disabled="forbidden || loading || templateLoading" @click="openCreate">
             <Icon name="plus" size="sm" />{{ t('admin.coupons.create') }}
           </button>
           <Select v-model="filters.status" :options="statusOptions" class="w-full sm:w-36" :aria-label="t('common.status')" @change="applyFilters" />
@@ -89,9 +89,10 @@
           </template>
           <template #cell-actions="{ row }">
             <div class="flex min-w-32 flex-wrap gap-1.5">
-              <button type="button" class="btn btn-primary btn-sm" :disabled="row.status !== 'active' || updatingStatuses.has(row.id) || editLoading" @click="openDialog('issue', row)">{{ t('admin.coupons.issueAction') }}</button>
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="editLoading || updatingStatuses.has(row.id)" @click="openEdit(row)">{{ t('common.edit') }}</button>
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="editLoading" @click="openDialog('records', row)">{{ t('admin.coupons.recordsAction') }}</button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="row.status !== 'active' || updatingStatuses.has(row.id) || templateLoading" @click="openDialog('issue', row)">{{ t('admin.coupons.issueAction') }}</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="templateLoading || updatingStatuses.has(row.id)" @click="openTemplateDialog('template', row.id)">{{ t('common.edit') }}</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="templateLoading" @click="openDialog('records', row)">{{ t('admin.coupons.recordsAction') }}</button>
+              <button type="button" class="btn btn-danger btn-sm" :disabled="templateLoading || updatingStatuses.has(row.id)" @click="openTemplateDialog('delete', row.id)">{{ t('common.delete') }}</button>
             </div>
           </template>
           <template #empty>
@@ -112,6 +113,61 @@
     <CouponTemplateDialog :open="dialog === 'template'" :template="selected" @close="closeDialog" @saved="onSaved" />
     <CouponIssueDialog :open="dialog === 'issue'" :template="selected" @close="closeDialog" @issued="load()" />
     <CouponRecordsDrawer :open="dialog === 'records'" :template="selected" @close="closeDialog" @changed="load()" />
+    <BaseDialog
+      :show="dialog === 'delete'"
+      :title="t('admin.coupons.deletion.title')"
+      width="narrow"
+      :close-on-escape="!deleting"
+      :show-close-button="!deleting"
+      @close="closeDialog"
+    >
+      <div v-if="selected" class="space-y-4 text-sm">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="break-words font-medium text-gray-900 dark:text-white">{{ selected.name }}</p>
+            <code class="break-all text-xs text-gray-500 dark:text-gray-400">{{ selected.code }}</code>
+          </div>
+          <span class="badge" :class="selected.status === 'active' ? 'badge-success' : 'badge-gray'">
+            {{ t(`admin.coupons.status.${selected.status}`) }}
+          </span>
+        </div>
+        <p class="text-gray-600 dark:text-gray-300">
+          {{ t(selected.used_count > 0 || selected.has_order_history ? 'admin.coupons.deletion.soft' : 'admin.coupons.deletion.hard') }}
+        </p>
+        <p v-if="selected.locked_count > 0" role="alert" class="text-red-700 dark:text-red-300">
+          {{ t('admin.coupons.errors.COUPON_TEMPLATE_HAS_LOCKED_COUPONS', { locked_count: formatNumber(selected.locked_count) }) }}
+        </p>
+        <div v-if="deleteAvailableCount > 0" class="space-y-2">
+          <label class="flex items-start gap-2 text-gray-900 dark:text-white">
+            <input
+              v-model="revokeAvailable"
+              type="checkbox"
+              class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-800"
+              :disabled="deleting || selected.locked_count > 0"
+            />
+            {{ t('admin.coupons.deletion.revokeAvailable', { count: formatNumber(deleteAvailableCount) }) }}
+          </label>
+          <p v-if="!revokeAvailable && selected.locked_count === 0" class="text-gray-600 dark:text-gray-300">
+            {{ t('admin.coupons.deletion.requireRevocation') }}
+          </p>
+          <label v-if="revokeAvailable && selected.locked_count === 0" class="block">
+            <span class="input-label">{{ t('admin.coupons.deletion.reason') }}</span>
+            <textarea v-model.trim="deleteReason" rows="2" class="input resize-y" :disabled="deleting" />
+          </label>
+        </div>
+        <p v-if="deleteError" role="alert" class="text-red-700 dark:text-red-300">{{ deleteError }}</p>
+      </div>
+      <template #footer>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button type="button" class="btn btn-secondary" :disabled="deleting" @click="closeDialog">
+            {{ t('common.cancel') }}
+          </button>
+          <button type="button" class="btn btn-danger" :disabled="!canDelete" @click="confirmDelete">
+            {{ t(deleting ? 'common.submitting' : 'admin.coupons.deletion.confirm') }}
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
   </AppLayout>
 </template>
 
@@ -122,6 +178,7 @@ import { adminCouponsAPI, type AdminCouponTemplate, type CouponSummary, type Cou
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -130,6 +187,7 @@ import type { Column } from '@/components/common/types'
 import { formatPaymentAmount } from '@/components/payment/currency'
 import { getPersistedPageSize, setPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useAppStore } from '@/stores/app'
+import { extractApiErrorCode, extractApiErrorMetadata } from '@/utils/apiError'
 import { formatDateTime } from '@/utils/format'
 import { getConfiguredTablePageSizeOptions } from '@/utils/tablePreferences'
 import CouponTemplateDialog from './CouponTemplateDialog.vue'
@@ -151,9 +209,16 @@ const loading = ref(true)
 const loadError = ref('')
 const forbidden = ref(false)
 const updatingStatuses = reactive(new Set<number>())
-const editLoading = ref(false)
-const dialog = ref<'template' | 'issue' | 'records' | null>(null)
+const templateLoading = ref(false)
+const dialog = ref<'template' | 'issue' | 'records' | 'delete' | null>(null)
 const selected = ref<AdminCouponTemplate | null>(null)
+const deleting = ref(false)
+const revokeAvailable = ref(false)
+const deleteReason = ref('')
+const deleteError = ref('')
+const deleteAvailableCount = computed(() => selected.value?.unexpired_available_count ?? selected.value?.available_count ?? 0)
+const canDelete = computed(() => dialog.value === 'delete' && !deleting.value && selected.value?.locked_count === 0
+  && (deleteAvailableCount.value === 0 || revokeAvailable.value))
 let request: AbortController | undefined
 let disposed = false
 
@@ -248,16 +313,22 @@ function openCreate() {
   openDialog('template', null)
 }
 
-async function openEdit(template: AdminCouponTemplate) {
-  if (editLoading.value) return
-  editLoading.value = true
+async function openTemplateDialog(kind: 'template' | 'delete', id: number) {
+  if (templateLoading.value || updatingStatuses.has(id)) return
+  templateLoading.value = true
   try {
-    const { data } = await adminCouponsAPI.getTemplate(template.id)
-    if (!disposed) openDialog('template', data)
+    const { data } = await adminCouponsAPI.getTemplate(id)
+    if (disposed) return
+    if (kind === 'delete') {
+      revokeAvailable.value = false
+      deleteReason.value = ''
+      deleteError.value = ''
+    }
+    openDialog(kind, data)
   } catch (err) {
     appStore.showError(couponErrorMessage(err, t, t('admin.coupons.loadError')))
   } finally {
-    editLoading.value = false
+    templateLoading.value = false
   }
 }
 
@@ -269,6 +340,41 @@ function closeDialog() {
 function onSaved() {
   closeDialog()
   void load()
+}
+
+async function confirmDelete() {
+  const template = selected.value
+  if (!template || !canDelete.value) return
+  deleting.value = true
+  deleteError.value = ''
+  const reason = deleteReason.value
+  const payload = revokeAvailable.value ? { revoke_available: true, ...(reason ? { reason } : {}) } : undefined
+  try {
+    const { data } = await adminCouponsAPI.deleteTemplate(template.id, payload)
+    closeDialog()
+    const message = data.revoked_count > 0 ? 'successRevoked' : data.mode === 'soft' ? 'successArchived' : 'success'
+    appStore.showSuccess(t(`admin.coupons.deletion.${message}`, { count: formatNumber(data.revoked_count) }))
+    await load()
+  } catch (err) {
+    const code = extractApiErrorCode(err)
+    const metadata = extractApiErrorMetadata(err)
+    const locked = Number(metadata?.locked_count)
+    const available = Number(metadata?.available_count)
+    if (code === 'COUPON_TEMPLATE_HAS_LOCKED_COUPONS' && locked > 0) {
+      selected.value = { ...template, locked_count: locked }
+    } else if (code === 'COUPON_TEMPLATE_HAS_AVAILABLE_COUPONS' && available > 0) {
+      selected.value = { ...template, unexpired_available_count: available }
+      revokeAvailable.value = false
+    } else if (code === 'COUPON_TEMPLATE_NOT_FOUND') {
+      closeDialog()
+      appStore.showError(t('admin.coupons.errors.COUPON_TEMPLATE_NOT_FOUND'))
+      await load()
+    } else {
+      deleteError.value = couponErrorMessage(err, t, t('admin.coupons.deletion.error'))
+    }
+  } finally {
+    deleting.value = false
+  }
 }
 
 async function changeStatus(template: AdminCouponTemplate, enabled: boolean) {

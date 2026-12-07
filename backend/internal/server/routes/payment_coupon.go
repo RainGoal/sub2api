@@ -25,6 +25,7 @@ func registerAdminPaymentCouponRoutes(adminGroup *gin.RouterGroup, h *admin.Paym
 	coupons.POST("", h.CreateTemplate)
 	coupons.GET("/:id", h.GetTemplate)
 	coupons.PUT("/:id", h.UpdateTemplate)
+	coupons.DELETE("/:id", h.DeleteTemplate)
 	coupons.POST("/:id/status", h.SetTemplateStatus)
 	coupons.GET("/:id/issue/candidates", h.ListIssueCandidates)
 	coupons.POST("/:id/issue/preview", h.PreviewIssue)

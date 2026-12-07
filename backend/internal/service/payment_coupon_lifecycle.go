@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"entgo.io/ent/dialect"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 )
@@ -20,12 +21,22 @@ const (
 )
 
 func lockCouponInTx(ctx context.Context, tx *dbent.Tx, order *dbent.PaymentOrder, quote *paymentCouponQuote) error {
-	now := time.Now().UTC()
 	p := quote.applied
+	if tx.Client().Driver().Dialect() == dialect.Postgres {
+		// Acquire the template before writing the grant or its order snapshot.
+		const lockSQL = `SELECT id FROM payment_coupon_templates WHERE id=$1 AND status='active' AND deleted_at IS NULL FOR SHARE`
+		if _, err := couponOne(ctx, tx, couponInt64, lockSQL, p.TemplateID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrCouponUnavailable
+			}
+			return fmt.Errorf("lock checkout coupon template: %w", err)
+		}
+	}
+	now := time.Now().UTC()
 	result, err := tx.ExecContext(ctx, `UPDATE user_coupons SET status='locked',locked_order_id=$1,locked_at=$2,updated_at=$2
 		WHERE id=$3 AND user_id=$4 AND template_id=$5 AND status='available' AND starts_at<=$2
 		AND (expires_at IS NULL OR expires_at>$2)
-		AND EXISTS (SELECT 1 FROM payment_coupon_templates WHERE id=$5 AND status='active')`,
+		AND EXISTS (SELECT 1 FROM payment_coupon_templates WHERE id=$5 AND status='active' AND deleted_at IS NULL)`,
 		order.ID, now, p.UserCouponID, order.UserID, p.TemplateID)
 	if err != nil {
 		return fmt.Errorf("lock payment coupon: %w", err)

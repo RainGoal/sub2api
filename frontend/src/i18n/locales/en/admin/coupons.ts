@@ -78,8 +78,23 @@ export default {
       COUPON_INVALID_ISSUE: 'Check the recipients, gift message, and internal note.',
       COUPON_TEMPLATE_CODE_EXISTS: 'This coupon code already exists.',
       COUPON_TEMPLATE_DISABLED: 'This coupon template has been disabled.',
+      COUPON_TEMPLATE_HAS_LOCKED_COUPONS: '{locked_count} pending order(s) still hold coupons. Wait for the orders to complete or be cancelled before deleting this template.',
+      COUPON_TEMPLATE_HAS_AVAILABLE_COUPONS: '{available_count} unused coupon(s) remain. Revoke them first or choose to revoke them during deletion.',
       COUPON_BATCH_NOT_FOUND: 'This issue batch no longer exists. Refresh the records.',
       COUPON_UNAVAILABLE: 'This coupon is no longer available. Refresh the records.'
+    },
+    deletion: {
+      title: 'Delete coupon template',
+      hard: 'This template has no redemptions or linked orders. Deleting it permanently removes its grants and issue records and frees up the template code.',
+      soft: 'This template will be archived and hidden from the list. Order history, coupon records, and issue batch audit data will be kept.',
+      revokeAvailable: 'Revoke the remaining {count} unused coupon(s) and delete the template',
+      requireRevocation: 'Revoke the unused coupons first, or select the option above to continue.',
+      reason: 'Revocation reason (optional)',
+      confirm: 'Confirm deletion',
+      error: 'Could not delete the coupon template. Try again.',
+      success: 'Coupon template deleted.',
+      successArchived: 'Coupon template archived.',
+      successRevoked: 'Coupon template removed from the list and {count} unused coupon(s) revoked.'
     },
     template: {
       edit: 'Edit coupon template',

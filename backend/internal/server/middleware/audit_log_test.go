@@ -102,20 +102,37 @@ func TestCouponAuditOmitsGrantContentAndRecipientSearch(t *testing.T) {
 		require.Equal(t, "recipient@example.com", c.Query("keyword"))
 		c.Status(http.StatusOK)
 	})
+	router.DELETE("/api/v1/admin/payment/coupons/:id", func(c *gin.Context) {
+		c.Set(string(ContextKeyUser), AuthSubject{UserID: 42})
+		var body map[string]string
+		require.NoError(t, c.ShouldBindJSON(&body))
+		require.Equal(t, "private reason", body["reason"])
+		c.Status(http.StatusOK)
+	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/payment/coupons/1/issue", strings.NewReader(`{"grant_note":"private gift","remark":"internal note"}`))
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(httptest.NewRecorder(), req)
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons/1/grants?user_email=user%40example.com&keyword=private", nil))
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons/1/issue/candidates?keyword=recipient%40example.com", nil))
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/payment/coupons/1", strings.NewReader(`{"reason":"private reason"}`))
+	deleteReq.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(httptest.NewRecorder(), deleteReq)
 	auditService.Stop()
 
-	require.Len(t, repository.logs, 3)
+	require.Len(t, repository.logs, 4)
 	require.Equal(t, "<coupon body omitted>", repository.logs[0].RequestBody)
 	require.Equal(t, "admin.payment.coupons.grants.list", repository.logs[1].Action)
 	require.NotContains(t, repository.logs[1].Extra, "query")
 	require.Equal(t, "admin.payment.coupons.issue.candidates.list", repository.logs[2].Action)
 	require.Equal(t, map[string]string{"id": "1"}, repository.logs[2].Extra["params"])
 	require.NotContains(t, repository.logs[2].Extra, "query")
+	deleted := repository.logs[3]
+	require.Equal(t, "admin.payment.coupons.delete", deleted.Action)
+	require.Equal(t, http.MethodDelete, deleted.Method)
+	require.Equal(t, http.StatusOK, deleted.StatusCode)
+	require.Equal(t, int64(42), *deleted.ActorUserID)
+	require.Equal(t, map[string]string{"id": "1"}, deleted.Extra["params"])
+	require.Equal(t, "<coupon body omitted>", deleted.RequestBody)
 }
 
 func TestDeviceBanMutationsRecordStableActionsAndSafeDetails(t *testing.T) {

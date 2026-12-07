@@ -41,6 +41,7 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	group.POST("/coupons", h.CreateTemplate)
 	group.GET("/coupons/:id", h.GetTemplate)
 	group.PUT("/coupons/:id", h.UpdateTemplate)
+	group.DELETE("/coupons/:id", h.DeleteTemplate)
 	group.POST("/coupons/:id/status", h.SetTemplateStatus)
 	group.POST("/coupons/:id/issue/preview", h.PreviewIssue)
 	group.POST("/coupons/:id/issue", h.Issue)
@@ -81,6 +82,8 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	request(http.MethodPost, "/coupons", `{"name":"bad","scope":"all","discount_type":"fixed_amount","discount_value":5,"currency":"ANY"}`, http.StatusBadRequest)
 	created := request(http.MethodPost, "/coupons", templateJSON, http.StatusCreated)
 	require.Contains(t, created, `"created_by":42`)
+	require.Contains(t, created, `"has_order_history":false`)
+	require.Contains(t, created, `"unexpired_available_count":0`)
 	templateID := couponAdminResponseID(t, created, "id")
 	path := "/coupons/" + strconv.FormatInt(templateID, 10)
 	require.Contains(t, request(http.MethodGet, path, "", http.StatusOK), `"plan_names":["Gold"]`)
@@ -105,6 +108,7 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	oversize := strings.Replace(issue, "Gift note", strings.Repeat("券", 201), 1)
 	request(http.MethodPost, path+"/issue", oversize, http.StatusBadRequest)
 	batchID := couponAdminResponseID(t, request(http.MethodPost, path+"/issue", issue, http.StatusOK), "batch_id")
+	require.Contains(t, request(http.MethodGet, path, "", http.StatusOK), `"unexpired_available_count":2`)
 	require.Contains(t, request(http.MethodPut, path, strings.Replace(templateJSON, `"discount_value":10`, `"discount_value":11`, 1), http.StatusConflict), "COUPON_TEMPLATE_RULES_IMMUTABLE")
 	require.Contains(t, request(http.MethodGet, path+"/batches", "", http.StatusOK), `"remark":"Internal remark"`)
 	require.Contains(t, request(http.MethodGet, path+"/grants?batch_id=-1", "", http.StatusBadRequest), "Invalid batch_id")
@@ -119,6 +123,7 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	require.Len(t, aliceGrants, 1)
 	order := testutil.CreateCouponTestOrder(t, db, alice, "admin-coupon")
 	testutil.SeedConsumedOrderCoupon(t, db, order, aliceGrants[0].ID, templateID)
+	require.Contains(t, request(http.MethodGet, path, "", http.StatusOK), `"has_order_history":true`)
 	grants = request(http.MethodGet, path+"/grants?status=used", "", http.StatusOK)
 	require.Contains(t, grants, `"discount_amount":10`)
 	require.Contains(t, grants, `"used_order_id":`+strconv.FormatInt(order.ID, 10))
@@ -159,6 +164,71 @@ func TestPaymentCouponAdminEndpoints(t *testing.T) {
 	result := request(http.MethodPost, orderPath+"/refund", `{"return_coupon":true}`, http.StatusOK)
 	require.Contains(t, result, `"success":true`)
 	require.Contains(t, request(http.MethodGet, orderPath, "", http.StatusOK), `"status":"refunded_returned"`)
+	template := request(http.MethodGet, path, "", http.StatusOK)
+	require.Contains(t, template, `"used_count":0`)
+	require.Contains(t, template, `"has_order_history":true`)
+	deleted := request(http.MethodDelete, path, `{"revoke_available":true,"reason":"retire offer"}`, http.StatusOK)
+	require.Contains(t, deleted, `"mode":"soft"`)
+	require.Contains(t, deleted, `"revoked_count":1`)
+	request(http.MethodGet, path, "", http.StatusNotFound)
+	require.Contains(t, request(http.MethodGet, orderPath, "", http.StatusOK), `"status":"refunded_returned"`)
+}
+
+func TestPaymentCouponDeleteTemplateRequests(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := testutil.OpenPaymentCouponTestDB(t)
+	coupons := service.NewPaymentCouponService(db)
+	user, err := db.User.Create().SetEmail("delete@example.com").SetPasswordHash("test").Save(ctx)
+	require.NoError(t, err)
+	router := gin.New()
+	router.DELETE("/coupons/:id", func(c *gin.Context) {
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
+		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
+	}, NewPaymentCouponHandler(coupons).DeleteTemplate)
+	send := func(path, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodDelete, path, nil)
+		if body != "" {
+			r = httptest.NewRequest(http.MethodDelete, path, strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	create := func(name string, issue bool) (int64, string) {
+		t.Helper()
+		template, err := coupons.CreateTemplate(ctx, 42, service.CouponTemplateInput{
+			Name: name, Scope: "all", DiscountType: "percent", DiscountValue: 10,
+		})
+		require.NoError(t, err)
+		if issue {
+			_, _, err := coupons.IssueCoupons(ctx, template.ID, 42, service.CouponIssueInput{
+				TargetType: service.CouponTargetSpecificUsers, UserIDs: []int64{user.ID},
+			})
+			require.NoError(t, err)
+		}
+		return template.ID, fmt.Sprintf("/coupons/%d", template.ID)
+	}
+	send("/coupons/0", "", http.StatusBadRequest)
+	id, unissued := create("Unissued", false)
+	for _, query := range []string{"revoke_available=", "revoke_available=yes", "revoke_available=true&revoke_available=false", "revoke_available=%ZZ"} {
+		send(unissued+"?"+query, "", http.StatusBadRequest)
+	}
+	send(unissued, `{"revoke_available":"true"}`, http.StatusBadRequest)
+	require.JSONEq(t, fmt.Sprintf(`{"code":0,"message":"success","data":{"id":%d,"mode":"hard","revoked_count":0}}`, id), send(unissued, "", http.StatusOK))
+	require.Contains(t, send(unissued, "", http.StatusNotFound), `"reason":"COUPON_TEMPLATE_NOT_FOUND"`)
+
+	_, queryTemplate := create("Revoke by query", true)
+	conflict := send(queryTemplate+"?revoke_available=true", `{"revoke_available":false}`, http.StatusConflict)
+	require.Contains(t, conflict, `"reason":"COUPON_TEMPLATE_HAS_AVAILABLE_COUPONS"`)
+	require.Contains(t, conflict, `"metadata":{"available_count":"1"}`)
+	require.Contains(t, send(queryTemplate+"?revoke_available=true", "", http.StatusOK), `"revoked_count":1`)
+
+	_, bodyTemplate := create("Revoke by body", true)
+	require.Contains(t, send(bodyTemplate, `{"revoke_available":true,"reason":"Recall grant"}`, http.StatusOK), `"revoked_count":1`)
 }
 
 func TestPaymentCouponIssueCandidates(t *testing.T) {

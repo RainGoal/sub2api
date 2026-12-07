@@ -11,8 +11,8 @@ import (
 
 var batchTargetCheck = regexp.MustCompile(`CHECK \(target_type IN \([^()]+\)\)`)
 
-// SQLiteDDL applies coupon migrations to the fixture's CREATE TABLE definitions.
-// SQLite cannot change a CHECK in place.
+// SQLiteDDL adapts the coupon migrations to SQLite, which cannot change a
+// CHECK in place or use IF NOT EXISTS when adding a column.
 func SQLiteDDL(t *testing.T, filteredTargets bool) string {
 	t.Helper()
 	base, err := migrations.FS.ReadFile("262_payment_coupons.sql")
@@ -27,6 +27,9 @@ func SQLiteDDL(t *testing.T, filteredTargets bool) string {
 		require.Len(t, after, 1)
 		ddl = strings.Replace(ddl, before[0], after[0], 1)
 	}
+	softDelete, err := migrations.FS.ReadFile("264_payment_coupon_template_soft_delete.sql")
+	require.NoError(t, err)
+	ddl += "\n" + strings.Replace(string(softDelete), "ADD COLUMN IF NOT EXISTS ", "ADD COLUMN ", 1)
 	return strings.NewReplacer(
 		"BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
 		"'[]'::jsonb", "'[]'",

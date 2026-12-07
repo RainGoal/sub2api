@@ -78,8 +78,23 @@ export default {
       COUPON_INVALID_ISSUE: '请检查发放对象、寄语和内部备注。',
       COUPON_TEMPLATE_CODE_EXISTS: '此折扣券编码已存在。',
       COUPON_TEMPLATE_DISABLED: '此折扣券模板已停用。',
+      COUPON_TEMPLATE_HAS_LOCKED_COUPONS: '仍有 {locked_count} 笔待支付订单占用折扣券。请等订单完成或取消后再删除。',
+      COUPON_TEMPLATE_HAS_AVAILABLE_COUPONS: '仍有 {available_count} 张未使用券，请先撤回或勾选同时撤回。',
       COUPON_BATCH_NOT_FOUND: '发放批次已不存在，请刷新记录。',
       COUPON_UNAVAILABLE: '这张券已不可用，请刷新记录。'
+    },
+    deletion: {
+      title: '删除折扣券模板',
+      hard: '此模板没有核销或关联订单记录。删除会永久移除模板、发放记录和持券记录，并释放模板编码。',
+      soft: '此模板将被归档并从列表隐藏，历史订单、持券记录和批次审计仍会保留。',
+      revokeAvailable: '同时撤回剩余 {count} 张未使用券并删除模板',
+      requireRevocation: '请先撤回未使用券，或勾选上方选项后继续。',
+      reason: '撤回原因（可选）',
+      confirm: '确认删除',
+      error: '无法删除折扣券模板，请重试。',
+      success: '折扣券模板已删除。',
+      successArchived: '折扣券模板已归档。',
+      successRevoked: '折扣券模板已从列表移除，同时撤回了 {count} 张未使用券。'
     },
     template: {
       edit: '编辑折扣券模板',

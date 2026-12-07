@@ -205,6 +205,7 @@ var auditPrivateInvoiceBodies = map[string]struct{}{
 }
 
 var auditPrivateCouponBodies = map[string]struct{}{
+	"DELETE /api/v1/admin/payment/coupons/:id":                    {},
 	"POST /api/v1/admin/payment/coupons/:id/issue/preview":        {},
 	"POST /api/v1/admin/payment/coupons/:id/issue":                {},
 	"POST /api/v1/admin/payment/coupons/batches/:batch_id/revoke": {},

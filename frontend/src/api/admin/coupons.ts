@@ -41,10 +41,23 @@ interface CouponStats {
 
 export interface AdminCouponTemplate extends CouponTemplateInput, CouponStats {
   id: number
+  has_order_history?: boolean
+  unexpired_available_count?: number
   plan_names: string[]
   created_by: number | null
   created_at: string
   updated_at: string
+}
+
+interface DeleteCouponTemplateInput {
+  revoke_available?: boolean
+  reason?: string
+}
+
+interface DeleteCouponTemplateResult {
+  id: number
+  mode: 'hard' | 'soft'
+  revoked_count: number
 }
 
 export interface CouponSummary extends CouponStats {
@@ -180,6 +193,9 @@ export const adminCouponsAPI = {
   },
   updateTemplate(id: number, data: CouponTemplateInput) {
     return apiClient.put<AdminCouponTemplate>(`${base}/${id}`, data)
+  },
+  deleteTemplate(id: number, data?: DeleteCouponTemplateInput) {
+    return apiClient.delete<DeleteCouponTemplateResult>(`${base}/${id}`, { data })
   },
   setTemplateStatus(id: number, status: CouponTemplateStatus) {
     return apiClient.post<AdminCouponTemplate>(`${base}/${id}/status`, { status })

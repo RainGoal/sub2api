@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"entgo.io/ent/dialect"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/shopspring/decimal"
@@ -45,6 +47,8 @@ var (
 	errCouponInvalidTemplate  = infraerrors.BadRequest("COUPON_INVALID_TEMPLATE", "invalid coupon template")
 	errCouponRulesImmutable   = infraerrors.Conflict("COUPON_TEMPLATE_RULES_IMMUTABLE", "coupon rules cannot be changed after issuance")
 	errCouponInvalidIssue     = infraerrors.BadRequest("COUPON_INVALID_ISSUE", "invalid coupon issue request")
+	errCouponTemplateLocked   = infraerrors.Conflict("COUPON_TEMPLATE_HAS_LOCKED_COUPONS", "wait for pending orders to finish or cancel them before deleting this template")
+	errCouponTemplateInUse    = infraerrors.Conflict("COUPON_TEMPLATE_HAS_AVAILABLE_COUPONS", "revoke unused coupons or choose to revoke them when deleting this template")
 )
 
 type PaymentCouponService struct {
@@ -89,9 +93,11 @@ type CouponTemplate struct {
 type CouponStats struct {
 	IssuedCount                   int64           `json:"issued_count"`
 	AvailableCount                int64           `json:"available_count"`
+	UnexpiredAvailableCount       int64           `json:"unexpired_available_count"`
 	LockedCount                   int64           `json:"locked_count"`
 	UsedCount                     int64           `json:"used_count"`
 	RevokedCount                  int64           `json:"revoked_count"`
+	HasOrderHistory               bool            `json:"has_order_history"`
 	TotalDiscountAmountByCurrency CurrencyAmounts `json:"total_discount_amount_by_currency"`
 }
 
@@ -403,18 +409,124 @@ func sameCouponTime(a, b *time.Time) bool {
 
 func lockCouponTemplate(ctx context.Context, tx *dbent.Tx, id int64) (CouponTemplate, error) {
 	// A write lock serializes issuance and rule updates for this template on both dialects.
-	t, err := couponOne(ctx, tx, scanCouponTemplate, `UPDATE payment_coupon_templates SET id=id WHERE id=$1 RETURNING `+couponTemplateColumns, id)
+	t, err := couponOne(ctx, tx, scanCouponTemplate, `UPDATE payment_coupon_templates SET id=id WHERE id=$1 AND deleted_at IS NULL RETURNING `+couponTemplateColumns, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errCouponTemplateNotFound
 	}
 	return t, err
 }
 
+type DeleteCouponTemplateInput struct {
+	RevokeAvailable bool   `json:"revoke_available"`
+	Reason          string `json:"reason"`
+}
+
+type DeleteCouponTemplateResult struct {
+	ID           int64  `json:"id"`
+	Mode         string `json:"mode"`
+	RevokedCount int64  `json:"revoked_count"`
+}
+
+const couponUnexpiredAvailableSQL = `status='available' AND (expires_at IS NULL OR expires_at > $1)`
+
+func (s *PaymentCouponService) DeleteTemplate(ctx context.Context, templateID, adminID int64, input DeleteCouponTemplateInput) (*DeleteCouponTemplateResult, error) {
+	result := DeleteCouponTemplateResult{ID: templateID}
+	err := s.inTx(ctx, func(tx *dbent.Tx) error {
+		if err := lockCouponTemplateForDeletion(ctx, tx, templateID); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		var lockedCount, availableCount, usedCount int64
+		var hasOrderHistory bool
+		_, err := couponOne(ctx, tx, func(row couponScanner) (struct{}, error) {
+			return struct{}{}, row.Scan(&availableCount, &lockedCount, &usedCount, &hasOrderHistory)
+		}, `SELECT COUNT(CASE WHEN `+couponUnexpiredAvailableSQL+` THEN 1 END),
+			COUNT(CASE WHEN status='locked' THEN 1 END), COUNT(CASE WHEN status='used' THEN 1 END),
+			EXISTS (SELECT 1 FROM payment_order_coupons WHERE template_id=$2)
+			FROM user_coupons WHERE template_id=$2`, now, templateID)
+		if err != nil {
+			return err
+		}
+		if lockedCount > 0 {
+			return errCouponTemplateLocked.WithMetadata(map[string]string{"locked_count": strconv.FormatInt(lockedCount, 10)})
+		}
+		if availableCount > 0 {
+			if !input.RevokeAvailable {
+				return errCouponTemplateInUse.WithMetadata(map[string]string{"available_count": strconv.FormatInt(availableCount, 10)})
+			}
+			result.RevokedCount, err = revokeCouponsForTemplateDeletion(ctx, tx, templateID, adminID, now, strings.TrimSpace(input.Reason))
+			if err != nil {
+				return err
+			}
+		}
+		if usedCount > 0 || hasOrderHistory {
+			result.Mode = "soft"
+			_, err = tx.ExecContext(ctx, `UPDATE payment_coupon_templates SET status='disabled', deleted_at=$1, updated_at=$1 WHERE id=$2`, now, templateID)
+			return err
+		}
+		result.Mode = "hard"
+		for _, query := range []string{
+			`DELETE FROM user_coupons WHERE template_id=$1`,
+			`DELETE FROM payment_coupon_issue_batches WHERE template_id=$1`,
+			`DELETE FROM payment_coupon_templates WHERE id=$1`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, templateID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func lockCouponTemplateForDeletion(ctx context.Context, tx *dbent.Tx, templateID int64) error {
+	query := `SELECT id FROM payment_coupon_templates WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`
+	if tx.Client().Driver().Dialect() == dialect.SQLite {
+		query = `UPDATE payment_coupon_templates SET id=id WHERE id=$1 AND deleted_at IS NULL RETURNING id`
+	}
+	_, err := couponOne(ctx, tx, couponInt64, query, templateID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errCouponTemplateNotFound
+	}
+	return err
+}
+
+func revokeCouponsForTemplateDeletion(ctx context.Context, tx *dbent.Tx, templateID, adminID int64, now time.Time, reason string) (int64, error) {
+	if reason == "" {
+		reason = "template deleted by admin"
+	}
+	counts := make(map[int64]int64)
+	batchIDs, err := couponQuery(ctx, tx, func(row couponScanner) (sql.NullInt64, error) {
+		var id sql.NullInt64
+		err := row.Scan(&id)
+		return id, err
+	}, `UPDATE user_coupons SET status='revoked', revoked_at=$1, updated_at=$1, revoked_by=$2, revoke_reason=$3
+		WHERE template_id=$4 AND `+couponUnexpiredAvailableSQL+` RETURNING issue_batch_id`, now, adminID, reason, templateID)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range batchIDs {
+		if id.Valid {
+			counts[id.Int64]++
+		}
+	}
+	for batchID, count := range counts {
+		if _, err := tx.ExecContext(ctx, `UPDATE payment_coupon_issue_batches SET revoked_count=revoked_count+$1,
+			revoked_by=$2, revoked_at=$3 WHERE id=$4`, count, adminID, now, batchID); err != nil {
+			return 0, err
+		}
+	}
+	return int64(len(batchIDs)), nil
+}
+
 func (s *PaymentCouponService) SetTemplateStatus(ctx context.Context, id int64, status string) (*CouponTemplate, error) {
 	if status != CouponStatusActive && status != CouponStatusDisabled {
 		return nil, couponInvalidTemplate("status")
 	}
-	if _, err := s.client.ExecContext(ctx, `UPDATE payment_coupon_templates SET status=$1, updated_at=$2 WHERE id=$3`,
+	if _, err := s.client.ExecContext(ctx, `UPDATE payment_coupon_templates SET status=$1, updated_at=$2 WHERE id=$3 AND deleted_at IS NULL`,
 		status, time.Now().UTC(), id); err != nil {
 		return nil, err
 	}
@@ -422,7 +534,7 @@ func (s *PaymentCouponService) SetTemplateStatus(ctx context.Context, id int64, 
 }
 
 func (s *PaymentCouponService) GetTemplate(ctx context.Context, id int64) (*CouponTemplate, error) {
-	t, err := couponOne(ctx, s.client, scanCouponTemplate, `SELECT `+couponTemplateColumns+` FROM payment_coupon_templates WHERE id=$1`, id)
+	t, err := couponOne(ctx, s.client, scanCouponTemplate, `SELECT `+couponTemplateColumns+` FROM payment_coupon_templates WHERE id=$1 AND deleted_at IS NULL`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errCouponTemplateNotFound
 	}
@@ -463,7 +575,7 @@ func couponKeywordPattern(keyword string) string {
 }
 
 func (s *PaymentCouponService) ListTemplatesFiltered(ctx context.Context, filters CouponTemplateFilter, page, pageSize int) ([]CouponTemplate, int64, CouponTemplateSummary, error) {
-	filter := " WHERE 1=1"
+	filter := " WHERE deleted_at IS NULL"
 	var args []any
 	status := strings.TrimSpace(filters.Status)
 	if status != "" && status != "all" {
@@ -501,7 +613,7 @@ func (s *PaymentCouponService) ListTemplatesFiltered(ctx context.Context, filter
 	if err != nil {
 		return nil, 0, CouponTemplateSummary{}, err
 	}
-	active, err := couponOne(ctx, s.client, couponInt64, `SELECT COUNT(*) FROM payment_coupon_templates WHERE status='active'`)
+	active, err := couponOne(ctx, s.client, couponInt64, `SELECT COUNT(*) FROM payment_coupon_templates WHERE status='active' AND deleted_at IS NULL`)
 	if err != nil {
 		return nil, 0, CouponTemplateSummary{}, err
 	}
@@ -533,20 +645,22 @@ func (s *PaymentCouponService) couponStats(ctx context.Context, ids []int64) (ma
 		}
 	}
 	const countsSQL = `, COUNT(*),
-		COUNT(CASE WHEN status='available' AND starts_at <= $1 AND (expires_at IS NULL OR expires_at > $1) THEN 1 END),
+		COUNT(CASE WHEN ` + couponUnexpiredAvailableSQL + ` AND starts_at <= $1 THEN 1 END),
+		COUNT(CASE WHEN ` + couponUnexpiredAvailableSQL + ` THEN 1 END),
 		COUNT(CASE WHEN status='locked' THEN 1 END), COUNT(CASE WHEN status='used' THEN 1 END),
 		COUNT(CASE WHEN status='revoked' THEN 1 END) FROM user_coupons`
-	const discountSQL = `, currency, SUM(discount_amount) FROM payment_order_coupons
-		WHERE status IN ('consumed','refunded_kept','refunded_returned')`
+	const discountSQL = `, currency, SUM(CASE WHEN status IN ('consumed','refunded_kept','refunded_returned')
+		THEN discount_amount END) FROM payment_order_coupons`
+	const visibleTemplatesSQL = ` WHERE template_id IN (SELECT id FROM payment_coupon_templates WHERE deleted_at IS NULL)`
 	var countQueries, discountQueries []string
 	if includeOverall {
-		countQueries = append(countQueries, "SELECT 0"+countsSQL)
-		discountQueries = append(discountQueries, "SELECT 0"+discountSQL+" GROUP BY currency")
+		countQueries = append(countQueries, "SELECT 0"+countsSQL+visibleTemplatesSQL)
+		discountQueries = append(discountQueries, "SELECT 0"+discountSQL+visibleTemplatesSQL+" GROUP BY currency")
 	}
 	if len(args) > 0 {
-		countQueries = append(countQueries, "SELECT template_id"+countsSQL+
-			" WHERE template_id IN ("+couponPlaceholders(2, len(args))+") GROUP BY template_id")
-		discountQueries = append(discountQueries, "SELECT template_id"+discountSQL+
+		countQueries = append(countQueries, "SELECT template_id"+countsSQL+visibleTemplatesSQL+
+			" AND template_id IN ("+couponPlaceholders(2, len(args))+") GROUP BY template_id")
+		discountQueries = append(discountQueries, "SELECT template_id"+discountSQL+visibleTemplatesSQL+
 			" AND template_id IN ("+couponPlaceholders(1, len(args))+") GROUP BY template_id,currency")
 	}
 	type statusCount struct {
@@ -555,7 +669,7 @@ func (s *PaymentCouponService) couponStats(ctx context.Context, ids []int64) (ma
 	}
 	counts, err := couponQuery(ctx, s.client, func(row couponScanner) (statusCount, error) {
 		var v statusCount
-		err := row.Scan(&v.id, &v.IssuedCount, &v.AvailableCount, &v.LockedCount, &v.UsedCount, &v.RevokedCount)
+		err := row.Scan(&v.id, &v.IssuedCount, &v.AvailableCount, &v.UnexpiredAvailableCount, &v.LockedCount, &v.UsedCount, &v.RevokedCount)
 		return v, err
 	}, strings.Join(countQueries, " UNION ALL "), append([]any{time.Now().UTC()}, args...)...)
 	if err != nil {
@@ -568,7 +682,7 @@ func (s *PaymentCouponService) couponStats(ctx context.Context, ids []int64) (ma
 	type currencyTotal struct {
 		id       int64
 		currency string
-		total    float64
+		total    sql.NullFloat64
 	}
 	totals, err := couponQuery(ctx, s.client, func(row couponScanner) (currencyTotal, error) {
 		var v currencyTotal
@@ -579,7 +693,12 @@ func (s *PaymentCouponService) couponStats(ctx context.Context, ids []int64) (ma
 		return nil, err
 	}
 	for _, row := range totals {
-		stats[row.id].TotalDiscountAmountByCurrency[row.currency] = row.total
+		value := stats[row.id]
+		value.HasOrderHistory = true
+		if row.total.Valid {
+			value.TotalDiscountAmountByCurrency[row.currency] = row.total.Float64
+		}
+		stats[row.id] = value
 	}
 	return stats, nil
 }

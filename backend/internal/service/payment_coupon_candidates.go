@@ -138,7 +138,7 @@ func (s *PaymentCouponService) ListIssueCandidates(ctx context.Context, template
 	if err := filter.validate(); err != nil {
 		return nil, 0, err
 	}
-	maxPerUser, err := couponOne(ctx, s.client, couponInt64, `SELECT max_per_user FROM payment_coupon_templates WHERE id=$1`, templateID)
+	maxPerUser, err := couponOne(ctx, s.client, couponInt64, `SELECT max_per_user FROM payment_coupon_templates WHERE id=$1 AND deleted_at IS NULL`, templateID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, errCouponTemplateNotFound
 	}

@@ -58,6 +58,7 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 		"POST " + admin:                               true,
 		"GET " + admin + "/:id":                       true,
 		"PUT " + admin + "/:id":                       true,
+		"DELETE " + admin + "/:id":                    true,
 		"POST " + admin + "/:id/status":               true,
 		"GET " + admin + "/:id/issue/candidates":      true,
 		"POST " + admin + "/:id/issue/preview":        true,
@@ -89,6 +90,7 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 		{http.MethodGet, admin},
 		{http.MethodGet, admin + "/3/issue/candidates"},
 		{http.MethodPost, admin + "/3/issue"},
+		{http.MethodDelete, admin + "/3"},
 	} {
 		w := send(tc.method, tc.path, "", "")
 		require.Equal(t, http.StatusUnauthorized, w.Code)
@@ -96,6 +98,7 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 	}
 	require.Equal(t, http.StatusForbidden, send(http.MethodGet, admin, service.RoleUser, "").Code)
 	require.Equal(t, http.StatusForbidden, send(http.MethodGet, admin+"/3/issue/candidates", service.RoleUser, "").Code)
+	require.Equal(t, http.StatusForbidden, send(http.MethodDelete, admin+"/3", service.RoleUser, "").Code)
 	w := send(http.MethodPost, user+"/ack-notified", service.RoleUser, `{"coupon_ids":[3]}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, user+"/ack-notified", w.Header().Get("X-Audited-Route"))
@@ -111,6 +114,9 @@ func TestPaymentCouponRouteRegistrationAndMiddleware(t *testing.T) {
 	w = send(http.MethodGet, fmt.Sprintf("%s/%d/issue/candidates", admin, created.Data.ID), service.RoleAdmin, "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, admin+"/:id/issue/candidates", w.Header().Get("X-Audited-Route"))
+	w = send(http.MethodDelete, fmt.Sprintf("%s/%d", admin, created.Data.ID), service.RoleAdmin, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, admin+"/:id", w.Header().Get("X-Audited-Route"))
 }
 
 func TestPaymentCouponRoutesRespectAdminKeyScopes(t *testing.T) {
@@ -140,11 +146,12 @@ func TestPaymentCouponRoutesRespectAdminKeyScopes(t *testing.T) {
 			RegisterAdminRoutes(r.Group("/api/v1"), &handler.Handlers{
 				Admin: &handler.AdminHandlers{PaymentCoupon: adminhandler.NewPaymentCouponHandler(coupons)},
 			}, auth, middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }), nil, nil, nil)
-			for _, path := range []string{
-				"/api/v1/admin/payment/coupons",
-				fmt.Sprintf("/api/v1/admin/payment/coupons/%d/issue/candidates", template.ID),
+			for _, route := range []struct{ method, path string }{
+				{http.MethodGet, "/api/v1/admin/payment/coupons"},
+				{http.MethodGet, fmt.Sprintf("/api/v1/admin/payment/coupons/%d/issue/candidates", template.ID)},
+				{http.MethodDelete, fmt.Sprintf("/api/v1/admin/payment/coupons/%d", template.ID)},
 			} {
-				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req := httptest.NewRequest(route.method, route.path, nil)
 				req.Header.Set("x-api-key", key)
 				w := httptest.NewRecorder()
 				r.ServeHTTP(w, req)
@@ -170,9 +177,13 @@ func TestPaymentCouponRoutesEnforceComplianceAndPanelRateLimit(t *testing.T) {
 	settings := service.NewSettingService(nil, nil)
 	r := gin.New()
 	RegisterAdminRoutes(r.Group("/api/v1"), handlers, middleware.AdminAuthMiddleware(auth), audit, nil, settings, nil)
-	for _, path := range []string{"/api/v1/admin/payment/coupons", "/api/v1/admin/payment/coupons/1/issue/candidates"} {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/admin/payment/coupons"},
+		{http.MethodGet, "/api/v1/admin/payment/coupons/1/issue/candidates"},
+		{http.MethodDelete, "/api/v1/admin/payment/coupons/1"},
+	} {
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		r.ServeHTTP(w, httptest.NewRequest(route.method, route.path, nil))
 		require.Equal(t, http.StatusLocked, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), "ADMIN_COMPLIANCE_ACK_REQUIRED")
 	}
@@ -188,6 +199,12 @@ func TestPaymentCouponRoutesEnforceComplianceAndPanelRateLimit(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/payment/coupons/my", nil))
 		require.Equal(t, want, w.Code, w.Body.String())
 	}
+
+	adminRouter := gin.New()
+	RegisterAdminRoutes(adminRouter.Group("/api/v1"), handlers, middleware.AdminAuthMiddleware(auth), audit, nil, nil, limiter)
+	w := httptest.NewRecorder()
+	adminRouter.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/payment/coupons/1", nil))
+	require.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 }
 
 type couponRouteRateSettings struct{ service.SettingRepository }

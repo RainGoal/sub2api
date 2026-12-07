@@ -128,12 +128,12 @@ func matchingCouponPlanNames(ids []int64, names map[int64]string) []string {
 }
 
 func (s *PaymentCouponService) ListAvailableCheckoutCoupons(ctx context.Context, userID int64) ([]UserCoupon, error) {
-	return s.selectUserCoupons(ctx, ` WHERE `+couponAvailableSQL+` AND c.user_id=$2
+	return s.selectUserCoupons(ctx, ` WHERE `+couponAvailableSQL+` AND c.user_id=$2 AND t.deleted_at IS NULL
 		ORDER BY c.expires_at ASC NULLS LAST,c.id`, time.Now().UTC(), userID)
 }
 
 func (s *PaymentCouponService) ListUnnotifiedCoupons(ctx context.Context, userID int64) ([]UserCoupon, error) {
-	return s.selectUserCoupons(ctx, ` WHERE `+couponAvailableSQL+` AND c.user_id=$2 AND c.notified_at IS NULL
+	return s.selectUserCoupons(ctx, ` WHERE `+couponAvailableSQL+` AND c.user_id=$2 AND c.notified_at IS NULL AND t.deleted_at IS NULL
 		ORDER BY c.created_at DESC,c.id DESC LIMIT 10`, time.Now().UTC(), userID)
 }
 
