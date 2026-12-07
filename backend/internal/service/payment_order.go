@@ -30,6 +30,10 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 		req.PaymentType = normalized
 	}
 	req.InvoiceType = strings.TrimSpace(req.InvoiceType)
+	requestCouponMode := strings.TrimSpace(req.CouponMode)
+	if err := normalizeCouponMode(&req); err != nil {
+		return nil, err
+	}
 	cfg, err := s.configService.GetPaymentConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get payment config: %w", err)
@@ -62,12 +66,20 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	methodCurrency := payment.DefaultPaymentCurrency
 	var invoiceQuote *invoiceOrderQuote
 	if req.InvoiceType != "" {
+		// Validate the original invoice request before evaluating individual coupons.
 		invoiceQuote, err = quoteInvoiceOrder(req, plan, cfg, invoiceCfg)
 		if err != nil {
+			var invoiceErr *infraerrors.ApplicationError
+			if req.CouponMode == CouponModeManual && errors.As(err, &invoiceErr) && invoiceErr.Reason == "INVOICE_AMOUNT_BELOW_THRESHOLD" {
+				return nil, ErrCouponInvoiceIncompatible.WithMetadata(invoiceErr.Metadata).WithCause(err)
+			}
 			return nil, err
 		}
 		ctx, err = s.invoiceOrderContext(ctx, invoiceCfg, req)
 		if err != nil {
+			if req.CouponMode == CouponModeManual && infraerrors.Reason(err) == "INVOICE_UNSUPPORTED_CURRENCY" {
+				return nil, ErrCouponInvoiceIncompatible.WithCause(err)
+			}
 			return nil, err
 		}
 	} else {
@@ -100,9 +112,19 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 			return nil, err
 		}
 	}
-	sel, err := s.selectCreateOrderInstance(ctx, req, cfg, payAmount)
+	originalPayAmount := payAmount
+	couponQuote, sel, err := s.selectOrderCoupon(ctx, req, plan, cfg, invoiceCfg, methodCurrency, originalPayAmount)
 	if err != nil {
 		return nil, err
+	}
+	if couponQuote != nil {
+		orderAmount, limitAmount, bonusAmount = couponQuote.orderAmount, couponQuote.limitAmount, couponQuote.bonusAmount
+		payAmountStr, payAmount, invoiceQuote = couponQuote.payAmountString, couponQuote.payAmount, couponQuote.invoice
+	} else {
+		sel, err = s.selectCreateOrderInstance(ctx, req, cfg, payAmount)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := s.validateSelectedCreateOrderInstance(ctx, req, sel); err != nil {
 		return nil, err
@@ -123,23 +145,36 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if err := validateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
-	oauthResp, err := s.maybeBuildWeChatOAuthRequiredResponseForSelection(ctx, req, limitAmount, payAmount, feeRate, sel)
+	oauthReq := req
+	oauthReq.CouponMode = requestCouponMode
+	oauthResp, err := s.maybeBuildWeChatOAuthRequiredResponseForSelection(ctx, oauthReq, limitAmount, payAmount, feeRate, sel)
 	if err != nil {
 		return nil, err
 	}
 	if oauthResp != nil {
+		oauthResp.setAppliedCoupon(couponQuote, originalPayAmount)
 		return oauthResp, nil
 	}
-	order, err := s.createOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeRate, payAmount, bonusAmount, sel, invoiceQuote)
+	order, err := s.createOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeRate, payAmount, bonusAmount, sel, invoiceQuote, couponQuote)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := s.invokeProvider(ctx, order, req, cfg, limitAmount, payAmountStr, payAmount, plan, sel)
 	if err != nil {
-		_, _ = s.entClient.PaymentOrder.UpdateOneID(order.ID).
-			SetStatus(OrderStatusFailed).
-			Save(ctx)
+		if couponQuote == nil {
+			_, _ = s.entClient.PaymentOrder.UpdateOneID(order.ID).SetStatus(OrderStatusFailed).Save(ctx)
+		} else {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, cleanupErr := s.changePendingOrderStatus(cleanupCtx, order.ID, OrderStatusFailed); cleanupErr != nil {
+				slog.Error("release coupon after payment gateway creation error", "orderID", order.ID, "error", cleanupErr)
+			}
+		}
 		return nil, err
+	}
+	if couponQuote != nil {
+		couponQuote.applied.OrderID, couponQuote.applied.Status = order.ID, CouponStatusLocked
+		resp.setAppliedCoupon(couponQuote, originalPayAmount)
 	}
 	return resp, nil
 }
@@ -184,7 +219,7 @@ func (s *PaymentService) validateSubOrder(ctx context.Context, req CreateOrderRe
 	return plan, nil
 }
 
-func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderRequest, user *User, plan *dbent.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount, feeRate, payAmount, bonusAmount float64, sel *payment.InstanceSelection, invoiceQuote *invoiceOrderQuote) (*dbent.PaymentOrder, error) {
+func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderRequest, user *User, plan *dbent.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount, feeRate, payAmount, bonusAmount float64, sel *payment.InstanceSelection, invoiceQuote *invoiceOrderQuote, couponQuotes ...*paymentCouponQuote) (*dbent.PaymentOrder, error) {
 	tx, err := s.entClient.Tx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin transaction: %w", err)
@@ -266,6 +301,11 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	}
 	if invoiceQuote != nil {
 		if err := insertPaymentOrderInvoice(ctx, tx, order, invoiceQuote); err != nil {
+			return nil, err
+		}
+	}
+	if len(couponQuotes) > 0 && couponQuotes[0] != nil {
+		if err := lockCouponInTx(ctx, tx, order, couponQuotes[0]); err != nil {
 			return nil, err
 		}
 	}
@@ -412,7 +452,7 @@ func (s *PaymentService) selectCreateOrderInstance(ctx context.Context, req Crea
 	}
 	if err != nil {
 		return nil, infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "method_not_configured").
-			WithMetadata(map[string]string{"payment_type": req.PaymentType})
+			WithMetadata(map[string]string{"payment_type": req.PaymentType}).WithCause(err)
 	}
 	if sel == nil {
 		return nil, infraerrors.TooManyRequests("NO_AVAILABLE_INSTANCE", "no_available_instance")
@@ -835,6 +875,12 @@ func buildWeChatPaymentOAuthStartURL(req CreateOrderRequest, scope string) (stri
 	}
 	if req.PlanID > 0 {
 		q.Set("plan_id", strconv.FormatInt(req.PlanID, 10))
+	}
+	if req.UserCouponID > 0 {
+		q.Set("user_coupon_id", strconv.FormatInt(req.UserCouponID, 10))
+	}
+	if req.CouponMode != "" {
+		q.Set("coupon_mode", req.CouponMode)
 	}
 	if scope = strings.TrimSpace(scope); scope != "" {
 		q.Set("scope", scope)

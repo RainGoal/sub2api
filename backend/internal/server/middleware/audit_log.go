@@ -112,6 +112,10 @@ func truncateAuditExtraString(value string, limit int) string {
 
 // auditSensitiveReads 需要审计的敏感 GET 读取（method+FullPath → 动作名）。
 var auditSensitiveReads = map[string]string{
+	"GET /api/v1/admin/payment/coupons":                              "admin.payment.coupons.list",
+	"GET /api/v1/admin/payment/coupons/:id":                          "admin.payment.coupons.read",
+	"GET /api/v1/admin/payment/coupons/:id/batches":                  "admin.payment.coupons.batches.list",
+	"GET /api/v1/admin/payment/coupons/:id/grants":                   "admin.payment.coupons.grants.list",
 	"GET /api/v1/admin/accounts/data":                                "admin.accounts.export",
 	"GET /api/v1/admin/proxies/data":                                 "admin.proxies.export",
 	"GET /api/v1/admin/redeem-codes/export":                          "admin.redeem_codes.export",
@@ -197,6 +201,13 @@ var auditPrivateInvoiceBodies = map[string]struct{}{
 	"POST /api/v1/admin/invoices/applications/:id/red-flush":        {},
 }
 
+var auditPrivateCouponBodies = map[string]struct{}{
+	"POST /api/v1/admin/payment/coupons/:id/issue/preview":        {},
+	"POST /api/v1/admin/payment/coupons/:id/issue":                {},
+	"POST /api/v1/admin/payment/coupons/batches/:batch_id/revoke": {},
+	"POST /api/v1/admin/payment/coupons/grants/:grant_id/revoke":  {},
+}
+
 // NewAuditLogMiddleware 创建审计中间件。
 // 记录范围：变更类请求（POST/PUT/PATCH/DELETE）+ 白名单内的敏感 GET 读取 + MCP OAuth 的全部读取。
 // 挂载位置：admin / user / admin-payment 组挂在各自认证中间件之后（只审计已认证请求，
@@ -236,6 +247,8 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 			bodyRedacted = "<credential-bearing body omitted>"
 		} else if _, omit := auditPrivateInvoiceBodies[routeKey]; omit {
 			bodyRedacted = "<invoice body omitted>"
+		} else if _, omit := auditPrivateCouponBodies[routeKey]; omit {
+			bodyRedacted = "<coupon body omitted>"
 		} else if c.Request.Body != nil && c.Request.Method != "GET" {
 			orig := c.Request.Body
 			raw, err := io.ReadAll(io.LimitReader(orig, service.AuditRequestBodyCaptureLimit+1))
@@ -331,8 +344,8 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 				}
 				extra["params"] = params
 			}
-			// Invoice list searches can carry email addresses, title names or tax IDs.
-			if routeKey != "GET /api/v1/admin/invoices/applications" {
+			// Invoice and coupon recipient searches can carry personal data.
+			if routeKey != "GET /api/v1/admin/invoices/applications" && routeKey != "GET /api/v1/admin/payment/coupons/:id/grants" {
 				if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
 					extra["query"] = q
 				}

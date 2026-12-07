@@ -91,6 +91,17 @@
         </div>
       </div>
 
+      <label v-if="canReturnCoupon" class="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+        <input
+          v-model="form.return_coupon"
+          type="checkbox"
+          name="return_coupon"
+          :disabled="submitting"
+          class="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+        />
+        <span>{{ t('admin.coupons.orders.returnCoupon') }}</span>
+      </label>
+
       <!-- Refund Amount -->
       <div>
         <label class="input-label">{{ t('payment.admin.refundAmount') }}</label>
@@ -183,19 +194,21 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'confirm', data: { amount: number; reason: string; deduct_balance: boolean; force: boolean }): void
+  (e: 'confirm', data: { amount: number; reason: string; deduct_balance: boolean; force: boolean; return_coupon?: boolean }): void
   (e: 'cancel'): void
 }>()
 
 const creditedAmountSymbol = currencySymbol('USD')
 
 const paymentAmountSymbol = computed(() => currencySymbol(props.order?.currency))
+const canReturnCoupon = computed(() => props.order?.coupon?.status === 'consumed')
 
 const form = reactive({
   amount: 0,
   reason: '',
   deduct_balance: true,
   force: false,
+  return_coupon: false,
 })
 
 // In REFUND_REQUESTED / REFUND_PENDING status, refund_amount is requested/pending, not actually refunded.
@@ -217,7 +230,7 @@ const balanceInsufficient = computed(() => {
   return props.userBalance < form.amount
 })
 
-watch(() => props.show, (val) => {
+watch([() => props.show, () => props.order?.id], ([val]) => {
   if (val && props.order) {
     // For REFUND_REQUESTED, pre-fill with the requested amount
     if (props.order.status === 'REFUND_REQUESTED' && props.order.refund_amount) {
@@ -228,16 +241,19 @@ watch(() => props.show, (val) => {
     form.reason = props.order.refund_request_reason || ''
     form.deduct_balance = true
     form.force = false
+    form.return_coupon = false
   }
-})
+}, { immediate: true })
 
 function formatDateTime(dateStr: string): string {
   return formatOrderDateTime(dateStr)
 }
 
 function handleSubmit() {
+  if (props.submitting) return
   if (form.amount <= 0 || form.amount > maxRefundable.value) return
   if (props.requireForce && !form.force) return
-  emit('confirm', { ...form })
+  const { return_coupon, ...refund } = form
+  emit('confirm', canReturnCoupon.value ? { ...refund, return_coupon } : refund)
 }
 </script>

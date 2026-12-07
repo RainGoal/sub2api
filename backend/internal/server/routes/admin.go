@@ -34,6 +34,7 @@ func RegisterAdminRoutes(
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	registerSalesAdminRoutes(admin, h)
 	registerAdminInvoiceRoutes(admin, h.Admin.PaymentInvoice, stepUpAuth)
+	registerAdminPaymentCouponRoutes(admin, h.Admin.PaymentCoupon)
 	registerClaudePoolAdminRoutes(admin, h.ClaudePool)
 	registerVideoTaskReviewRoutes(admin, h)
 	{

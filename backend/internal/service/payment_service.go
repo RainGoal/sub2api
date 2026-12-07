@@ -85,6 +85,8 @@ type CreateOrderRequest struct {
 	OrderType       string
 	InvoiceType     string
 	PlanID          int64
+	UserCouponID    int64
+	CouponMode      string
 	Locale          string
 }
 
@@ -92,6 +94,9 @@ type CreateOrderResponse struct {
 	OrderID                       int64                           `json:"order_id"`
 	Amount                        float64                         `json:"amount"`
 	PayAmount                     float64                         `json:"pay_amount"`
+	OriginalPayAmount             float64                         `json:"original_pay_amount,omitempty"`
+	DiscountAmount                float64                         `json:"discount_amount,omitempty"`
+	AppliedCoupon                 *AppliedOrderCoupon             `json:"applied_coupon,omitempty"`
 	FeeRate                       float64                         `json:"fee_rate"`
 	BonusAmount                   float64                         `json:"bonus_amount"`
 	Status                        string                          `json:"status"`
@@ -132,6 +137,7 @@ type RefundPlan struct {
 	Reason          string
 	Force           bool
 	DeductBalance   bool
+	ReturnCoupon    bool
 	DeductionType   string
 	BalanceToDeduct float64
 	SubDaysToDeduct int
@@ -204,6 +210,7 @@ type PaymentService struct {
 	affiliateService         *AffiliateService
 	notificationEmailService *NotificationEmailService
 	invoiceService           *PaymentInvoiceService
+	couponService            *PaymentCouponService
 }
 
 func NewPaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService) *PaymentService {
@@ -214,6 +221,17 @@ func NewPaymentService(entClient *dbent.Client, registry *payment.Registry, load
 
 func (s *PaymentService) SetNotificationEmailService(notificationEmailService *NotificationEmailService) {
 	s.notificationEmailService = notificationEmailService
+}
+
+func (s *PaymentService) SetCouponService(couponService *PaymentCouponService) {
+	s.couponService = couponService
+}
+
+func (s *PaymentService) CouponService() *PaymentCouponService {
+	if s == nil {
+		return nil
+	}
+	return s.couponService
 }
 
 // --- Provider Registry ---

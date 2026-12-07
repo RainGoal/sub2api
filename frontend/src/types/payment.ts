@@ -94,6 +94,28 @@ export interface CheckoutInfoResponse {
 
 // ==================== Orders ====================
 
+export interface OrderCouponSummary {
+  user_coupon_id: number
+  coupon_name: string
+  grant_note: string
+  discount_type: 'percent' | 'fixed_amount'
+  discount_value: number
+  currency: string
+  original_pay_base: number
+  discount_amount: number
+  status: 'locked' | 'consumed' | 'released' | 'refunded_kept' | 'refunded_returned'
+}
+
+export interface AppliedOrderCoupon extends Omit<OrderCouponSummary, 'status'> {
+  status?: OrderCouponSummary['status']
+  template_id: number
+  coupon_code: string
+  order_type: OrderType
+  original_order_amount: number
+  discounted_pay_base: number
+  credit_bonus_usd: number
+}
+
 export interface PaymentOrder {
   id: number
   user_id: number
@@ -118,6 +140,7 @@ export interface PaymentOrder {
   refund_request_reason?: string
   plan_id?: number
   provider_instance_id?: string
+  coupon?: OrderCouponSummary | null
 }
 
 // ==================== Plans & Channels ====================
@@ -225,6 +248,9 @@ export interface CreateOrderResult {
   country_code?: string
   payment_env?: string
   pay_amount: number
+  original_pay_amount?: number
+  discount_amount?: number
+  applied_coupon?: AppliedOrderCoupon | null
   fee_rate: number
   bonus_amount?: number
   expires_at: string

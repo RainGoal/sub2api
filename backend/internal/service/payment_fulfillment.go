@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentauditlog"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
+	"github.com/Wei-Shaw/sub2api/ent/predicate"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -179,24 +181,51 @@ func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, trad
 	previousStatus := o.Status
 	now := time.Now()
 	grace := now.Add(-paymentGraceMinutes * time.Minute)
-	c, err := s.entClient.PaymentOrder.Update().Where(
-		paymentorder.IDEQ(o.ID),
-		paymentorder.Or(
-			paymentorder.StatusEQ(OrderStatusPending),
-			paymentorder.StatusEQ(OrderStatusCancelled),
-			paymentorder.And(
-				paymentorder.StatusEQ(OrderStatusExpired),
-				paymentorder.UpdatedAtGTE(grace),
-			),
-		),
-	).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
+	eligible := []predicate.PaymentOrder{
+		paymentorder.StatusEQ(OrderStatusPending),
+		paymentorder.StatusEQ(OrderStatusCancelled),
+		paymentorder.And(paymentorder.StatusEQ(OrderStatusExpired), paymentorder.UpdatedAtGTE(grace)),
+	}
+	if s.couponService != nil {
+		// The gateway can confirm a payment after the create call timed out and released its coupon.
+		eligible = append(eligible, paymentorder.And(
+			paymentorder.StatusEQ(OrderStatusFailed),
+			paymentorder.PaidAtIsNil(),
+			func(order *entsql.Selector) {
+				snapshot := entsql.Table("payment_order_coupons")
+				order.Where(entsql.Exists(entsql.Select(snapshot.C("order_id")).From(snapshot).Where(entsql.And(
+					entsql.ColumnsEQ(snapshot.C("order_id"), order.C(paymentorder.FieldID)),
+					entsql.EQ(snapshot.C("status"), couponOrderReleased),
+				))))
+			},
+		))
+	}
+	update := func(client *dbent.Client) (int, error) {
+		return client.PaymentOrder.Update().Where(
+			paymentorder.IDEQ(o.ID),
+			paymentorder.Or(eligible...),
+		).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
+	}
+	var c int
+	var err error
+	if s.couponService == nil {
+		c, err = update(s.entClient)
+	} else {
+		err = s.couponService.inTx(ctx, func(tx *dbent.Tx) error {
+			c, err = update(tx.Client())
+			if err != nil || c == 0 {
+				return err
+			}
+			return consumeCouponForOrder(ctx, tx.Client(), o.ID)
+		})
+	}
 	if err != nil {
 		return fmt.Errorf("update to PAID: %w", err)
 	}
 	if c == 0 {
 		return s.alreadyProcessed(ctx, o)
 	}
-	if previousStatus == OrderStatusCancelled || previousStatus == OrderStatusExpired {
+	if previousStatus == OrderStatusCancelled || previousStatus == OrderStatusExpired || previousStatus == OrderStatusFailed {
 		slog.Info("order recovered from webhook payment success",
 			"orderID", o.ID,
 			"previousStatus", previousStatus,

@@ -13,6 +13,7 @@ import videoTasks from './videoTasks'
 import videoTaskReviews from './videoTaskReviews'
 import claudePool from './claudePool'
 import invoices from './invoices'
+import coupons from './coupons'
 
 export default {
   ...overview,
@@ -30,4 +31,5 @@ export default {
   ...videoTaskReviews,
   ...claudePool,
   ...invoices,
+  ...coupons,
 }

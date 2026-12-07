@@ -102,6 +102,44 @@ func quoteInvoiceRechargeBonus(cfg *PaymentConfig, amount, keepPercent float64) 
 	return quoteRechargeBonus(&effective, amount, payment.DefaultPaymentCurrency)
 }
 
+func quoteDiscountedInvoiceOrder(invoiceType string, subscription bool, cfg *PaymentConfig, invoiceCfg PaymentInvoiceConfig, discountedBase decimal.Decimal, coupon *paymentCouponQuote) (*invoiceOrderQuote, float64, error) {
+	tiers, err := invoiceCfg.activeTaxTiers(invoiceType)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(tiers) == 0 {
+		return nil, 0, infraerrors.Forbidden("INVOICE_DISABLED", "the selected invoice type has no configured tax tiers")
+	}
+	idx := sort.Search(len(tiers), func(i int) bool {
+		return decimal.NewFromFloat(tiers[i].MinAmount).GreaterThan(discountedBase)
+	}) - 1
+	if idx < 0 {
+		return nil, 0, ErrCouponInvoiceIncompatible.
+			WithMetadata(map[string]string{"min_amount": strconv.FormatFloat(tiers[0].MinAmount, 'f', 2, 64)})
+	}
+	quote := &invoiceOrderQuote{
+		InvoiceType: invoiceType, MatchBaseCNY: discountedBase.InexactFloat64(),
+		TaxRate: tiers[idx].TaxRatePercent, BonusKeepPercent: invoiceCfg.BonusKeepPercent,
+	}
+	taxFactor := decimal.NewFromFloat(quote.TaxRate).Shift(-2)
+	payBase := discountedBase
+	if subscription {
+		tax := discountedBase.Mul(taxFactor).Round(2)
+		quote.TaxSurchargeCNY = tax.InexactFloat64()
+		payBase = payBase.Add(tax)
+	} else {
+		paidCredit := calculateCreditedBalance(discountedBase.InexactFloat64(), cfg.BalanceRechargeMultiplier)
+		tax := decimal.NewFromFloat(paidCredit).Mul(taxFactor).Round(2)
+		quote.TaxDeductUSD = tax.InexactFloat64()
+		coupon.orderAmount = decimal.NewFromFloat(coupon.orderAmount).Sub(tax).Round(2).InexactFloat64()
+		if coupon.orderAmount <= 0 {
+			return nil, 0, ErrCouponInvoiceIncompatible
+		}
+	}
+	quote.OrderAmount, quote.LimitAmount, quote.BonusAmount = coupon.orderAmount, coupon.limitAmount, coupon.bonusAmount
+	return quote, payBase.InexactFloat64(), nil
+}
+
 func insertPaymentOrderInvoice(ctx context.Context, tx *dbent.Tx, order *dbent.PaymentOrder, quote *invoiceOrderQuote) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO payment_order_invoices
 		(order_id, user_id, order_type, invoice_type, tax_rate, match_base_cny,

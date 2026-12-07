@@ -256,7 +256,7 @@ FOR EACH ROW EXECUTE FUNCTION pause_invoice_test_submission();`)
 	}()
 	waitForInvoiceSQLLock(t, ctx, db, "%INSERT INTO invoice_application_orders%")
 	entClient := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
-	payment := service.ProvidePaymentService(entClient, nil, nil, nil, nil, nil, nil, nil, nil, nil, inv)
+	payment := service.ProvidePaymentService(entClient, nil, nil, nil, nil, nil, nil, nil, nil, nil, inv, nil)
 	refundResult := make(chan error, 1)
 	go func() {
 		_, err := payment.ExecuteRefund(ctx, &service.RefundPlan{OrderID: 3, Order: &dbent.PaymentOrder{ID: 3, Status: service.OrderStatusCompleted}})

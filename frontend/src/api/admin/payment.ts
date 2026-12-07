@@ -32,6 +32,28 @@ export interface CreateSubscriptionPlanRequest {
 
 export type UpdateSubscriptionPlanRequest = Partial<CreateSubscriptionPlanRequest>
 
+export interface AdminRefundRequest {
+  amount: number
+  reason: string
+  deduct_balance?: boolean
+  force?: boolean
+  return_coupon?: boolean
+}
+
+export interface AdminOrderAuditLog {
+  id: number
+  action: string
+  detail: string | null
+  operator: string | null
+  created_at: string
+}
+
+interface AdminOrderDetail {
+  order: PaymentOrder
+  auditLogs?: AdminOrderAuditLog[] | null
+  audit_logs?: AdminOrderAuditLog[] | null
+}
+
 /** Admin-facing payment config returned by GET /admin/payment/config */
 export interface AdminPaymentConfig {
   enabled: boolean
@@ -159,7 +181,7 @@ export const adminPaymentAPI = {
 
   /** Get a specific order by ID */
   getOrder(id: number) {
-    return apiClient.get<PaymentOrder>(`/admin/payment/orders/${id}`)
+    return apiClient.get<AdminOrderDetail>(`/admin/payment/orders/${id}`)
   },
 
   /** Cancel an order (admin) */
@@ -173,7 +195,7 @@ export const adminPaymentAPI = {
   },
 
   /** Process a refund */
-  refundOrder(id: number, data: { amount: number; reason: string; deduct_balance?: boolean; force?: boolean }) {
+  refundOrder(id: number, data: AdminRefundRequest) {
     return apiClient.post<RefundResult>(`/admin/payment/orders/${id}/refund`, data)
   },
 

@@ -803,6 +803,19 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/orders/coupons',
+    name: 'AdminCoupons',
+    component: () => import('@/views/admin/orders/AdminCouponsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Coupon Management',
+      titleKey: 'admin.coupons.title',
+      descriptionKey: 'admin.coupons.description',
+      requiresPayment: true
+    }
+  },
+  {
     path: '/admin/orders/invoices',
     name: 'AdminInvoices',
     component: () => import('@/views/admin/orders/AdminInvoicesView.vue'),

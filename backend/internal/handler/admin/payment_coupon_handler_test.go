@@ -1,0 +1,174 @@
+//go:build unit
+
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/payment"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/testutil"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPaymentCouponAdminEndpoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := context.Background()
+	db := testutil.OpenPaymentCouponTestDB(t)
+	coupons := service.NewPaymentCouponService(db)
+	payments := service.NewPaymentService(db, payment.NewRegistry(), payment.NewDefaultLoadBalancer(db, nil), nil, nil, nil, nil, nil, nil)
+	payments.SetCouponService(coupons)
+	h := NewPaymentCouponHandler(coupons)
+	orderHandler := NewPaymentHandler(payments, nil)
+	r := gin.New()
+	group := r.Group("/api/v1/admin/payment", func(c *gin.Context) {
+		if role := c.GetHeader("X-Test-Role"); role != "" {
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
+			c.Set(string(middleware.ContextKeyUserRole), role)
+		}
+	})
+	group.GET("/coupons", h.ListTemplates)
+	group.POST("/coupons", h.CreateTemplate)
+	group.GET("/coupons/:id", h.GetTemplate)
+	group.PUT("/coupons/:id", h.UpdateTemplate)
+	group.POST("/coupons/:id/status", h.SetTemplateStatus)
+	group.POST("/coupons/:id/issue/preview", h.PreviewIssue)
+	group.POST("/coupons/:id/issue", h.Issue)
+	group.GET("/coupons/:id/batches", h.ListBatches)
+	group.POST("/coupons/batches/:batch_id/revoke", h.RevokeBatch)
+	group.GET("/coupons/:id/grants", h.ListGrants)
+	group.POST("/coupons/grants/:grant_id/revoke", h.RevokeGrant)
+	group.GET("/orders", orderHandler.ListOrders)
+	group.GET("/orders/:id", orderHandler.GetOrderDetail)
+	group.POST("/orders/:id/refund", orderHandler.ProcessRefund)
+
+	send := func(method, path, raw, role string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/api/v1/admin/payment"+path, strings.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-Role", role)
+		r.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	request := func(method, path, raw string, status int) string {
+		t.Helper()
+		return send(method, path, raw, service.RoleAdmin, status)
+	}
+	makeUser := func(email string) *dbent.User {
+		t.Helper()
+		u, err := db.User.Create().SetEmail(email).SetPasswordHash("test").Save(ctx)
+		require.NoError(t, err)
+		return u
+	}
+	alice, bob := makeUser("alice@example.com"), makeUser("bob@example.com")
+	plan, err := db.SubscriptionPlan.Create().SetGroupID(1).SetName("Gold").SetPrice(100).Save(ctx)
+	require.NoError(t, err)
+	templateJSON := fmt.Sprintf(`{"code":"GOLD-10","name":"Gold deal","scope":"subscription","plan_ids":[%d],"discount_type":"fixed_amount","discount_value":10,"max_per_user":2}`, plan.ID)
+	send(http.MethodGet, "/coupons", "", "", http.StatusUnauthorized)
+	send(http.MethodPost, "/coupons", templateJSON, service.RoleUser, http.StatusForbidden)
+	request(http.MethodPost, "/coupons", `{"name":"bad","scope":"all","discount_type":"fixed_amount","discount_value":5,"currency":"ANY"}`, http.StatusBadRequest)
+	created := request(http.MethodPost, "/coupons", templateJSON, http.StatusCreated)
+	require.Contains(t, created, `"created_by":42`)
+	templateID := couponAdminResponseID(t, created, "id")
+	path := "/coupons/" + strconv.FormatInt(templateID, 10)
+	require.Contains(t, request(http.MethodGet, path, "", http.StatusOK), `"plan_names":["Gold"]`)
+	request(http.MethodGet, "/coupons/-1", "", http.StatusBadRequest)
+	request(http.MethodGet, "/coupons?scope=invalid", "", http.StatusBadRequest)
+	filtered := request(http.MethodGet, "/coupons?status=active&scope=subscription&keyword=goLD-10", "", http.StatusOK)
+	require.Contains(t, filtered, `"total":1`)
+	require.Contains(t, filtered, `"active_template_count":1`)
+	require.Contains(t, filtered, `"total_discount_by_currency":{}`)
+	require.Contains(t, request(http.MethodGet, "/coupons?keyword=%25", "", http.StatusOK), `"total":0`)
+	request(http.MethodPut, path, strings.Replace(templateJSON, "Gold deal", "Gold renamed", 1), http.StatusOK)
+	request(http.MethodPost, path+"/status", `{"status":"unknown"}`, http.StatusBadRequest)
+	require.Contains(t, request(http.MethodPost, path+"/status", `{"status":"disabled"}`, http.StatusOK), `"status":"disabled"`)
+	require.Contains(t, request(http.MethodGet, "/coupons?status=disabled", "", http.StatusOK), `"active_template_count":0`)
+	request(http.MethodPost, path+"/status", `{"status":"active"}`, http.StatusOK)
+
+	issue := fmt.Sprintf(`{"target_type":"specific_users","user_ids":[%d,%d],"identifiers":["ALICE@example.com","missing@example.com"],"grant_note":"Gift note","remark":"Internal remark"}`, alice.ID, bob.ID)
+	preview := request(http.MethodPost, path+"/issue/preview", issue, http.StatusOK)
+	require.Contains(t, preview, `"issued_count":2`)
+	require.Contains(t, preview, `"skipped_count":1`)
+	require.Contains(t, preview, "missing@example.com")
+	oversize := strings.Replace(issue, "Gift note", strings.Repeat("券", 201), 1)
+	request(http.MethodPost, path+"/issue", oversize, http.StatusBadRequest)
+	batchID := couponAdminResponseID(t, request(http.MethodPost, path+"/issue", issue, http.StatusOK), "batch_id")
+	require.Contains(t, request(http.MethodPut, path, strings.Replace(templateJSON, `"discount_value":10`, `"discount_value":11`, 1), http.StatusConflict), "COUPON_TEMPLATE_RULES_IMMUTABLE")
+	require.Contains(t, request(http.MethodGet, path+"/batches", "", http.StatusOK), `"remark":"Internal remark"`)
+	require.Contains(t, request(http.MethodGet, path+"/grants?batch_id=-1", "", http.StatusBadRequest), "Invalid batch_id")
+	grants := request(http.MethodGet, fmt.Sprintf("%s/grants?user_id=%d&user_email=ALICE@example.com&keyword=alice&batch_id=%d&status=available", path, alice.ID, batchID), "", http.StatusOK)
+	require.Contains(t, grants, `"notified_at":null`)
+	require.Contains(t, grants, `"grant_note":"Gift note"`)
+	require.Contains(t, grants, `"total":1`)
+	require.NotContains(t, grants, "bob@example.com")
+
+	aliceGrants, err := coupons.ListAvailableCheckoutCoupons(ctx, alice.ID)
+	require.NoError(t, err)
+	require.Len(t, aliceGrants, 1)
+	order := testutil.CreateCouponTestOrder(t, db, alice, "admin-coupon")
+	testutil.SeedConsumedOrderCoupon(t, db, order, aliceGrants[0].ID, templateID)
+	grants = request(http.MethodGet, path+"/grants?status=used", "", http.StatusOK)
+	require.Contains(t, grants, `"discount_amount":10`)
+	require.Contains(t, grants, `"used_order_id":`+strconv.FormatInt(order.ID, 10))
+	summary := request(http.MethodGet, "/coupons?keyword=does-not-exist", "", http.StatusOK)
+	require.Contains(t, summary, `"total":0`)
+	require.Contains(t, summary, `"used_count":1`)
+	require.Contains(t, summary, `"total_discount_by_currency":{"CNY":10}`)
+	batch := request(http.MethodPost, fmt.Sprintf("/coupons/batches/%d/revoke", batchID), `{"reason":"recall"}`, http.StatusOK)
+	require.Contains(t, batch, `"revoked_count":1`)
+	require.Contains(t, batch, `"revoked_by":42`)
+	request(http.MethodPost, fmt.Sprintf("/coupons/grants/%d/revoke", aliceGrants[0].ID), `{"reason":"used coupon"}`, http.StatusConflict)
+	request(http.MethodPost, path+"/issue", fmt.Sprintf(`{"target_type":"specific_users","user_ids":[%d]}`, bob.ID), http.StatusOK)
+	bobGrants, err := coupons.ListAvailableCheckoutCoupons(ctx, bob.ID)
+	require.NoError(t, err)
+	require.Len(t, bobGrants, 1)
+	require.Contains(t, request(http.MethodPost, fmt.Sprintf("/coupons/grants/%d/revoke", bobGrants[0].ID), `{"reason":"manual recall"}`, http.StatusOK), `"status":"revoked"`)
+
+	orderPath := fmt.Sprintf("/orders/%d", order.ID)
+	for _, endpoint := range []string{"/orders", orderPath} {
+		body := request(http.MethodGet, endpoint, "", http.StatusOK)
+		require.Contains(t, body, `"coupon":{`)
+		require.Contains(t, body, `"grant_note":"Gift note"`)
+		require.Contains(t, body, `"status":"consumed"`)
+	}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api.php" || r.URL.Query().Get("act") != "refund" || r.FormValue("money") != "90.00" {
+			t.Errorf("unexpected refund request %s with money %s", r.URL.String(), r.FormValue("money"))
+		}
+		_, _ = w.Write([]byte(`{"code":1}`))
+	}))
+	defer gateway.Close()
+	providerConfig, err := json.Marshal(map[string]string{"pid": "test", "pkey": "test", "apiBase": gateway.URL, "notifyUrl": gateway.URL, "returnUrl": gateway.URL})
+	require.NoError(t, err)
+	instance, err := db.PaymentProviderInstance.Create().SetProviderKey(payment.TypeEasyPay).SetName("Refund test").
+		SetConfig(string(providerConfig)).SetSupportedTypes(payment.TypeAlipay).SetEnabled(true).SetRefundEnabled(true).Save(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.PaymentOrder.UpdateOneID(order.ID).SetProviderInstanceID(strconv.FormatInt(instance.ID, 10)).Exec(ctx))
+	result := request(http.MethodPost, orderPath+"/refund", `{"return_coupon":true}`, http.StatusOK)
+	require.Contains(t, result, `"success":true`)
+	require.Contains(t, request(http.MethodGet, orderPath, "", http.StatusOK), `"status":"refunded_returned"`)
+}
+
+func couponAdminResponseID(t *testing.T, body, field string) int64 {
+	t.Helper()
+	var result struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &result))
+	var id int64
+	require.NoError(t, json.Unmarshal(result.Data[field], &id))
+	require.Positive(t, id)
+	return id
+}

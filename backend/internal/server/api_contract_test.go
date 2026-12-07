@@ -1694,6 +1694,7 @@ func TestPaymentInvoiceCheckoutAPIContract(t *testing.T) {
 		return result.Data
 	}
 	before := checkout()
+	require.JSONEq(t, "[]", string(before["available_coupons"]))
 	require.NotContains(t, before, "invoice")
 	require.JSONEq(t, `{"alipay":{"payment_type":"alipay","currency":"CNY","fee_rate":0,"daily_limit":10000,"single_min":2,"single_max":2000}}`, string(before["methods"]))
 

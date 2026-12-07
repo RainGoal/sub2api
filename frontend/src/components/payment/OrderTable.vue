@@ -24,6 +24,12 @@
             ({{ t('payment.orders.bonusIncluded', { amount: creditedAmountSymbol + (row.bonus_amount ?? 0).toFixed(2) }) }})
           </span>
         </div>
+        <slot name="coupon" :row="row">
+          <div v-if="row.coupon" class="mt-1 flex flex-wrap items-center gap-1.5">
+            <span class="badge badge-primary">{{ row.coupon.coupon_name }}</span>
+            <span class="text-xs font-medium text-emerald-700 dark:text-emerald-300">−{{ couponAmount(row.coupon.discount_amount, row.coupon.currency) }}</span>
+          </div>
+        </slot>
       </div>
     </template>
     <template #cell-payment_type="{ value }">
@@ -48,9 +54,9 @@ import type { PaymentOrder } from '@/types/payment'
 import type { Column } from '@/components/common/types'
 import DataTable from '@/components/common/DataTable.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
-import { currencySymbol } from '@/components/payment/currency'
+import { currencySymbol, formatPaymentAmount } from '@/components/payment/currency'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   orders: PaymentOrder[]
@@ -61,6 +67,7 @@ const props = defineProps<{
 function formatDate(dateStr: string) { return new Date(dateStr).toLocaleString() }
 
 const creditedAmountSymbol = currencySymbol('USD')
+const couponAmount = (amount: number, currency: string) => formatPaymentAmount(amount, currency, locale?.value)
 
 function paymentAmountSymbol(order: PaymentOrder): string {
   return currencySymbol(order.currency)

@@ -20,6 +20,14 @@
 
       <!-- Table -->
       <OrderTable :orders="orders" :loading="ordersLoading" show-user>
+        <template #coupon="{ row }">
+          <div v-if="row.coupon" class="mt-2 max-w-60 space-y-1 text-xs">
+            <span class="badge max-w-full whitespace-normal break-words" :class="row.coupon.status === 'consumed' ? 'badge-success' : 'badge-gray'">{{ row.coupon.coupon_name }}</span>
+            <p class="text-gray-500 dark:text-gray-400">{{ t('admin.coupons.orders.original', { amount: money(row.coupon.original_pay_base, row.coupon.currency) }) }}</p>
+            <p class="font-medium text-emerald-700 dark:text-emerald-300">{{ t('admin.coupons.orders.discount', { amount: money(row.coupon.discount_amount, row.coupon.currency) }) }}</p>
+            <p v-if="row.coupon.grant_note" class="line-clamp-2 whitespace-pre-wrap break-words text-gray-500 dark:text-gray-400" :title="row.coupon.grant_note">{{ row.coupon.grant_note }}</p>
+          </div>
+        </template>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button @click="showOrderDetail(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-600">
@@ -75,6 +83,20 @@
           <div v-if="selectedOrder.paid_at"><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.admin.paidAt') }}</p><p class="text-sm text-gray-700 dark:text-gray-300">{{ formatDateTime(selectedOrder.paid_at) }}</p></div>
           <div v-if="selectedOrder.refund_amount"><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.admin.refundAmount') }}</p><p class="text-sm font-medium text-red-600 dark:text-red-400">{{ creditedAmountSymbol }}{{ selectedOrder.refund_amount.toFixed(2) }}</p></div>
           <div v-if="selectedOrder.refund_reason" class="col-span-2"><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.admin.refundReason') }}</p><p class="text-sm text-gray-700 dark:text-gray-300">{{ selectedOrder.refund_reason }}</p></div>
+          <section v-if="selectedOrder.coupon" class="col-span-2 space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.coupons.orders.title') }}</h3>
+              <span class="badge" :class="selectedOrder.coupon.status === 'consumed' ? 'badge-success' : 'badge-gray'">{{ selectedOrder.coupon.coupon_name }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t(`admin.coupons.orders.status.${selectedOrder.coupon.status}`) }}</span>
+            </div>
+            <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+              <span class="text-gray-600 dark:text-gray-300">{{ t('admin.coupons.orders.original', { amount: money(selectedOrder.coupon.original_pay_base, selectedOrder.coupon.currency) }) }}</span>
+              <span class="font-medium text-emerald-700 dark:text-emerald-300">{{ t('admin.coupons.orders.discount', { amount: money(selectedOrder.coupon.discount_amount, selectedOrder.coupon.currency) }) }}</span>
+            </div>
+            <p v-if="selectedOrder.coupon.grant_note" class="whitespace-pre-wrap break-words text-sm text-gray-600 dark:text-gray-300">
+              <span class="mr-1 font-medium">{{ t('admin.coupons.orders.grantNote') }}</span>{{ selectedOrder.coupon.grant_note }}
+            </p>
+          </section>
           <!-- Refund request info -->
           <div v-if="selectedOrder.refund_requested_at" class="col-span-2 border-t border-gray-200 pt-3 dark:border-dark-600">
             <p class="mb-2 text-xs font-medium text-purple-600 dark:text-purple-400">{{ t('payment.admin.refundRequestInfo') }}</p>
@@ -120,7 +142,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { adminPaymentAPI } from '@/api/admin/payment'
+import { adminPaymentAPI, type AdminOrderAuditLog, type AdminRefundRequest } from '@/api/admin/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import type { PaymentOrder } from '@/types/payment'
@@ -132,19 +154,12 @@ import Icon from '@/components/icons/Icon.vue'
 import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
-import { currencySymbol } from '@/components/payment/currency'
+import { currencySymbol, formatPaymentAmount } from '@/components/payment/currency'
 import InvoiceRefundBlockedDialog from '@/components/admin/invoices/InvoiceRefundBlockedDialog.vue'
 import { parseInvoiceRefundBlock, type InvoiceRefundBlock } from '@/components/admin/invoices/invoiceErrors'
 
-interface AuditLog {
-  id: number
-  action: string
-  detail: string | null
-  operator: string | null
-  created_at: string
-}
-
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const money = (amount: number, currency: string) => formatPaymentAmount(amount, currency, locale?.value)
 const appStore = useAppStore()
 
 const ordersLoading = ref(false)
@@ -159,7 +174,8 @@ const refundSubmitting = ref(false)
 const refundRequireForce = ref(false)
 const refundWarning = ref('')
 const refundQueryingIds = ref(new Set<number>())
-const orderAuditLogs = ref<AuditLog[]>([])
+const orderAuditLogs = ref<AdminOrderAuditLog[]>([])
+let detailRequest = 0
 const invoiceRefundBlock = ref<InvoiceRefundBlock | null>(null)
 const creditedAmountSymbol = currencySymbol('USD')
 
@@ -220,14 +236,15 @@ const orderTypeFilterOptions = computed(() => [
 ])
 
 async function showOrderDetail(order: PaymentOrder) {
+  const requestId = ++detailRequest
   selectedOrder.value = order
   orderAuditLogs.value = []
   showDetailDialog.value = true
   try {
-    const res = await adminPaymentAPI.getOrder(order.id)
-    const data = res.data as unknown as Record<string, unknown>
-    if (data.order) selectedOrder.value = data.order as PaymentOrder
-    orderAuditLogs.value = ((data.auditLogs || data.audit_logs || []) as unknown) as AuditLog[]
+    const { data } = await adminPaymentAPI.getOrder(order.id)
+    if (requestId !== detailRequest || !showDetailDialog.value || selectedOrder.value?.id !== order.id) return
+    if (data.order) selectedOrder.value = data.order
+    orderAuditLogs.value = data.auditLogs ?? data.audit_logs ?? []
   } catch (_err: unknown) { /* keep cached order data */ }
 }
 
@@ -258,11 +275,11 @@ function isRefundPendingWarning(warning: string | undefined): boolean {
   return /pending|处理中|待/.test(String(warning || '').toLowerCase())
 }
 
-async function handleRefund(data: { amount: number; reason: string; deduct_balance: boolean; force: boolean }) {
-  if (!selectedOrder.value) return
+async function handleRefund(data: AdminRefundRequest) {
+  if (!selectedOrder.value || refundSubmitting.value) return
   refundSubmitting.value = true
   try {
-    const res = await adminPaymentAPI.refundOrder(selectedOrder.value.id, { amount: data.amount, reason: data.reason, deduct_balance: data.deduct_balance, force: data.force })
+    const res = await adminPaymentAPI.refundOrder(selectedOrder.value.id, data)
     if (res.data.success) {
       appStore.showSuccess(t('payment.admin.refundSuccess'))
       closeRefundDialog()

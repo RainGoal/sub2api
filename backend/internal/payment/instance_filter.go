@@ -14,7 +14,21 @@ import (
 // Allow-listed selections never fall back to over-limit instances.
 var ErrNoInstanceWithinLimits = errors.New("no allow-listed payment instance within limits")
 
+// ErrAmountBelowInstanceMinimum is returned when the amount is below every candidate's single-payment minimum.
+var ErrAmountBelowInstanceMinimum = errors.New("payment amount below instance minimum")
+
 const instanceFilterContextKey contextKey = "payment.instance_filter"
+const strictInstanceLimitsContextKey contextKey = "payment.strict_instance_limits"
+
+// ContextWithStrictInstanceLimits enforces channel limits without changing which instances can route the method.
+func ContextWithStrictInstanceLimits(ctx context.Context) context.Context {
+	return context.WithValue(ctx, strictInstanceLimitsContextKey, true)
+}
+
+// HasStrictInstanceLimits reports whether selection must reject over-limit instances.
+func HasStrictInstanceLimits(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(strictInstanceLimitsContextKey) == true
+}
 
 type instanceFilter struct {
 	allowed  map[string]struct{}

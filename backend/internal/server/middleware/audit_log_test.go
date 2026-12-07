@@ -80,6 +80,36 @@ func TestInvoiceAuditRetainsActionsWithoutPrivateBodies(t *testing.T) {
 	require.Equal(t, "admin.invoices.applications.download", repository.logs[3].Action)
 }
 
+func TestCouponAuditOmitsGrantContentAndRecipientSearch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repository := &auditCaptureRepository{}
+	auditService := service.NewAuditLogService(repository, nil)
+	auditService.Start()
+	defer auditService.Stop()
+
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAuditLogMiddleware(auditService)))
+	router.POST("/api/v1/admin/payment/coupons/:id/issue", func(c *gin.Context) {
+		var body map[string]string
+		require.NoError(t, c.ShouldBindJSON(&body))
+		require.Equal(t, "private gift", body["grant_note"])
+		c.Status(http.StatusOK)
+	})
+	router.GET("/api/v1/admin/payment/coupons/:id/grants", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/payment/coupons/1/issue", strings.NewReader(`{"grant_note":"private gift","remark":"internal note"}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(httptest.NewRecorder(), req)
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/admin/payment/coupons/1/grants?user_email=user%40example.com&keyword=private", nil))
+	auditService.Stop()
+
+	require.Len(t, repository.logs, 2)
+	require.Equal(t, "<coupon body omitted>", repository.logs[0].RequestBody)
+	require.Equal(t, "admin.payment.coupons.grants.list", repository.logs[1].Action)
+	require.NotContains(t, repository.logs[1].Extra, "query")
+}
+
 func TestDeviceBanMutationsRecordStableActionsAndSafeDetails(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repository := &auditCaptureRepository{}

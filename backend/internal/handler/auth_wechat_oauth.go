@@ -87,11 +87,13 @@ type wechatOAuthUserInfoResponse struct {
 }
 
 type wechatPaymentOAuthContext struct {
-	PaymentType string `json:"payment_type"`
-	Amount      string `json:"amount,omitempty"`
-	OrderType   string `json:"order_type,omitempty"`
-	InvoiceType string `json:"invoice_type,omitempty"`
-	PlanID      int64  `json:"plan_id,omitempty"`
+	PaymentType  string `json:"payment_type"`
+	Amount       string `json:"amount,omitempty"`
+	OrderType    string `json:"order_type,omitempty"`
+	InvoiceType  string `json:"invoice_type,omitempty"`
+	PlanID       int64  `json:"plan_id,omitempty"`
+	UserCouponID int64  `json:"user_coupon_id,omitempty"`
+	CouponMode   string `json:"coupon_mode,omitempty"`
 }
 
 // WeChatOAuthStart starts the WeChat OAuth login flow and stores the short-lived
@@ -359,11 +361,13 @@ func (h *AuthHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 		redirectTo = wechatPaymentOAuthDefaultTo
 	}
 	rawContext, err := encodeWeChatPaymentOAuthContext(wechatPaymentOAuthContext{
-		PaymentType: paymentType,
-		Amount:      strings.TrimSpace(c.Query("amount")),
-		OrderType:   strings.TrimSpace(c.Query("order_type")),
-		InvoiceType: strings.TrimSpace(c.Query("invoice_type")),
-		PlanID:      parseWeChatPaymentPlanID(c.Query("plan_id")),
+		PaymentType:  paymentType,
+		Amount:       strings.TrimSpace(c.Query("amount")),
+		OrderType:    strings.TrimSpace(c.Query("order_type")),
+		InvoiceType:  strings.TrimSpace(c.Query("invoice_type")),
+		PlanID:       parseWeChatPaymentPlanID(c.Query("plan_id")),
+		UserCouponID: parseWeChatPaymentPlanID(c.Query("user_coupon_id")),
+		CouponMode:   strings.TrimSpace(c.Query("coupon_mode")),
 	})
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_CONTEXT_ENCODE_FAILED", "failed to encode oauth context").WithCause(err))
@@ -460,14 +464,16 @@ func (h *AuthHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	}
 
 	resumeToken, err := h.wechatPaymentResumeService().CreateWeChatPaymentResumeToken(service.WeChatPaymentResumeClaims{
-		OpenID:      openid,
-		PaymentType: paymentContext.PaymentType,
-		Amount:      paymentContext.Amount,
-		OrderType:   paymentContext.OrderType,
-		InvoiceType: paymentContext.InvoiceType,
-		PlanID:      paymentContext.PlanID,
-		RedirectTo:  redirectTo,
-		Scope:       scope,
+		OpenID:       openid,
+		PaymentType:  paymentContext.PaymentType,
+		Amount:       paymentContext.Amount,
+		OrderType:    paymentContext.OrderType,
+		InvoiceType:  paymentContext.InvoiceType,
+		PlanID:       paymentContext.PlanID,
+		UserCouponID: paymentContext.UserCouponID,
+		CouponMode:   paymentContext.CouponMode,
+		RedirectTo:   redirectTo,
+		Scope:        scope,
 	})
 	if err != nil {
 		redirectOAuthError(c, frontendCallback, "invalid_context", "failed to encode payment resume context", "")

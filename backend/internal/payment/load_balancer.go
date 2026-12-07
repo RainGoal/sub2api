@@ -100,8 +100,8 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	// Step 2: batch-fetch daily usage for all candidates.
 	candidates, err := lb.attachDailyUsage(ctx, instances)
 	if err != nil {
-		if HasAllowedInstanceFilter(ctx) {
-			return nil, fmt.Errorf("query invoice payment channel daily usage: %w", err)
+		if HasAllowedInstanceFilter(ctx) || HasStrictInstanceLimits(ctx) {
+			return nil, fmt.Errorf("query payment channel daily usage: %w", err)
 		}
 		slog.Warn("batch daily usage query failed, treating all as zero", "error", err)
 	}
@@ -109,7 +109,10 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	// Step 3: filter by limits.
 	available := filterByLimits(candidates, paymentType, orderAmount)
 	if len(available) == 0 {
-		if HasAllowedInstanceFilter(ctx) {
+		if HasStrictInstanceLimits(ctx) && belowAllInstanceMinimums(candidates, paymentType, orderAmount) {
+			return nil, ErrAmountBelowInstanceMinimum
+		}
+		if HasAllowedInstanceFilter(ctx) || HasStrictInstanceLimits(ctx) {
 			return nil, ErrNoInstanceWithinLimits
 		}
 		slog.Warn("all instances exceeded limits, using full candidate list",
@@ -121,6 +124,15 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	// Step 4: pick by strategy.
 	selected := lb.pickByStrategy(available, strategy)
 	return lb.buildSelection(selected.inst)
+}
+
+func belowAllInstanceMinimums(candidates []instanceCandidate, paymentType PaymentType, amount float64) bool {
+	for _, candidate := range candidates {
+		if minimum := getInstanceChannelLimits(candidate.inst, paymentType).SingleMin; minimum <= 0 || amount >= minimum {
+			return false
+		}
+	}
+	return len(candidates) > 0
 }
 
 // queryEnabledInstances returns enabled instances that support paymentType.

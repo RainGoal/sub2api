@@ -31,6 +31,7 @@ func RegisterUserRoutes(
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	registerSalesUserRoutes(authenticated, h)
 	registerUserInvoiceRoutes(authenticated, h.PaymentInvoice)
+	registerUserPaymentCouponRoutes(authenticated, h.PaymentCoupon)
 	registerClaudePoolUserRoutes(authenticated, h.ClaudePool, panelRateLimiter)
 	registerUserActiveConnectionRoutes(authenticated, activeConnectionService)
 	if h.Studio != nil {

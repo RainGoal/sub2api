@@ -478,6 +478,7 @@ func (s *PaymentService) QueryAndFinalizeRefund(ctx context.Context, oid int64) 
 		return nil, fmt.Errorf("query refund: %w", err)
 	}
 	plan := s.refundFinalizePlan(o)
+	plan.ReturnCoupon = pendingDetail.ReturnCoupon
 	switch {
 	case pendingDetail.DeductionHeld:
 		pendingDetail.applyTo(plan)
@@ -709,6 +710,7 @@ type refundPendingAuditDetail struct {
 	RefundAmount        float64 `json:"refundAmount"`
 	Reason              string  `json:"reason"`
 	Force               bool    `json:"force"`
+	ReturnCoupon        bool    `json:"returnCoupon,omitempty"`
 	DeductionRollbackOK bool    `json:"deductionRollbackOK,omitempty"`
 	DeductionHeld       bool    `json:"deductionHeld,omitempty"`
 	DeductionType       string  `json:"deductionType,omitempty"`
@@ -778,20 +780,22 @@ func (s *PaymentService) handleGwFail(ctx context.Context, p *RefundPlan, gErr e
 }
 
 func (s *PaymentService) markRefundOk(ctx context.Context, p *RefundPlan) (*RefundResult, error) {
-	fs := OrderStatusRefunded
-	if p.RefundAmount < p.Order.Amount {
-		fs = OrderStatusPartiallyRefunded
+	var err error
+	if s.couponService != nil {
+		err = s.couponService.inTx(ctx, func(tx *dbent.Tx) error {
+			return s.updateRefundedOrder(ctx, tx.Client(), p)
+		})
+	} else {
+		err = s.updateRefundedOrder(ctx, s.entClient, p)
 	}
-	now := time.Now()
-	_, err := s.entClient.PaymentOrder.UpdateOneID(p.OrderID).SetStatus(fs).SetRefundAmount(p.RefundAmount).SetRefundReason(p.Reason).SetRefundAt(now).SetForceRefund(p.Force).Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mark refund: %w", err)
+		return nil, err
 	}
 	s.writeAuditLog(ctx, p.OrderID, "REFUND_SUCCESS", "admin", map[string]any{"refundAmount": p.RefundAmount, "reason": p.Reason, "balanceDeducted": p.BalanceToDeduct, "force": p.Force})
 	return &RefundResult{Success: true, BalanceDeducted: p.BalanceToDeduct, SubDaysDeducted: p.SubDaysToDeduct}, nil
 }
 
-func (s *PaymentService) markRefundOkTx(ctx context.Context, client *dbent.Client, p *RefundPlan) (*RefundResult, error) {
+func (s *PaymentService) updateRefundedOrder(ctx context.Context, client *dbent.Client, p *RefundPlan) error {
 	fs := OrderStatusRefunded
 	if p.RefundAmount < p.Order.Amount {
 		fs = OrderStatusPartiallyRefunded
@@ -799,7 +803,19 @@ func (s *PaymentService) markRefundOkTx(ctx context.Context, client *dbent.Clien
 	now := time.Now()
 	_, err := client.PaymentOrder.UpdateOneID(p.OrderID).SetStatus(fs).SetRefundAmount(p.RefundAmount).SetRefundReason(p.Reason).SetRefundAt(now).SetForceRefund(p.Force).Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mark refund: %w", err)
+		return fmt.Errorf("mark refund: %w", err)
+	}
+	if s.couponService != nil {
+		if err := handleCouponOnRefund(ctx, client, p.OrderID, p.ReturnCoupon); err != nil {
+			return fmt.Errorf("finalize payment coupon refund: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *PaymentService) markRefundOkTx(ctx context.Context, client *dbent.Client, p *RefundPlan) (*RefundResult, error) {
+	if err := s.updateRefundedOrder(ctx, client, p); err != nil {
+		return nil, err
 	}
 	detail, err := json.Marshal(map[string]any{"refundAmount": p.RefundAmount, "reason": p.Reason, "balanceDeducted": p.BalanceToDeduct, "force": p.Force})
 	if err != nil {
@@ -825,6 +841,7 @@ func (s *PaymentService) markRefundPending(ctx context.Context, p *RefundPlan, r
 		RefundAmount:    p.RefundAmount,
 		Reason:          p.Reason,
 		Force:           p.Force,
+		ReturnCoupon:    p.ReturnCoupon,
 		DeductionHeld:   true,
 		DeductionType:   p.DeductionType,
 		BalanceDeducted: p.BalanceToDeduct,
