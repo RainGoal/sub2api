@@ -1,6 +1,6 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, reactive } from 'vue'
+import { defineComponent, h, nextTick, reactive } from 'vue'
 import GroupBadgesField from '../GroupBadgesField.vue'
 import GroupDisplayBadge from '../GroupDisplayBadge.vue'
 import { validGroupBadges } from '../groupBadges'
@@ -10,13 +10,16 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 enableAutoUnmount(afterEach)
 
 function mountField(badges: GroupBadge[] = []) {
-  const state = reactive({ badges })
+  const state = reactive({ badges, disabled: false })
   const host = defineComponent({ setup: () => () => h(GroupBadgesField, {
     modelValue: state.badges,
+    disabled: state.disabled,
     'onUpdate:modelValue': (value: GroupBadge[]) => { state.badges = value }
   }) })
-  return { wrapper: mount(host), state }
+  return { wrapper: mount(host, { attachTo: document.body }), state }
 }
+
+const badgeIconPopover = '[data-badge-icon-popover]'
 
 describe('GroupBadgesField', () => {
   beforeEach(() => {
@@ -79,6 +82,116 @@ describe('GroupBadgesField', () => {
     await wrapper.get('[data-badge-row="0"] [data-badge-remove]').trigger('click')
     await wrapper.get('[data-badge-row="0"] [data-badge-remove]').trigger('click')
     expect(state.badges).toEqual([])
+  })
+
+  it('selects and clears an icon for one badge independently of other rows', async () => {
+    const original: GroupBadge[] = [
+      { text: 'Stable', tone: 'ok' },
+      { text: 'Featured', text_en: 'Featured in English', tone: 'accent' },
+    ]
+    const { wrapper, state } = mountField(original)
+    const body = new DOMWrapper(document.body)
+    const firstTrigger = wrapper.get('[data-badge-icon-trigger="0"]')
+    const secondTrigger = wrapper.get('[data-badge-icon-trigger="1"]')
+
+    await secondTrigger.trigger('click')
+    expect(wrapper.find(badgeIconPopover).exists()).toBe(false)
+    expect(body.findAll(badgeIconPopover)).toHaveLength(1)
+    expect(secondTrigger.attributes('aria-expanded')).toBe('true')
+    const rocket = body.get('[data-badge-icon="🚀"]')
+    await rocket.trigger('pointerdown')
+    expect(body.find(badgeIconPopover).exists()).toBe(true)
+    await rocket.trigger('click')
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
+    expect(secondTrigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(secondTrigger.element)
+    expect(state.badges[1]).toEqual({ ...original[1], text: '🚀 Featured' })
+    expect(state.badges[0]).toEqual(original[0])
+    expect(original[1].text).toBe('Featured')
+    expect(wrapper.findAllComponents(GroupDisplayBadge)[1].text()).toContain('🚀 Featured')
+
+    await firstTrigger.trigger('click')
+    await body.get('[data-badge-icon="🛡️"]').trigger('click')
+    await secondTrigger.trigger('click')
+    expect(body.get('[data-badge-icon="🚀"]').attributes('aria-pressed')).toBe('true')
+    await body.get('[data-badge-icon-clear]').trigger('click')
+    expect(state.badges.map(badge => badge.text)).toEqual(['🛡️ Stable', 'Featured'])
+    expect(state.badges[1]).toEqual(original[1])
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
+  })
+
+  it('replaces a selected prefix while preserving the rest of the badge', async () => {
+    const original: GroupBadge = {
+      text: '🛡️ 稳定',
+      text_en: 'Stable',
+      tone: 'ok',
+      is_new: true,
+      expires_at: '2026-12-09T08:00:00.000Z',
+    }
+    const { wrapper, state } = mountField([original])
+    const body = new DOMWrapper(document.body)
+    await wrapper.get('[data-badge-icon-trigger="0"]').trigger('click')
+
+    const selected = body.get('[data-badge-icon="🛡️"]')
+    expect(selected.attributes('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(selected.element)
+    await body.get('[data-badge-icon="🔥"]').trigger('click')
+
+    expect(state.badges[0]).toEqual({ ...original, text: '🔥 稳定' })
+    expect(wrapper.getComponent(GroupDisplayBadge).text()).toContain('🔥 稳定')
+  })
+
+  it.each([
+    { label: '', expected: '🚀' },
+    { label: '12345678🛡️😀', expected: '🚀 12345678🛡️' },
+    { label: '123456789🛡️', expected: '🚀 123456789' },
+  ])('keeps the icon and whole graphemes within the text limit for "$label"', async ({ label, expected }) => {
+    const { wrapper, state } = mountField([{ text: label, tone: 'accent' }])
+    const body = new DOMWrapper(document.body)
+    await wrapper.get('[data-badge-icon-trigger="0"]').trigger('click')
+    await body.get('[data-badge-icon="🚀"]').trigger('click')
+
+    expect(state.badges[0].text).toBe(expected)
+    expect(validGroupBadges(state.badges)).toBe(true)
+  })
+
+  it('keeps one picker open and closes it on Escape or an outside press', async () => {
+    const { wrapper, state } = mountField([
+      { text: 'Stable', tone: 'ok' },
+      { text: 'Featured', tone: 'accent' },
+    ])
+    const body = new DOMWrapper(document.body)
+    const firstTrigger = wrapper.get('[data-badge-icon-trigger="0"]')
+    const secondTrigger = wrapper.get('[data-badge-icon-trigger="1"]')
+
+    await firstTrigger.trigger('click')
+    await secondTrigger.trigger('click')
+    expect(body.findAll(badgeIconPopover)).toHaveLength(1)
+    const firstOption = body.get('[data-badge-icon="✨"]')
+    expect(document.activeElement).toBe(firstOption.element)
+    await firstOption.trigger('keydown', { key: 'Escape' })
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
+    expect(document.activeElement).toBe(secondTrigger.element)
+
+    await secondTrigger.trigger('click')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
+    expect(state.badges.map(badge => badge.text)).toEqual(['Stable', 'Featured'])
+  })
+
+  it('closes an open picker when the field is disabled', async () => {
+    const { wrapper, state } = mountField([{ text: 'Stable', tone: 'ok' }])
+    const body = new DOMWrapper(document.body)
+    const trigger = wrapper.get('[data-badge-icon-trigger="0"]')
+    await trigger.trigger('click')
+    expect(body.find(badgeIconPopover).exists()).toBe(true)
+
+    state.disabled = true
+    await nextTick()
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
+    await trigger.trigger('click')
+    expect(body.find(badgeIconPopover).exists()).toBe(false)
   })
 
   it('blocks client-side drafts that would fail the server contract', () => {

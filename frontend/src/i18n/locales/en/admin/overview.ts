@@ -1,3 +1,5 @@
+import groupBadgePresets from './groupBadgePresets'
+
 export default {
     // Dashboard
     dashboard: {
@@ -982,15 +984,22 @@ export default {
       },
       badges: {
         title: 'Display badges (up to 3)',
-        text: 'Chinese text (up to 12 characters)',
-        textEn: 'English text (optional, up to 20 characters)',
+        text: 'Chinese text',
+        textEn: 'English text (optional)',
         tone: 'Color',
         preview: 'Preview',
+        previewPlaceholder: 'Enter text to preview',
+        position: 'Badge {number}',
+        count: '{count} / {max}',
+        chooseIcon: 'Choose icon',
+        iconOption: 'Icon {icon}',
+        clearIcon: 'Clear icon',
         isNew: 'New arrival',
         expiry: 'Validity',
         forever: 'Permanent',
         days: '{days} days',
         customDate: 'Custom date',
+        expiresAt: 'Expires at',
         custom: 'Custom',
         expired: 'Expired',
         moveUp: 'Move badge up',
@@ -998,7 +1007,7 @@ export default {
         remove: 'Remove badge',
         empty: 'Optional: add a preset or custom badge. Expired badges are hidden from users.',
         invalid: 'Use up to 3 badges with 1–12 Chinese characters, up to 20 English characters, and a valid color and expiry.',
-        presets: { new: 'New (7 days)', featured: 'Featured', promo: 'Promo', stable: 'Stable', official: 'Official' },
+        presets: { ...groupBadgePresets, new: 'New (7 days)' },
         tones: { accent: 'Accent', ok: 'Stable', info: 'Info', warn: 'Warning', neutral: 'Neutral' }
       },
       i18nField: {
