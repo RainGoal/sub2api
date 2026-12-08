@@ -821,6 +821,17 @@ func TestShouldStopOpenAIOAuth429Failover_AfterBoundedFullWindows(t *testing.T) 
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(account, http.StatusTooManyRequests, 0, &state))
 }
 
+func TestShouldStopOpenAIOAuth429FailoverForRequestUsesMonitorSwitchBudget(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	var state OpenAIOAuth429FailoverState
+	require.True(t, svc.ShouldStopOpenAIOAuth429FailoverForRequest(context.Background(), account, http.StatusTooManyRequests, 3, &state))
+	ctx := WithChannelMonitorProbe(context.Background())
+	for switches := 3; switches <= ChannelMonitorProbeMaxAccountSwitchesMax; switches++ {
+		require.False(t, svc.ShouldStopOpenAIOAuth429FailoverForRequest(ctx, account, http.StatusTooManyRequests, switches, &state))
+	}
+}
+
 func TestShouldStopOpenAIOAuth429Failover_TracksOneGrokFollowupAttempt(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	account := &Account{ID: 44, Platform: PlatformGrok, Type: AccountTypeOAuth}

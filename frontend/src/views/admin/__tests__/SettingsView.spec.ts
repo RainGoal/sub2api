@@ -231,6 +231,9 @@ vi.mock("vue-i18n", async () => {
     "admin.settings.upstreamBillingProbe.intervalHint": "范围 5–1440 分钟。",
     "admin.settings.upstreamBillingProbe.saved": "上游倍率自动探测设置已保存",
     "admin.settings.upstreamBillingProbe.saveFailed": "保存上游倍率自动探测设置失败",
+    "admin.settings.features.channelMonitor.probeWait": "预计单次模型探测最长等待 {seconds} 秒",
+    "admin.settings.features.channelMonitor.probeRangeError": "{field} 必须为 {min}–{max} 之间的整数。",
+    "admin.settings.features.channelMonitor.probeMaxAccountSwitches": "允许切换账号次数",
     "admin.settings.openaiFastPolicy.summaryTargetModels": "目标模型",
     "admin.settings.openaiFastPolicy.summaryAllModels": "全部模型",
     "admin.settings.openaiFastPolicy.summaryOtherModels": "其他模型",
@@ -634,7 +637,7 @@ describe("admin SettingsView email domain quota copy", () => {
   });
 });
 
-describe("admin SettingsView payment visible method controls", () => {
+describe("admin SettingsView controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
@@ -726,6 +729,75 @@ describe("admin SettingsView payment visible method controls", () => {
     });
     fetchPublicSettings.mockResolvedValue(undefined);
     adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it("uses V1 probe defaults and updates the estimate for zero switches and capped budgets", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-features").trigger("click");
+    const timeout = wrapper.get<HTMLInputElement>("#channel_monitor_probe_attempt_timeout_seconds");
+    const switches = wrapper.get<HTMLInputElement>("#channel_monitor_probe_max_account_switches");
+    const degraded = wrapper.get<HTMLInputElement>("#channel_monitor_degraded_threshold_seconds");
+
+    expect([timeout.element.value, switches.element.value, degraded.element.value]).toEqual(["10", "2", "12"]);
+    expect(wrapper.text()).toContain("预计单次模型探测最长等待 50 秒");
+    await switches.setValue("0");
+    expect(wrapper.text()).toContain("预计单次模型探测最长等待 30 秒");
+    await timeout.setValue("30");
+    await switches.setValue("10");
+    expect(wrapper.text()).toContain("预计单次模型探测最长等待 135 秒");
+  });
+
+  it("loads and saves V1 policy, preserving zero switches and applying the saved response", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      payment_visible_method_wxpay_source: "wxpay_direct",
+      channel_monitor_mode: "v1",
+      channel_monitor_probe_attempt_timeout_seconds: 13,
+      channel_monitor_probe_max_account_switches: 0,
+      channel_monitor_degraded_threshold_seconds: 17,
+    });
+    updateSettings.mockImplementationOnce(async (payload) => ({
+      ...baseSettingsResponse,
+      ...payload,
+      channel_monitor_degraded_threshold_seconds: 21,
+    }));
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-features").trigger("click");
+    const timeout = wrapper.get<HTMLInputElement>("#channel_monitor_probe_attempt_timeout_seconds");
+    const switches = wrapper.get<HTMLInputElement>("#channel_monitor_probe_max_account_switches");
+    const degraded = wrapper.get<HTMLInputElement>("#channel_monitor_degraded_threshold_seconds");
+    expect([timeout.element.value, switches.element.value, degraded.element.value]).toEqual(["13", "0", "17"]);
+    await timeout.setValue("20");
+    await degraded.setValue("22");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      channel_monitor_probe_attempt_timeout_seconds: 20,
+      channel_monitor_probe_max_account_switches: 0,
+      channel_monitor_degraded_threshold_seconds: 22,
+    }));
+    expect(degraded.element.value).toBe("21");
+  });
+
+  it("rejects a fractional V1 switch count and hides the probe controls in V2", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-features").trigger("click");
+    await wrapper.get("#channel_monitor_probe_max_account_switches").setValue("2.5");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith("允许切换账号次数 必须为 0–10 之间的整数。");
+    const modeV2 = wrapper.findAll("button").find((button) =>
+      button.text() === "admin.settings.features.channelMonitor.modeV2",
+    );
+    expect(modeV2).toBeDefined();
+    await modeV2?.trigger("click");
+    expect(wrapper.find("#channel_monitor_probe_max_account_switches").exists()).toBe(false);
   });
 
   it("normalizes legacy community settings and saves a complete empty object", async () => {

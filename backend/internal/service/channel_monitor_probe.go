@@ -19,11 +19,22 @@ const (
 	ChannelMonitorProbeHeaderName     = "X-Sub2API-Monitor-Probe"
 	channelMonitorProbeVersion        = "v1"
 	channelMonitorTraceProbeVersion   = "v2"
+	channelMonitorPolicyProbeVersion  = "v3"
+	channelMonitorProbeHeaderMaxLen   = 160
 	channelMonitorProbeMaxAge         = 2 * time.Minute
-	channelMonitorProbeAttemptTimeout = 10 * time.Second
+	channelMonitorProbeAttemptTimeout = ChannelMonitorProbeAttemptTimeoutDefaultSeconds * time.Second
 )
 
 type channelMonitorProbeContextKey struct{}
+
+type MonitorProbePolicy struct {
+	AttemptTimeout     time.Duration
+	MaxAccountSwitches int
+}
+
+func defaultMonitorProbePolicy() MonitorProbePolicy {
+	return MonitorProbePolicy{AttemptTimeout: channelMonitorProbeAttemptTimeout, MaxAccountSwitches: ChannelMonitorProbeMaxAccountSwitchesDefault}
+}
 
 // BuildChannelMonitorProbeHeader creates a short-lived marker bound to the API key.
 // The marker does not grant API-key access; it only identifies an authenticated
@@ -51,32 +62,62 @@ func BuildChannelMonitorProbeHeaderWithID(apiKey string, now time.Time, probeID 
 	return signChannelMonitorProbe(apiKey, channelMonitorTraceProbeVersion+"."+timestamp+"."+probeID)
 }
 
+func SignChannelMonitorProbeV3(apiKey, probeID string, now time.Time, policy MonitorProbePolicy) string {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" || !validChannelMonitorProbeID(probeID) {
+		return ""
+	}
+	attemptSeconds := min(max(int(policy.AttemptTimeout/time.Second), ChannelMonitorProbeAttemptTimeoutMinSeconds), ChannelMonitorProbeAttemptTimeoutMaxSeconds)
+	switches := min(max(policy.MaxAccountSwitches, 0), ChannelMonitorProbeMaxAccountSwitchesMax)
+	payload := strings.Join([]string{channelMonitorPolicyProbeVersion, strconv.FormatInt(now.Unix(), 10),
+		probeID, strconv.Itoa(attemptSeconds), strconv.Itoa(switches)}, ".")
+	return signChannelMonitorProbe(apiKey, payload)
+}
+
 // ParseChannelMonitorProbeHeader returns an empty ID for authenticated legacy probes.
 func ParseChannelMonitorProbeHeader(value, apiKey string, now time.Time) (string, bool) {
+	probeID, _, valid := parseChannelMonitorProbeHeader(value, apiKey, now)
+	return probeID, valid
+}
+
+func parseChannelMonitorProbeHeader(value, apiKey string, now time.Time) (string, MonitorProbePolicy, bool) {
 	value, apiKey = strings.TrimSpace(value), strings.TrimSpace(apiKey)
-	if value == "" || apiKey == "" || len(value) > 128 {
-		return "", false
+	if value == "" || apiKey == "" || len(value) > channelMonitorProbeHeaderMaxLen {
+		return "", MonitorProbePolicy{}, false
 	}
 	parts := strings.Split(value, ".")
+	policy := defaultMonitorProbePolicy()
 	var probeID string
 	switch {
 	case len(parts) == 3 && parts[0] == channelMonitorProbeVersion:
 	case len(parts) == 4 && parts[0] == channelMonitorTraceProbeVersion && validChannelMonitorProbeID(parts[2]):
 		probeID = parts[2]
+	case len(parts) == 6 && parts[0] == channelMonitorPolicyProbeVersion && validChannelMonitorProbeID(parts[2]):
+		probeID = parts[2]
 	default:
-		return "", false
+		return "", MonitorProbePolicy{}, false
 	}
 	timestamp, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || now.Sub(time.Unix(timestamp, 0)) > channelMonitorProbeMaxAge ||
 		time.Unix(timestamp, 0).Sub(now) > channelMonitorProbeMaxAge {
-		return "", false
+		return "", MonitorProbePolicy{}, false
 	}
 	last := strings.LastIndexByte(value, '.')
 	actual, err := hex.DecodeString(value[last+1:])
 	if err != nil || !hmac.Equal(actual, channelMonitorProbeSignature(apiKey, value[:last])) {
-		return "", false
+		return "", MonitorProbePolicy{}, false
 	}
-	return probeID, true
+	if parts[0] == channelMonitorPolicyProbeVersion {
+		attemptSeconds, attemptErr := strconv.ParseInt(parts[3], 10, 32)
+		switches, switchesErr := strconv.ParseInt(parts[4], 10, 32)
+		if attemptErr != nil || switchesErr != nil || strconv.FormatInt(attemptSeconds, 10) != parts[3] ||
+			strconv.FormatInt(switches, 10) != parts[4] {
+			return "", MonitorProbePolicy{}, false
+		}
+		policy.AttemptTimeout = time.Duration(min(max(int(attemptSeconds), ChannelMonitorProbeAttemptTimeoutMinSeconds), ChannelMonitorProbeAttemptTimeoutMaxSeconds)) * time.Second
+		policy.MaxAccountSwitches = min(max(int(switches), 0), ChannelMonitorProbeMaxAccountSwitchesMax)
+	}
+	return probeID, policy, true
 }
 
 func validChannelMonitorProbeID(probeID string) bool {
@@ -95,27 +136,47 @@ func channelMonitorProbeSignature(apiKey, payload string) []byte {
 }
 
 func WithChannelMonitorProbe(ctx context.Context) context.Context {
+	if IsChannelMonitorProbe(ctx) {
+		return ctx
+	}
+	return withChannelMonitorProbePolicy(ctx, defaultMonitorProbePolicy())
+}
+
+func withChannelMonitorProbePolicy(ctx context.Context, policy MonitorProbePolicy) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, channelMonitorProbeContextKey{}, true)
+	return context.WithValue(ctx, channelMonitorProbeContextKey{}, policy)
 }
 
 func IsChannelMonitorProbe(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	marked, _ := ctx.Value(channelMonitorProbeContextKey{}).(bool)
+	_, marked := channelMonitorProbePolicy(ctx)
 	return marked
+}
+
+func channelMonitorProbePolicy(ctx context.Context) (MonitorProbePolicy, bool) {
+	if ctx == nil {
+		return MonitorProbePolicy{}, false
+	}
+	policy, marked := ctx.Value(channelMonitorProbeContextKey{}).(MonitorProbePolicy)
+	return policy, marked
+}
+
+func EffectiveMonitorProbeMaxAccountSwitches(ctx context.Context, fallback int) int {
+	if policy, marked := channelMonitorProbePolicy(ctx); marked {
+		return policy.MaxAccountSwitches
+	}
+	return fallback
 }
 
 // ChannelMonitorProbeAttemptContext bounds one selected account. The caller's
 // context remains the total group-probe budget so failover can select another account.
 func ChannelMonitorProbeAttemptContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if !IsChannelMonitorProbe(ctx) {
+	policy, marked := channelMonitorProbePolicy(ctx)
+	if !marked {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, channelMonitorProbeAttemptTimeout)
+	return context.WithTimeout(ctx, policy.AttemptTimeout)
 }
 
 func NewChannelMonitorProbeTimeoutFailoverError(c *gin.Context, resp *http.Response, err error) *UpstreamFailoverError {

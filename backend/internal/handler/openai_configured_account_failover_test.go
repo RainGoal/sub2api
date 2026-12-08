@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/model"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -27,6 +29,7 @@ type configuredAccount404Upstream struct {
 	healthyFirst bool
 	failAll      bool
 	ordinary404  bool
+	timeout      bool
 }
 
 func (u *configuredAccount404Upstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
@@ -36,6 +39,9 @@ func (u *configuredAccount404Upstream) Do(req *http.Request, _ string, accountID
 	}
 	u.accountIDs = append(u.accountIDs, accountID)
 	u.models = append(u.models, gjson.GetBytes(body, "model").String())
+	if u.timeout && accountID < 9912 {
+		return nil, context.DeadlineExceeded
+	}
 	if (!u.healthyFirst && accountID == 9910) || u.failAll {
 		response := configuredAccount404Body
 		if u.ordinary404 {
@@ -63,7 +69,11 @@ func (r *configuredAccount404RuleRepo) List(context.Context) ([]*model.ErrorPass
 func newConfiguredAccount404Handler(t *testing.T, upstream *configuredAccount404Upstream, switches int, passthrough bool) *OpenAIGatewayHandler {
 	t.Helper()
 	accounts := []service.Account{}
-	for i, mapped := range []string{"deepseek-v4-pro", "deepseek-v4-pro-0813"} {
+	mappedModels := []string{"deepseek-v4-pro", "deepseek-v4-pro-0813"}
+	if upstream.timeout {
+		mappedModels = append(mappedModels, "deepseek-v4-pro-0813")
+	}
+	for i, mapped := range mappedModels {
 		accounts = append(accounts, service.Account{
 			ID: int64(9910 + i), Name: fmt.Sprintf("account-%d", i), Platform: service.PlatformOpenAI,
 			Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, Priority: i + 1,
@@ -159,6 +169,48 @@ func TestConfiguredAccount404Handlers(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+func TestChannelMonitorProbeUsesSignedSwitchLimitInOpenAIHandlers(t *testing.T) {
+	const key = "test-monitor-key"
+	for _, endpoint := range []string{"responses", "chat/completions", "messages"} {
+		for _, tt := range []struct {
+			switches int
+			want     []int64
+		}{
+			{0, []int64{9910}},
+			{2, []int64{9910, 9911, 9912}},
+		} {
+			t.Run(fmt.Sprintf("%s/switches=%d", endpoint, tt.switches), func(t *testing.T) {
+				u := &configuredAccount404Upstream{timeout: true}
+				h := newConfiguredAccount404Handler(t, u, 1, false)
+				body := `{"model":"deepseek-v4-pro-0813","input":"hello","stream":false}`
+				call := h.Responses
+				switch endpoint {
+				case "chat/completions":
+					body = `{"model":"deepseek-v4-pro-0813","messages":[{"role":"user","content":"hello"}],"stream":false}`
+					call = h.ChatCompletions
+				case "messages":
+					body = `{"model":"deepseek-v4-pro-0813","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`
+					call = h.Messages
+				}
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+endpoint, strings.NewReader(body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				c.Request.Header.Set(service.ChannelMonitorProbeHeaderName, service.SignChannelMonitorProbeV3(key, uuid.NewString(), time.Now(),
+					service.MonitorProbePolicy{AttemptTimeout: 7 * time.Second, MaxAccountSwitches: tt.switches}))
+				groupID := int64(58)
+				c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
+					ID: 795, Key: key, GroupID: &groupID, User: &service.User{ID: 1703, Status: service.StatusActive},
+					Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowMessagesDispatch: true},
+				})
+				c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1703})
+				call(c)
+				require.Equal(t, tt.want, u.accountIDs, rec.Body.String())
+			})
 		}
 	}
 }

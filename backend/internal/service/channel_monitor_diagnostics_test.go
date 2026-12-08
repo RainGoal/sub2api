@@ -24,13 +24,13 @@ func TestMonitorDiagnosticAttribution(t *testing.T) {
 		Outcome: domain.MonitorProbeOutcomeUpstreamError, FailoverTriggered: true,
 	}
 	slow := domain.MonitorProbeAttempt{
-		AccountID: 3, AccountName: "Slow", Priority: 3, DurationMs: 13000, StatusCode: 200,
+		AccountID: 3, AccountName: "Slow", Priority: 3, DurationMs: 8000, StatusCode: 200,
 		Outcome: domain.MonitorProbeOutcomeSuccess,
 	}
 	checks := []MonitorDiagnosticCheck{
 		{MonitorID: 7, MonitorName: "Chat", Status: MonitorStatusDegraded, CauseCode: "degraded_by_failover", CheckedAt: now.Add(-time.Minute), Attempts: []domain.MonitorProbeAttempt{timeout, timeout, fallback}},
 		{MonitorID: 9, MonitorName: "Responses", Status: MonitorStatusFailed, CauseCode: "error_all_candidates_failed", CheckedAt: now, Attempts: []domain.MonitorProbeAttempt{upstream}},
-		{MonitorID: 9, MonitorName: "Responses", Status: MonitorStatusDegraded, CauseCode: "degraded_by_slow_upstream", CheckedAt: now, Attempts: []domain.MonitorProbeAttempt{slow}},
+		{MonitorID: 9, MonitorName: "Responses", Status: MonitorStatusDegraded, CauseCode: "degraded_by_slow_upstream", CheckedAt: now, ThresholdMs: 7000, Attempts: []domain.MonitorProbeAttempt{slow}},
 		{MonitorID: 7, MonitorName: "Chat", Status: MonitorStatusOperational, CheckedAt: now},
 	}
 

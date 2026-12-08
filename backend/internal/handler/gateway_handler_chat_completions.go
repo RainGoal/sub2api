@@ -193,7 +193,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	groupFallback := newAPIKeyGroupFallback(c, h.apiKeyService, h.billingCacheService, apiKey, canonicalBody, h.maxAccountSwitches)
 	fs := NewFailoverState(groupFallback.PrimarySwitchLimit(c), false)
 	if groupPlatform == service.PlatformGemini {
-		fs = NewFailoverState(h.maxAccountSwitchesGemini, false)
+		fs = NewFailoverState(service.EffectiveMonitorProbeMaxAccountSwitches(c.Request.Context(), h.maxAccountSwitchesGemini), false)
 	}
 	tryGroupFallback := func(cause apiKeyGroupFallbackCause) bool {
 		nextKey, nextParsed, nextMapping := h.tryGatewayGroupFallback(c, groupFallback, apiKey, fs, reqModel, canonicalBody, parsedReq, cause)

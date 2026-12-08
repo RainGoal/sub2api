@@ -52,7 +52,8 @@ func TestMonitorTraceCapturesFailoverWithoutErrorSecrets(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
-	c.Request.Header.Set(ChannelMonitorProbeHeaderName, BuildChannelMonitorProbeHeaderWithID(key, time.Now(), probeID))
+	c.Request.Header.Set(ChannelMonitorProbeHeaderName, SignChannelMonitorProbeV3(key, probeID, time.Now(),
+		MonitorProbePolicy{AttemptTimeout: 17 * time.Second, MaxAccountSwitches: 4}))
 	finish := BeginChannelMonitorProbe(c, key, store)
 	require.NotNil(t, finish)
 	collector := ProbeTraceFromContext(c.Request.Context())
@@ -79,6 +80,7 @@ func TestMonitorTraceCapturesFailoverWithoutErrorSecrets(t *testing.T) {
 	require.Len(t, trace.Attempts, 2)
 	require.True(t, trace.Attempts[0].FailoverTriggered)
 	require.Equal(t, "monitor_probe_timeout", trace.Attempts[0].ErrorType)
+	require.Equal(t, "The account exceeded the 17-second probe deadline.", trace.Attempts[0].ErrorMessage)
 	require.Equal(t, 2, trace.Attempts[1].Seq)
 	wire, err := json.Marshal(trace)
 	require.NoError(t, err)
@@ -136,12 +138,12 @@ func TestBuildProbeDiagnostic(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := BuildProbeDiagnostic("probe", test.status, test.checkerCause, 13000, http.StatusBadGateway, test.trace)
+			got := BuildProbeDiagnostic("probe", test.status, test.checkerCause, 13000, http.StatusBadGateway, test.trace, 17*time.Second, 9*time.Second)
 			require.Equal(t, test.name, got.CauseCode)
 			require.NotEmpty(t, got.CauseSummary)
 			require.Equal(t, test.trace == nil, got.ExternalEndpoint)
-			require.Equal(t, 12000, got.DegradedThresholdMs)
-			require.Equal(t, 10000, got.AttemptTimeoutMs)
+			require.Equal(t, 9000, got.DegradedThresholdMs)
+			require.Equal(t, 17000, got.AttemptTimeoutMs)
 		})
 	}
 }

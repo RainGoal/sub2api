@@ -136,7 +136,15 @@ func TestMonitorCheckerReadsCorrelatedTrace(t *testing.T) {
 		if finish := BeginChannelMonitorProbe(c, key, store); finish != nil {
 			defer finish()
 		}
-		if trace := ProbeTraceFromContext(c.Request.Context()); trace != nil {
+		ctx := c.Request.Context()
+		if trace := ProbeTraceFromContext(ctx); trace != nil {
+			attemptCtx, cancel := ChannelMonitorProbeAttemptContext(ctx)
+			defer cancel()
+			deadline, _ := attemptCtx.Deadline()
+			if time.Until(deadline) > 8*time.Second || EffectiveMonitorProbeMaxAccountSwitches(ctx, 2) != 0 {
+				c.Status(http.StatusInternalServerError)
+				return
+			}
 			trace.SetPool(9, MonitorProbePoolSnapshot{EligibleAccounts: 1})
 			trace.RecordAttempt(&Account{ID: 42, Name: "Test account"}, 9, time.Now(), http.StatusBadGateway, MonitorProbeOutcomeUpstreamError, "upstream_http", false)
 		}
@@ -144,12 +152,17 @@ func TestMonitorCheckerReadsCorrelatedTrace(t *testing.T) {
 	})
 	server := httptest.NewServer(gateway)
 	t.Cleanup(server.Close)
-	result := runCheckForModel(context.Background(), MonitorProviderOpenAI, server.URL, key, "gpt-test", &CheckOptions{traceStore: store})
+	result := runCheckForModel(context.Background(), MonitorProviderOpenAI, server.URL, key, "gpt-test", &CheckOptions{
+		traceStore: store,
+		policy:     ChannelMonitorRuntime{ProbeAttemptTimeoutSeconds: 8, DegradedThresholdSeconds: 4}.probeCheckPolicy(),
+	})
 	require.NotNil(t, result.Diagnostic)
 	require.Equal(t, "error_all_candidates_failed", result.Diagnostic.CauseCode)
 	require.EqualValues(t, 9, result.Diagnostic.GroupID)
 	require.False(t, result.Diagnostic.ExternalEndpoint)
 	require.Len(t, result.Diagnostic.Attempts, 1)
+	require.Equal(t, 8000, result.Diagnostic.AttemptTimeoutMs)
+	require.Equal(t, 4000, result.Diagnostic.DegradedThresholdMs)
 	require.EqualValues(t, 42, result.Diagnostic.Attempts[0].AccountID)
 }
 

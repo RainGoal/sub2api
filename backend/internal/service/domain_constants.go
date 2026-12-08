@@ -499,7 +499,10 @@ const (
 
 	// SettingKeyChannelMonitorDefaultIntervalSeconds controls the default interval (seconds)
 	// pre-filled when creating a new channel monitor from the admin UI. Range: [15, 3600].
-	SettingKeyChannelMonitorDefaultIntervalSeconds = "channel_monitor_default_interval_seconds"
+	SettingKeyChannelMonitorDefaultIntervalSeconds     = "channel_monitor_default_interval_seconds"
+	SettingKeyChannelMonitorProbeAttemptTimeoutSeconds = "channel_monitor_probe_attempt_timeout_seconds"
+	SettingKeyChannelMonitorProbeMaxAccountSwitches    = "channel_monitor_probe_max_account_switches"
+	SettingKeyChannelMonitorDegradedThresholdSeconds   = "channel_monitor_degraded_threshold_seconds"
 
 	// SettingKeyChannelMonitorHideThroughput hides RPM/TPM (and similar absolute
 	// throughput rates) from non-admin user-facing monitor APIs and UI, so users

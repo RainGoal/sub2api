@@ -187,12 +187,15 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyOpsMetricsIntervalSeconds:    "60",
 
 		// Channel monitor defaults (enabled, 60s)
-		SettingKeyChannelMonitorEnabled:                "true",
-		SettingKeyChannelMonitorMode:                   ChannelMonitorModeV1,
-		SettingKeyChannelMonitorDefaultIntervalSeconds: "60",
-		SettingKeyChannelMonitorHideThroughput:         "true",
-		SettingKeyChannelMonitorShowQuota:              "false",
-		SettingKeyChannelMonitorHideUserRanking:        "false",
+		SettingKeyChannelMonitorEnabled:                    "true",
+		SettingKeyChannelMonitorMode:                       ChannelMonitorModeV1,
+		SettingKeyChannelMonitorDefaultIntervalSeconds:     "60",
+		SettingKeyChannelMonitorProbeAttemptTimeoutSeconds: strconv.Itoa(ChannelMonitorProbeAttemptTimeoutDefaultSeconds),
+		SettingKeyChannelMonitorProbeMaxAccountSwitches:    strconv.Itoa(ChannelMonitorProbeMaxAccountSwitchesDefault),
+		SettingKeyChannelMonitorDegradedThresholdSeconds:   strconv.Itoa(ChannelMonitorDegradedThresholdDefaultSeconds),
+		SettingKeyChannelMonitorHideThroughput:             "true",
+		SettingKeyChannelMonitorShowQuota:                  "false",
+		SettingKeyChannelMonitorHideUserRanking:            "false",
 
 		// Grok compatibility defaults: cross-client mapping stays enabled unless
 		// operators explicitly disable it.
@@ -815,6 +818,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	// （与 setting_public.go 公开读取路径保持一致）。
 	result.ChannelMonitorShowQuota = settings[SettingKeyChannelMonitorShowQuota] == "true"
 	result.ChannelMonitorHideUserRanking = isTrueSettingValue(settings[SettingKeyChannelMonitorHideUserRanking])
+	result.ChannelMonitorProbeAttemptTimeoutSeconds, result.ChannelMonitorProbeMaxAccountSwitches, result.ChannelMonitorDegradedThresholdSeconds = parseChannelMonitorProbeSettings(settings)
 
 	// Grok default mapping policy
 	result.GrokDefaultTextModel = strings.TrimSpace(settings[SettingKeyGrokDefaultTextModel])

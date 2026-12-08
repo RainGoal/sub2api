@@ -584,6 +584,10 @@ func (s *OpenAIGatewayService) recordOpenAIOAuth429() {
 	s.openaiOAuth429WindowCount.Add(1)
 }
 
+func (s *OpenAIGatewayService) ShouldStopOpenAIOAuth429FailoverForRequest(ctx context.Context, account *Account, statusCode int, failedSwitches int, state *OpenAIOAuth429FailoverState) bool {
+	return !IsChannelMonitorProbe(ctx) && s.ShouldStopOpenAIOAuth429Failover(account, statusCode, failedSwitches, state)
+}
+
 func (s *OpenAIGatewayService) ShouldStopOpenAIOAuth429Failover(account *Account, statusCode int, failedSwitches int, state *OpenAIOAuth429FailoverState) bool {
 	if failedSwitches < openAIOAuth429StormMaxAccountSwitches {
 		return false

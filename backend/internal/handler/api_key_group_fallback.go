@@ -76,6 +76,11 @@ func captureAPIKeyFallbackBody(key *service.APIKey, body []byte) []byte {
 }
 
 func newAPIKeyGroupFallback(c *gin.Context, resolver apiKeyFallbackResolver, billing apiKeyFallbackBilling, key *service.APIKey, body []byte, maxSwitches int) *apiKeyGroupFallback {
+	// Keep probe attempts within the monitored group and its signed switch budget.
+	if c != nil && c.Request != nil && service.IsChannelMonitorProbeContext(c) {
+		maxSwitches = service.EffectiveMonitorProbeMaxAccountSwitches(c.Request.Context(), maxSwitches)
+		return &apiKeyGroupFallback{maxSwitches: maxSwitches, primaryLimit: maxSwitches}
+	}
 	f := &apiKeyGroupFallback{resolver: resolver, billing: billing, maxSwitches: maxSwitches, primaryLimit: maxSwitches}
 	if resolver == nil || billing == nil || maxSwitches < 1 ||
 		key == nil || key.GroupID == nil || key.Group == nil || key.User == nil || key.FallbackGroupID == nil ||

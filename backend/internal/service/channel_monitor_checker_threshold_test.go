@@ -8,20 +8,21 @@ import (
 
 func TestChannelMonitorDegradedThreshold(t *testing.T) {
 	tests := []struct {
-		name    string
-		latency time.Duration
-		status  string
+		name      string
+		latency   time.Duration
+		threshold time.Duration
+		status    string
 	}{
-		{"old threshold", 6 * time.Second, MonitorStatusOperational},
-		{"below twelve seconds", 12*time.Second - time.Nanosecond, MonitorStatusOperational},
-		{"exactly twelve seconds", 12 * time.Second, MonitorStatusOperational},
-		{"just over twelve seconds", 12*time.Second + time.Nanosecond, MonitorStatusDegraded},
-		{"over twelve seconds", 13 * time.Second, MonitorStatusDegraded},
+		{"below twelve seconds", 12*time.Second - time.Nanosecond, monitorDegradedThreshold, MonitorStatusOperational},
+		{"exactly twelve seconds", 12 * time.Second, monitorDegradedThreshold, MonitorStatusOperational},
+		{"just over twelve seconds", 12*time.Second + time.Nanosecond, monitorDegradedThreshold, MonitorStatusDegraded},
+		{"custom threshold exceeded", 6 * time.Second, 3 * time.Second, MonitorStatusDegraded},
+		{"custom threshold met", 13 * time.Second, 20 * time.Second, MonitorStatusOperational},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			latencyMs := int(tt.latency / time.Millisecond)
-			result := finalizeOperationalOrDegraded(&CheckResult{}, tt.latency, latencyMs)
+			result := finalizeOperationalOrDegraded(&CheckResult{}, tt.latency, latencyMs, tt.threshold)
 			if result.Status != tt.status {
 				t.Fatalf("latency %s: got status %q, want %q", tt.latency, result.Status, tt.status)
 			}

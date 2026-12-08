@@ -21,7 +21,7 @@ import (
 
 // monitorHTTPClient 共享一个 http.Client，避免每次检测重建 transport。
 // 自定义 Transport 在 dial 时强制再次校验 IP，防止 DNS rebinding 绕过 validateEndpoint。
-var monitorHTTPClient = newSSRFSafeHTTPClient(monitorRequestTimeout)
+var monitorHTTPClient = newSSRFSafeHTTPClient(monitorProbeHTTPClientTimeout)
 
 // monitorPingHTTPClient 用于 endpoint origin 的 HEAD ping，超时更短。
 var monitorPingHTTPClient = newSSRFSafeHTTPClient(monitorPingTimeout)
@@ -35,7 +35,7 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 		MaxIdleConns:          16,
 		IdleConnTimeout:       monitorIdleConnTimeout,
 		TLSHandshakeTimeout:   monitorTLSHandshakeTimeout,
-		ResponseHeaderTimeout: monitorResponseHeaderTimeout,
+		ResponseHeaderTimeout: monitorProbeHTTPClientTimeout,
 	}
 	return &http.Client{Timeout: timeout, Transport: servertiming.WrapRoundTripper(tr)}
 }
@@ -55,6 +55,7 @@ type CheckOptions struct {
 	// 在 replace 模式下直接当作完整 body。
 	BodyOverride map[string]any
 
+	policy     monitorProbeCheckPolicy
 	traceStore *ProbeTraceStore
 	probeID    string
 }
@@ -69,6 +70,7 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 		checkOpts = *opts
 	}
 	checkOpts.probeID = uuid.NewString()
+	checkOpts.policy = checkOpts.policy.withDefaults()
 	opts = &checkOpts
 	res := &CheckResult{
 		Model:     model,
@@ -84,12 +86,13 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 	latency := time.Since(start)
 	latencyMs := int(latency / time.Millisecond)
 	res.LatencyMs = &latencyMs
-	cause := applyMonitorCheckResponse(res, provider, mode, challenge.Expected, respText, rawBody, statusCode, err, latency)
-	res.Diagnostic = BuildProbeDiagnostic(opts.probeID, res.Status, cause, latencyMs, statusCode, opts.traceStore.get(opts.probeID))
+	cause := applyMonitorCheckResponse(res, provider, mode, challenge.Expected, respText, rawBody, statusCode, err, latency, opts.policy.degradedThreshold)
+	res.Diagnostic = BuildProbeDiagnostic(opts.probeID, res.Status, cause, latencyMs, statusCode,
+		opts.traceStore.get(opts.probeID), opts.policy.AttemptTimeout, opts.policy.degradedThreshold)
 	return res
 }
 
-func applyMonitorCheckResponse(res *CheckResult, provider, mode, expected, respText, rawBody string, statusCode int, err error, latency time.Duration) string {
+func applyMonitorCheckResponse(res *CheckResult, provider, mode, expected, respText, rawBody string, statusCode int, err error, latency, degradedThreshold time.Duration) string {
 	if err != nil {
 		res.Status = MonitorStatusError
 		res.Message = truncateMessage(sanitizeErrorMessage(err.Error()))
@@ -119,7 +122,7 @@ func applyMonitorCheckResponse(res *CheckResult, provider, mode, expected, respT
 			res.Message = truncateMessage(message)
 			return "error_empty_response"
 		}
-		finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()))
+		finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()), degradedThreshold)
 		return ""
 	}
 
@@ -132,13 +135,13 @@ func applyMonitorCheckResponse(res *CheckResult, provider, mode, expected, respT
 		return "error_challenge_mismatch"
 	}
 
-	finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()))
+	finalizeOperationalOrDegraded(res, latency, int(latency.Milliseconds()), degradedThreshold)
 	return ""
 }
 
 // finalizeOperationalOrDegraded applies the checker's latency threshold.
-func finalizeOperationalOrDegraded(res *CheckResult, latency time.Duration, latencyMs int) *CheckResult {
-	if latency > monitorDegradedThreshold {
+func finalizeOperationalOrDegraded(res *CheckResult, latency time.Duration, latencyMs int, degradedThreshold time.Duration) *CheckResult {
+	if latency > degradedThreshold {
 		res.Status = MonitorStatusDegraded
 		res.Message = truncateMessage(fmt.Sprintf("slow response: %dms", latencyMs))
 		return res
@@ -319,6 +322,14 @@ func providerAdapterFor(provider, apiMode string) (providerAdapter, string, bool
 //   - status: HTTP 状态码
 //   - err: 网络 / 序列化错误
 func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt string, opts *CheckOptions) (extractedText, rawBody string, status int, err error) {
+	var policy monitorProbeCheckPolicy
+	if opts != nil {
+		policy = opts.policy
+	}
+	policy = policy.withDefaults()
+	ctx, cancel := context.WithTimeout(ctx, policy.requestTimeout())
+	defer cancel()
+
 	requestedAPIMode := checkAPIMode(opts)
 	if err := validateAPIMode(provider, requestedAPIMode); err != nil {
 		return "", "", 0, err
@@ -342,7 +353,7 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 	full := joinURL(endpoint, monitorRequestPath(provider, endpoint, adapter, model))
 	requestHeaders := monitorRequestHeaders(headers)
 	client, transportName := monitorHTTPClientForProvider(provider)
-	respBytes, status, responseHeaders, err := postRawJSON(ctx, client, full, body, requestHeaders)
+	respBytes, status, responseHeaders, err := postRawJSON(ctx, client, full, body, requestHeaders, policy.headerTimeout())
 	if provider == MonitorProviderAnthropic && (err != nil || status < 200 || status >= 300) {
 		diagnosticAttrs := []any{
 			"monitor_id", checkMonitorID(opts),
@@ -367,7 +378,7 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 func monitorOutboundProbeHeader(apiKey string, opts *CheckOptions) string {
 	now := time.Now()
 	if opts != nil && opts.probeID != "" {
-		return BuildChannelMonitorProbeHeaderWithID(apiKey, now, opts.probeID)
+		return SignChannelMonitorProbeV3(apiKey, opts.probeID, now, opts.policy.MonitorProbePolicy)
 	}
 	return BuildChannelMonitorProbeHeader(apiKey, now)
 }
@@ -737,14 +748,20 @@ func checkMonitorID(opts *CheckOptions) int64 {
 	return opts.MonitorID
 }
 
-func postRawJSON(ctx context.Context, client *http.Client, fullURL string, payload []byte, headers http.Header) ([]byte, int, http.Header, error) {
+func postRawJSON(ctx context.Context, client *http.Client, fullURL string, payload []byte, headers http.Header, headerTimeout time.Duration) ([]byte, int, http.Header, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header = headers.Clone()
 
+	// Stop the header timer once headers arrive. The total request deadline
+	// stays active while the body is read.
+	headerTimer := time.AfterFunc(headerTimeout, func() { cancel(context.DeadlineExceeded) })
 	resp, err := client.Do(req)
+	headerTimer.Stop()
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("do request: %w", err)
 	}

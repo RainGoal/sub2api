@@ -25,9 +25,6 @@ func beginMonitorProbeAttempt(c *gin.Context) monitorProbeAttempt {
 }
 
 func (attempt monitorProbeAttempt) context(ctx context.Context) (context.Context, context.CancelFunc) {
-	if attempt.trace == nil {
-		return ctx, func() {}
-	}
 	return service.ChannelMonitorProbeAttemptContext(ctx)
 }
 
@@ -35,21 +32,22 @@ func (attempt monitorProbeAttempt) context(ctx context.Context) (context.Context
 // response is committed. It records the original status using the attempt's
 // upstream events and never copies raw errors, payloads, or headers.
 func (attempt monitorProbeAttempt) finish(c *gin.Context, ctx context.Context, groupID *int64, account *service.Account, err error) error {
-	if attempt.trace == nil {
-		return err
-	}
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && c.Request.Context().Err() == nil {
+	if err != nil && service.IsChannelMonitorProbeContext(c) && errors.Is(ctx.Err(), context.DeadlineExceeded) && c.Request.Context().Err() == nil {
 		if !c.Writer.Written() {
 			if timeout := service.NewChannelMonitorProbeTimeoutFailoverError(c, nil, context.DeadlineExceeded); timeout != nil {
 				err = timeout
 			}
 		}
-		attempt.trace.RecordAttempt(account, derefGroupID(groupID), attempt.startedAt, http.StatusGatewayTimeout,
-			service.MonitorProbeOutcomeTimeout, "monitor_probe_timeout", false)
+		if attempt.trace != nil {
+			attempt.trace.RecordAttempt(account, derefGroupID(groupID), attempt.startedAt, http.StatusGatewayTimeout,
+				service.MonitorProbeOutcomeTimeout, "monitor_probe_timeout", false)
+		}
 		return err
 	}
-	status, outcome, errorType := attempt.outcome(c, account.ID, err)
-	attempt.trace.RecordAttempt(account, derefGroupID(groupID), attempt.startedAt, status, outcome, errorType, false)
+	if attempt.trace != nil {
+		status, outcome, errorType := attempt.outcome(c, account.ID, err)
+		attempt.trace.RecordAttempt(account, derefGroupID(groupID), attempt.startedAt, status, outcome, errorType, false)
+	}
 	return err
 }
 

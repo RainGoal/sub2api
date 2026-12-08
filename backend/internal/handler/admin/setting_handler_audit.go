@@ -589,6 +589,15 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.ChannelMonitorDefaultIntervalSeconds != after.ChannelMonitorDefaultIntervalSeconds {
 		changed = append(changed, "channel_monitor_default_interval_seconds")
 	}
+	if before.ChannelMonitorProbeAttemptTimeoutSeconds != after.ChannelMonitorProbeAttemptTimeoutSeconds {
+		changed = append(changed, service.SettingKeyChannelMonitorProbeAttemptTimeoutSeconds)
+	}
+	if before.ChannelMonitorProbeMaxAccountSwitches != after.ChannelMonitorProbeMaxAccountSwitches {
+		changed = append(changed, service.SettingKeyChannelMonitorProbeMaxAccountSwitches)
+	}
+	if before.ChannelMonitorDegradedThresholdSeconds != after.ChannelMonitorDegradedThresholdSeconds {
+		changed = append(changed, service.SettingKeyChannelMonitorDegradedThresholdSeconds)
+	}
 	if before.AvailableChannelsEnabled != after.AvailableChannelsEnabled {
 		changed = append(changed, "available_channels_enabled")
 	}

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -37,10 +38,11 @@ type probeTrace struct {
 type probeTraceContextKey struct{}
 
 type ProbeTraceCollector struct {
-	mu      sync.Mutex
-	probeID string
-	store   *ProbeTraceStore
-	trace   probeTrace
+	mu             sync.Mutex
+	probeID        string
+	store          *ProbeTraceStore
+	attemptTimeout time.Duration
+	trace          probeTrace
 }
 
 // BeginChannelMonitorProbe is called after API key authentication and before
@@ -51,16 +53,16 @@ func BeginChannelMonitorProbe(c *gin.Context, apiKey string, store *ProbeTraceSt
 	if header == "" {
 		return nil
 	}
-	probeID, valid := ParseChannelMonitorProbeHeader(header, apiKey, time.Now())
+	probeID, policy, valid := parseChannelMonitorProbeHeader(header, apiKey, time.Now())
 	if !valid {
 		return nil
 	}
-	ctx := WithChannelMonitorProbe(c.Request.Context())
+	ctx := withChannelMonitorProbePolicy(c.Request.Context(), policy)
 	if probeID == "" || store == nil {
 		c.Request = c.Request.WithContext(ctx)
 		return nil
 	}
-	collector := &ProbeTraceCollector{probeID: probeID, store: store}
+	collector := &ProbeTraceCollector{probeID: probeID, store: store, attemptTimeout: policy.AttemptTimeout}
 	c.Request = c.Request.WithContext(context.WithValue(ctx, probeTraceContextKey{}, collector))
 	return func() {
 		collector.mu.Lock()
@@ -104,7 +106,7 @@ func NewMonitorProbeAccount(account *Account, reason string) MonitorProbeAccount
 }
 
 func (c *ProbeTraceCollector) RecordAttempt(account *Account, groupID int64, start time.Time, statusCode int, outcome, errorType string, failover bool) {
-	attempt := newMonitorProbeAttempt(account, groupID, start, statusCode, outcome, errorType, failover)
+	attempt := newMonitorProbeAttempt(account, groupID, start, statusCode, outcome, errorType, failover, c.attemptTimeout)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	attempt.Seq = len(c.trace.Attempts) + 1
@@ -124,9 +126,9 @@ func (c *ProbeTraceCollector) RecordAttempt(account *Account, groupID int64, sta
 	c.publish()
 }
 
-// Build attempt messages from fixed text. Forward errors and response bodies
+// Build attempt messages from known fields. Forward errors and response bodies
 // can contain arbitrary credentials, including tokens with unknown formats.
-func newMonitorProbeAttempt(account *Account, groupID int64, start time.Time, statusCode int, outcome, errorType string, failover bool) domain.MonitorProbeAttempt {
+func newMonitorProbeAttempt(account *Account, groupID int64, start time.Time, statusCode int, outcome, errorType string, failover bool, attemptTimeout time.Duration) domain.MonitorProbeAttempt {
 	attempt := domain.MonitorProbeAttempt{
 		AccountID: account.ID, AccountName: account.Name, AccountType: account.Type, Priority: account.SchedulingPriorityForGroup(groupID),
 		DurationMs: int(time.Since(start).Milliseconds()), StatusCode: statusCode, Outcome: outcome, FailoverTriggered: failover,
@@ -136,7 +138,10 @@ func newMonitorProbeAttempt(account *Account, groupID int64, start time.Time, st
 	case MonitorProbeOutcomeTimeout:
 		attempt.StatusCode = http.StatusGatewayTimeout
 		attempt.ErrorType = "monitor_probe_timeout"
-		attempt.ErrorMessage = "The account exceeded the 10-second probe deadline."
+		if attemptTimeout <= 0 {
+			attemptTimeout = channelMonitorProbeAttemptTimeout
+		}
+		attempt.ErrorMessage = fmt.Sprintf("The account exceeded the %d-second probe deadline.", attemptTimeout/time.Second)
 	case MonitorProbeOutcomeUpstreamError:
 		attempt.ErrorType = "upstream_http"
 		attempt.ErrorMessage = "The upstream request failed."
@@ -224,10 +229,10 @@ func (s *ProbeTraceStore) get(probeID string) *probeTrace {
 }
 
 // BuildProbeDiagnostic combines what the checker saw with optional gateway evidence.
-func BuildProbeDiagnostic(probeID, status, checkerCause string, latencyMs, httpStatus int, trace *probeTrace) *domain.MonitorProbeDiagnostic {
+func BuildProbeDiagnostic(probeID, status, checkerCause string, latencyMs, httpStatus int, trace *probeTrace, attemptTimeout, degradedThreshold time.Duration) *domain.MonitorProbeDiagnostic {
 	d := &domain.MonitorProbeDiagnostic{
-		Version: 1, ProbeID: probeID, DegradedThresholdMs: int(monitorDegradedThreshold.Milliseconds()),
-		AttemptTimeoutMs: int(channelMonitorProbeAttemptTimeout.Milliseconds()),
+		Version: 1, ProbeID: probeID, DegradedThresholdMs: int(degradedThreshold.Milliseconds()),
+		AttemptTimeoutMs: int(attemptTimeout.Milliseconds()),
 		TotalLatencyMs:   latencyMs, FinalHTTPStatus: httpStatus,
 		Attempts: []domain.MonitorProbeAttempt{}, ExternalEndpoint: trace == nil,
 	}

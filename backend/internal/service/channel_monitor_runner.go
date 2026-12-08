@@ -32,6 +32,8 @@ type monitorRunnerSvc interface {
 	RunCheck(ctx context.Context, id int64) ([]*CheckResult, error)
 }
 
+type monitorRunRuntimeContextKey struct{}
+
 // ChannelMonitorRunner 渠道监控调度器。
 //
 // 设计：
@@ -300,9 +302,6 @@ func (r *ChannelMonitorRunner) releaseInFlight(id int64) {
 // runOne 执行单个监控的检测。普通错误只记日志；API key 解密失败会撤销任务。
 // 任务结束时（含 panic recover）必须释放 in-flight 槽。
 func (r *ChannelMonitorRunner) runOne(id int64, name string) {
-	ctx, cancel := context.WithTimeout(context.Background(), monitorRequestTimeout+monitorPingTimeout+monitorRunOneBuffer)
-	defer cancel()
-
 	defer r.releaseInFlight(id)
 
 	defer func() {
@@ -311,6 +310,18 @@ func (r *ChannelMonitorRunner) runOne(id int64, name string) {
 				"monitor_id", id, "name", name, "panic", rec)
 		}
 	}()
+
+	ctx := context.Background()
+	var rt ChannelMonitorRuntime
+	if r.settingService != nil {
+		rt = r.settingService.GetChannelMonitorRuntime(ctx)
+		if !rt.ActiveProbesAllowed() {
+			return
+		}
+		ctx = context.WithValue(ctx, monitorRunRuntimeContextKey{}, rt)
+	}
+	ctx, cancel := context.WithTimeout(ctx, rt.probeCheckPolicy().requestTimeout()+monitorPingTimeout+monitorRunOneBuffer)
+	defer cancel()
 
 	if _, err := r.svc.RunCheck(ctx, id); err != nil {
 		if errors.Is(err, ErrChannelMonitorAPIKeyDecryptFailed) {

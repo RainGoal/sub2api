@@ -32,7 +32,7 @@ describe('admin channel monitor diagnostics API', () => {
     expect(get).toHaveBeenCalledWith('/admin/channel-monitors/unstable-accounts', { params, signal: undefined })
   })
 
-  it('retains optional diagnostics on run results', async () => {
+  it('allows the full probe budget and retains optional diagnostics on run results', async () => {
     const results = [
       { model: 'primary', diagnostic: { version: 1, cause_code: 'operational' } },
       { model: 'secondary' },
@@ -40,6 +40,6 @@ describe('admin channel monitor diagnostics API', () => {
     post.mockResolvedValue({ data: { results } })
 
     expect(await channelMonitorAPI.runNow(42)).toEqual({ results })
-    expect(post).toHaveBeenCalledWith('/admin/channel-monitors/42/run')
+    expect(post).toHaveBeenCalledWith('/admin/channel-monitors/42/run', undefined, { timeout: 150_000 })
   })
 })

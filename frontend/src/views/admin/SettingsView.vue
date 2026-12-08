@@ -7249,6 +7249,38 @@
                 </p>
               </div>
 
+              <div v-if="form.channel_monitor_mode === 'v1'" class="space-y-3">
+                <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div v-for="field in channelMonitorProbeFields" :key="field.key">
+                    <label :for="field.key" class="input-label">
+                      {{ t(`admin.settings.features.channelMonitor.${field.label}`) }}
+                    </label>
+                    <input
+                      :id="field.key"
+                      v-model.number="form[field.key]"
+                      type="number"
+                      :min="field.min"
+                      :max="field.max"
+                      step="1"
+                      required
+                      class="input"
+                      :aria-describedby="`${field.key}-hint`"
+                    />
+                    <p :id="`${field.key}-hint`" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t(`admin.settings.features.channelMonitor.${field.label}Hint`) }}
+                    </p>
+                  </div>
+                </div>
+                <div class="space-y-1" aria-live="polite">
+                  <p v-if="channelMonitorProbeWaitSeconds !== null" class="text-sm font-medium text-gray-900 dark:text-white">
+                    {{ t('admin.settings.features.channelMonitor.probeWait', { seconds: channelMonitorProbeWaitSeconds }) }}
+                  </p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">
+                    {{ t('admin.settings.features.channelMonitor.probeProxyHint') }}
+                  </p>
+                </div>
+              </div>
+
               <div v-if="form.channel_monitor_mode === 'v2'" class="space-y-4">
                 <div class="flex items-start justify-between gap-4">
                   <div class="min-w-0">
@@ -9729,6 +9761,18 @@ interface DefaultSubscriptionGroupOption {
   [key: string]: unknown;
 }
 
+const channelMonitorProbeFields = [
+  { key: "channel_monitor_probe_attempt_timeout_seconds", label: "probeAttemptTimeout", min: 3, max: 30 },
+  { key: "channel_monitor_probe_max_account_switches", label: "probeMaxAccountSwitches", min: 0, max: 10 },
+  { key: "channel_monitor_degraded_threshold_seconds", label: "degradedThreshold", min: 1, max: 120 },
+] as const;
+
+type ChannelMonitorProbeField = (typeof channelMonitorProbeFields)[number];
+
+function isValidChannelMonitorProbeValue(value: number, field: ChannelMonitorProbeField): boolean {
+  return Number.isInteger(value) && value >= field.min && value <= field.max;
+}
+
 type SettingsForm = Omit<
   SystemSettings,
   | "wechat_connect_open_enabled"
@@ -9741,6 +9785,9 @@ type SettingsForm = Omit<
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
+  channel_monitor_probe_attempt_timeout_seconds: number;
+  channel_monitor_probe_max_account_switches: number;
+  channel_monitor_degraded_threshold_seconds: number;
   smtp_password: string;
   turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;
@@ -10074,6 +10121,9 @@ const form = reactive<SettingsForm>({
   channel_monitor_enabled: true,
   channel_monitor_mode: 'v1' as 'v1' | 'v2',
   channel_monitor_default_interval_seconds: 60,
+  channel_monitor_probe_attempt_timeout_seconds: 10,
+  channel_monitor_probe_max_account_switches: 2,
+  channel_monitor_degraded_threshold_seconds: 12,
   channel_monitor_hide_throughput: false,
   channel_monitor_show_quota: false,
   channel_monitor_hide_user_ranking: false,
@@ -11334,6 +11384,17 @@ const siteBillingModeHint = computed(() =>
   t(`admin.settings.features.siteBillingMode.hints.${SITE_BILLING_MODE_I18N_KEYS[siteBillingMode.value]}`),
 );
 
+const channelMonitorProbeWaitSeconds = computed(() => {
+  const [timeoutField, switchesField] = channelMonitorProbeFields;
+  const timeout = form[timeoutField.key];
+  const switches = form[switchesField.key];
+  if (!isValidChannelMonitorProbeValue(timeout, timeoutField) ||
+      !isValidChannelMonitorProbeValue(switches, switchesField)) return null;
+
+  const headerTimeout = Math.min((1 + switches) * timeout + 5, 120);
+  return headerTimeout + 15;
+});
+
 async function saveSettings() {
   if (saving.value) return;
   const contactError = validateCommunityContact(form.community_contact);
@@ -11356,6 +11417,23 @@ async function saveSettings() {
     await nextTick();
     document.getElementById(`openai-fast-policy-multiplier-${invalidFastPolicyRule}`)?.focus();
     return;
+  }
+  const channelMonitorProbeEnabled = form.channel_monitor_enabled && form.channel_monitor_mode === "v1";
+  if (channelMonitorProbeEnabled) {
+    const invalidField = channelMonitorProbeFields.find((field) =>
+      !isValidChannelMonitorProbeValue(form[field.key], field),
+    );
+    if (invalidField) {
+      activeTab.value = "features";
+      appStore.showError(t("admin.settings.features.channelMonitor.probeRangeError", {
+        field: t(`admin.settings.features.channelMonitor.${invalidField.label}`),
+        min: invalidField.min,
+        max: invalidField.max,
+      }));
+      await nextTick();
+      document.getElementById(invalidField.key)?.focus();
+      return;
+    }
   }
   form.community_contact = normalizeCommunityContact(form.community_contact);
   saving.value = true;
@@ -11829,6 +11907,11 @@ async function saveSettings() {
       channel_monitor_mode: form.channel_monitor_mode === 'v1' ? 'v1' : 'v2',
       channel_monitor_default_interval_seconds:
         Number(form.channel_monitor_default_interval_seconds) || 60,
+      ...(channelMonitorProbeEnabled ? {
+        channel_monitor_probe_attempt_timeout_seconds: form.channel_monitor_probe_attempt_timeout_seconds,
+        channel_monitor_probe_max_account_switches: form.channel_monitor_probe_max_account_switches,
+        channel_monitor_degraded_threshold_seconds: form.channel_monitor_degraded_threshold_seconds,
+      } : {}),
       channel_monitor_hide_throughput: Boolean(form.channel_monitor_hide_throughput),
       channel_monitor_show_quota: Boolean(form.channel_monitor_show_quota),
       channel_monitor_hide_user_ranking: Boolean(form.channel_monitor_hide_user_ranking),

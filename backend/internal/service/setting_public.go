@@ -431,9 +431,12 @@ func clampChannelMonitorInterval(v int) int {
 // ChannelMonitorRuntime is the lightweight view of the channel monitor feature
 // consumed by the runner, V2 aggregator, and user-facing handlers.
 type ChannelMonitorRuntime struct {
-	Enabled                bool
-	Mode                   string // ChannelMonitorModeV1 or ChannelMonitorModeV2
-	DefaultIntervalSeconds int
+	Enabled                    bool
+	Mode                       string // ChannelMonitorModeV1 or ChannelMonitorModeV2
+	DefaultIntervalSeconds     int
+	ProbeAttemptTimeoutSeconds int
+	ProbeMaxAccountSwitches    int
+	DegradedThresholdSeconds   int
 	// HideThroughput: when true, user-facing V2 APIs omit RPM/TPM scale signals.
 	HideThroughput bool
 	// ShowQuota: when true, user-facing monitor views keep the quota/balance
@@ -459,12 +462,7 @@ func (r ChannelMonitorRuntime) PassiveAggregationAllowed() bool {
 // the settings store. Fail-open: on error returns Enabled=true, Mode=v1, default interval.
 func (s *SettingService) GetChannelMonitorRuntime(ctx context.Context) ChannelMonitorRuntime {
 	if s == nil || s.settingRepo == nil {
-		return ChannelMonitorRuntime{
-			Enabled:                true,
-			Mode:                   defaultChannelMonitorMode,
-			DefaultIntervalSeconds: channelMonitorIntervalFallback,
-			HideThroughput:         true,
-		}
+		return parseChannelMonitorRuntime(nil)
 	}
 	vals, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyChannelMonitorEnabled,
@@ -473,22 +471,28 @@ func (s *SettingService) GetChannelMonitorRuntime(ctx context.Context) ChannelMo
 		SettingKeyChannelMonitorHideThroughput,
 		SettingKeyChannelMonitorShowQuota,
 		SettingKeyChannelMonitorHideUserRanking,
+		SettingKeyChannelMonitorProbeAttemptTimeoutSeconds,
+		SettingKeyChannelMonitorProbeMaxAccountSwitches,
+		SettingKeyChannelMonitorDegradedThresholdSeconds,
 	})
 	if err != nil {
-		return ChannelMonitorRuntime{
-			Enabled:                true,
-			Mode:                   defaultChannelMonitorMode,
-			DefaultIntervalSeconds: channelMonitorIntervalFallback,
-			HideThroughput:         true,
-		}
+		return parseChannelMonitorRuntime(nil)
 	}
+	return parseChannelMonitorRuntime(vals)
+}
+
+func parseChannelMonitorRuntime(vals map[string]string) ChannelMonitorRuntime {
+	attemptTimeout, maxSwitches, degradedThreshold := parseChannelMonitorProbeSettings(vals)
 	return ChannelMonitorRuntime{
-		Enabled:                !isFalseSettingValue(vals[SettingKeyChannelMonitorEnabled]),
-		Mode:                   normalizeChannelMonitorMode(vals[SettingKeyChannelMonitorMode]),
-		DefaultIntervalSeconds: parseChannelMonitorInterval(vals[SettingKeyChannelMonitorDefaultIntervalSeconds]),
-		HideThroughput:         !isFalseSettingValue(vals[SettingKeyChannelMonitorHideThroughput]),
-		ShowQuota:              vals[SettingKeyChannelMonitorShowQuota] == "true",
-		HideUserRanking:        isTrueSettingValue(vals[SettingKeyChannelMonitorHideUserRanking]),
+		Enabled:                    !isFalseSettingValue(vals[SettingKeyChannelMonitorEnabled]),
+		Mode:                       normalizeChannelMonitorMode(vals[SettingKeyChannelMonitorMode]),
+		DefaultIntervalSeconds:     parseChannelMonitorInterval(vals[SettingKeyChannelMonitorDefaultIntervalSeconds]),
+		HideThroughput:             !isFalseSettingValue(vals[SettingKeyChannelMonitorHideThroughput]),
+		ShowQuota:                  vals[SettingKeyChannelMonitorShowQuota] == "true",
+		HideUserRanking:            isTrueSettingValue(vals[SettingKeyChannelMonitorHideUserRanking]),
+		ProbeAttemptTimeoutSeconds: attemptTimeout,
+		ProbeMaxAccountSwitches:    maxSwitches,
+		DegradedThresholdSeconds:   degradedThreshold,
 	}
 }
 

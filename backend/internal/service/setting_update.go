@@ -429,6 +429,12 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyChannelMonitorHideThroughput] = strconv.FormatBool(settings.ChannelMonitorHideThroughput)
 	updates[SettingKeyChannelMonitorShowQuota] = strconv.FormatBool(settings.ChannelMonitorShowQuota)
 	updates[SettingKeyChannelMonitorHideUserRanking] = strconv.FormatBool(settings.ChannelMonitorHideUserRanking)
+	// Whole-document callers predating the probe settings leave all three zero.
+	if settings.ChannelMonitorProbeAttemptTimeoutSeconds != 0 || settings.ChannelMonitorProbeMaxAccountSwitches != 0 || settings.ChannelMonitorDegradedThresholdSeconds != 0 {
+		updates[SettingKeyChannelMonitorProbeAttemptTimeoutSeconds] = strconv.Itoa(min(max(settings.ChannelMonitorProbeAttemptTimeoutSeconds, ChannelMonitorProbeAttemptTimeoutMinSeconds), ChannelMonitorProbeAttemptTimeoutMaxSeconds))
+		updates[SettingKeyChannelMonitorProbeMaxAccountSwitches] = strconv.Itoa(min(max(settings.ChannelMonitorProbeMaxAccountSwitches, ChannelMonitorProbeMaxAccountSwitchesMin), ChannelMonitorProbeMaxAccountSwitchesMax))
+		updates[SettingKeyChannelMonitorDegradedThresholdSeconds] = strconv.Itoa(min(max(settings.ChannelMonitorDegradedThresholdSeconds, ChannelMonitorDegradedThresholdMinSeconds), ChannelMonitorDegradedThresholdMaxSeconds))
+	}
 
 	// Grok model mapping policy
 	if v := strings.TrimSpace(settings.GrokDefaultTextModel); v != "" {
