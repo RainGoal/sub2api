@@ -92,6 +92,7 @@ func quotePaymentCoupon(req CreateOrderRequest, plan *dbent.SubscriptionPlan, cf
 
 	amount := req.Amount
 	originalBase, baseCredited := amount, 0.0
+	tierGift := 0.0
 	if plan != nil {
 		amount = plan.Price
 		originalBase = calculateSubscriptionGatewayBaseAmount(amount, cfg.SubscriptionUSDToCNYRate, currency)
@@ -103,6 +104,10 @@ func quotePaymentCoupon(req CreateOrderRequest, plan *dbent.SubscriptionPlan, cf
 				bonus = quoteInvoiceRechargeBonus(cfg, amount, invoiceCfg.BonusKeepPercent)
 			}
 			originalBase, baseCredited = bonus.PayBase, bonus.Credited
+			// A tier discount reduces PayBase. Only a tier gift contributes to the displayed bonus.
+			if bonus.PayBase == amount {
+				tierGift = bonus.Bonus
+			}
 		}
 	}
 	digits := int32(min(payment.CurrencyMaxFractionDigits(currency), 2))
@@ -160,7 +165,7 @@ func quotePaymentCoupon(req CreateOrderRequest, plan *dbent.SubscriptionPlan, cf
 		OrderType: req.OrderType, DiscountType: t.DiscountType, DiscountValue: t.DiscountValue,
 		Currency: currency, OriginalOrderAmount: amount, OriginalPayBase: original.InexactFloat64(),
 		DiscountAmount: discount.InexactFloat64(), DiscountedPayBase: discounted.InexactFloat64(),
-		CreditBonusUSD: q.bonusAmount,
+		CreditBonusUSD: decimal.NewFromFloat(q.bonusAmount).Sub(decimal.NewFromFloat(tierGift)).Round(2).InexactFloat64(),
 	}
 	return q, nil
 }

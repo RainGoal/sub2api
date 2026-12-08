@@ -103,6 +103,7 @@ export interface OrderCouponSummary {
   currency: string
   original_pay_base: number
   discount_amount: number
+  credit_bonus_usd?: number
   status: 'locked' | 'consumed' | 'released' | 'refunded_kept' | 'refunded_returned'
 }
 

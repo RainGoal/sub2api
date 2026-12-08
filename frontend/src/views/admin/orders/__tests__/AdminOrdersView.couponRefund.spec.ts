@@ -1,18 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import zh from '@/i18n/locales/zh'
 import type { OrderCouponSummary, PaymentOrder } from '@/types/payment'
 import AdminOrdersView from '../AdminOrdersView.vue'
 
-const { getOrders, refundOrder } = vi.hoisted(() => ({ getOrders: vi.fn(), refundOrder: vi.fn() }))
+const { getOrders, getOrder, refundOrder } = vi.hoisted(() => ({ getOrders: vi.fn(), getOrder: vi.fn(), refundOrder: vi.fn() }))
 vi.mock('@/api/admin/payment', () => {
-  const adminPaymentAPI = { getOrders, refundOrder }
+  const adminPaymentAPI = { getOrders, getOrder, refundOrder }
   return { adminPaymentAPI, default: adminPaymentAPI }
 })
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }) }))
-vi.mock('vue-i18n', async (importOriginal) => ({
-  ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key })
-}))
 
 const order: PaymentOrder = {
   id: 7, status: 'COMPLETED', user_id: 12, amount: 80, pay_amount: 80, fee_rate: 0,
@@ -24,13 +22,13 @@ const coupon: OrderCouponSummary = {
   discount_value: 20, currency: 'CNY', original_pay_base: 100, discount_amount: 20, status: 'consumed'
 }
 
-async function openRefund(item: PaymentOrder) {
+async function mountOrders(item: PaymentOrder) {
   getOrders.mockResolvedValue({ data: { items: [item], total: 1 } })
   const wrapper = mount(AdminOrdersView, {
     global: {
+      plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
-        OrderTable: { props: ['orders'], template: '<div><div v-for="row in orders" :key="row.id"><slot name="actions" :row="row" /></div></div>' },
         BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
         Pagination: true,
         Select: true,
@@ -39,9 +37,50 @@ async function openRefund(item: PaymentOrder) {
     }
   })
   await flushPromises()
-  await wrapper.findAll('button').find(button => button.text() === 'payment.admin.refund')!.trigger('click')
   return wrapper
 }
+
+async function openRefund(item: PaymentOrder) {
+  const wrapper = await mountOrders(item)
+  await wrapper.findAll('button').find(button => button.text() === zh.payment.admin.refund)!.trigger('click')
+  return wrapper
+}
+
+describe('AdminOrdersView coupon display', () => {
+  it.each([
+    { name: 'coupon only', total: 10, bonus: 1, credit: 1, expectedGift: '' },
+    { name: 'coupon and tier gift', total: 12, bonus: 3, credit: 1, expectedGift: '含赠送 $2.00' },
+    { name: 'legacy rounding difference', total: 10, bonus: 1.01, credit: undefined, expectedGift: '' }
+  ])('renders a compact amount cell and opens details for $name', async ({ total, bonus, credit, expectedGift }) => {
+    const longName = '惊喜九折券'.repeat(12)
+    const note = '完整赠券寄语'.repeat(20) + '\n祝使用愉快'
+    const item = {
+      ...order, amount: total, pay_amount: 9, bonus_amount: bonus,
+      coupon: { ...coupon, coupon_name: longName, grant_note: note, original_pay_base: 10, discount_amount: 1, credit_bonus_usd: credit }
+    }
+    getOrder.mockResolvedValue({ data: { order: item } })
+    const wrapper = await mountOrders(item)
+
+    const capsule = wrapper.get('tbody button[title]')
+    const amountCell = capsule.element.closest('td')!
+    expect(capsule.text()).toContain('-¥1.00')
+    expect(capsule.get('.truncate').text()).toBe(longName)
+    expect(capsule.attributes('title')).toBe(`${longName}\n原价基数 ¥10.00\n券抵扣 ¥1.00\n已核销\n赠券寄语: ${note}`)
+    expect(amountCell.firstElementChild?.childElementCount).toBe(2)
+    expect(amountCell.querySelector('s')?.textContent?.trim()).toBe('¥10.00')
+    expect(amountCell.textContent).toContain(`到账金额: $${total.toFixed(2)}`)
+    expect(amountCell.textContent).not.toContain(note)
+    if (expectedGift) expect(amountCell.textContent).toContain(expectedGift)
+    else expect(amountCell.textContent).not.toContain('含赠送')
+
+    await capsule.trigger('click')
+    await flushPromises()
+    expect(getOrder).toHaveBeenLastCalledWith(item.id)
+    expect(wrapper.get('section').text()).toContain(note)
+    expect(wrapper.text().match(/含赠送/g)?.length ?? 0).toBe(expectedGift ? 2 : 0)
+    wrapper.unmount()
+  })
+})
 
 describe('AdminOrdersView coupon refund', () => {
   beforeEach(() => {

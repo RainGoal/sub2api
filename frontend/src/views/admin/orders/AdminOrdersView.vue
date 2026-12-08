@@ -19,15 +19,7 @@
       </div>
 
       <!-- Table -->
-      <OrderTable :orders="orders" :loading="ordersLoading" show-user>
-        <template #coupon="{ row }">
-          <div v-if="row.coupon" class="mt-2 max-w-60 space-y-1 text-xs">
-            <span class="badge max-w-full whitespace-normal break-words" :class="row.coupon.status === 'consumed' ? 'badge-success' : 'badge-gray'">{{ row.coupon.coupon_name }}</span>
-            <p class="text-gray-500 dark:text-gray-400">{{ t('admin.coupons.orders.original', { amount: money(row.coupon.original_pay_base, row.coupon.currency) }) }}</p>
-            <p class="font-medium text-emerald-700 dark:text-emerald-300">{{ t('admin.coupons.orders.discount', { amount: money(row.coupon.discount_amount, row.coupon.currency) }) }}</p>
-            <p v-if="row.coupon.grant_note" class="line-clamp-2 whitespace-pre-wrap break-words text-gray-500 dark:text-gray-400" :title="row.coupon.grant_note">{{ row.coupon.grant_note }}</p>
-          </div>
-        </template>
+      <OrderTable :orders="orders" :loading="ordersLoading" :open-coupon-details="showOrderDetail" show-user>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button @click="showOrderDetail(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-600">
@@ -74,7 +66,15 @@
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</p><p class="font-mono text-sm font-medium text-gray-900 dark:text-white">#{{ selectedOrder.id }}</p></div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderNo') }}</p><p class="text-sm font-medium text-gray-900 dark:text-white">{{ selectedOrder.out_trade_no }}</p></div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.status') }}</p><OrderStatusBadge :status="selectedOrder.status" /></div>
-          <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.amount') }}</p><p class="text-sm font-medium text-gray-900 dark:text-white">{{ creditedAmountSymbol }}{{ selectedOrder.amount.toFixed(2) }}</p></div>
+          <div>
+            <p class="text-xs text-gray-500 dark:text-gray-400">{{ t(selectedOrder.order_type === 'balance' ? 'payment.orders.creditedAmount' : 'payment.orders.amount') }}</p>
+            <p class="text-sm font-medium text-gray-900 dark:text-white">
+              {{ creditedAmountSymbol }}{{ selectedOrder.amount.toFixed(2) }}
+              <span v-if="selectedOrderBonus > 0" class="ml-1 text-xs font-normal text-amber-600 dark:text-amber-400">
+                ({{ t('payment.orders.bonusIncluded', { amount: creditedAmountSymbol + selectedOrderBonus.toFixed(2) }) }})
+              </span>
+            </p>
+          </div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</p><p class="text-sm font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol(selectedOrder) }}{{ selectedOrder.pay_amount.toFixed(2) }}</p></div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.paymentMethod') }}</p><p class="text-sm text-gray-700 dark:text-gray-300">{{ t('payment.methods.' + selectedOrder.payment_type, selectedOrder.payment_type) }}</p></div>
           <div><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.admin.feeRate') }}</p><p class="text-sm text-gray-700 dark:text-gray-300">{{ selectedOrder.fee_rate }}%</p></div>
@@ -86,7 +86,7 @@
           <section v-if="selectedOrder.coupon" class="col-span-2 space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.coupons.orders.title') }}</h3>
-              <span class="badge" :class="selectedOrder.coupon.status === 'consumed' ? 'badge-success' : 'badge-gray'">{{ selectedOrder.coupon.coupon_name }}</span>
+              <span class="badge min-w-0 max-w-full break-all" :class="selectedOrder.coupon.status === 'consumed' ? 'badge-success' : 'badge-gray'">{{ selectedOrder.coupon.coupon_name }}</span>
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ t(`admin.coupons.orders.status.${selectedOrder.coupon.status}`) }}</span>
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
@@ -155,6 +155,7 @@ import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { currencySymbol, formatPaymentAmount } from '@/components/payment/currency'
+import { displayRechargeBonus } from '@/components/payment/orderBonus'
 import InvoiceRefundBlockedDialog from '@/components/admin/invoices/InvoiceRefundBlockedDialog.vue'
 import { parseInvoiceRefundBlock, type InvoiceRefundBlock } from '@/components/admin/invoices/invoiceErrors'
 
@@ -168,6 +169,7 @@ const orderSearch = ref('')
 const orderFilters = reactive({ status: '', payment_type: '', order_type: '' })
 const orderPagination = reactive({ page: 1, page_size: 20, total: 0 })
 const selectedOrder = ref<PaymentOrder | null>(null)
+const selectedOrderBonus = computed(() => selectedOrder.value ? displayRechargeBonus(selectedOrder.value) : 0)
 const showDetailDialog = ref(false)
 const showRefundDialog = ref(false)
 const refundSubmitting = ref(false)

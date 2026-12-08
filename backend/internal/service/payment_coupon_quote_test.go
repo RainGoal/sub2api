@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"testing"
 	"time"
@@ -60,6 +61,11 @@ func TestCouponQuoteFinancialAmounts(t *testing.T) {
 			if tc.invoiceType != "" {
 				require.Equal(t, tc.wantTax, quote.invoice.TaxDeductUSD+quote.invoice.TaxSurchargeCNY)
 				require.InDelta(t, tc.wantOriginal-tc.wantDiscount, quote.invoice.MatchBaseCNY, 1e-9)
+			}
+			if tc.name == "balance fixed with bonus" {
+				payload, err := json.Marshal(quote.applied.Summary())
+				require.NoError(t, err)
+				require.Contains(t, string(payload), `"credit_bonus_usd":40`)
 			}
 		})
 	}

@@ -49,6 +49,7 @@ type OrderCouponSummary struct {
 	Currency        string  `json:"currency"`
 	OriginalPayBase float64 `json:"original_pay_base"`
 	DiscountAmount  float64 `json:"discount_amount"`
+	CreditBonusUSD  float64 `json:"credit_bonus_usd,omitempty"`
 	Status          string  `json:"status"`
 }
 
@@ -59,7 +60,7 @@ func (c *AppliedOrderCoupon) Summary() *OrderCouponSummary {
 	return &OrderCouponSummary{
 		UserCouponID: c.UserCouponID, CouponName: c.CouponName, GrantNote: c.GrantNote, DiscountType: c.DiscountType,
 		DiscountValue: c.DiscountValue, Currency: c.Currency, OriginalPayBase: c.OriginalPayBase,
-		DiscountAmount: c.DiscountAmount, Status: c.Status,
+		DiscountAmount: c.DiscountAmount, CreditBonusUSD: c.CreditBonusUSD, Status: c.Status,
 	}
 }
 
