@@ -24,14 +24,17 @@ def config(simple=False):
     return yaml.safe_load((SIMPLE_CONFIG if simple else FULL_CONFIG).read_text())
 
 
-def targets(simple=False):
+def targets(simple=False, all_platforms=False):
     build = config()['builds'][0]
     result = []
     for goos, goarch in itertools.product(build['goos'], build['goarch']):
         item = {'goos': goos, 'goarch': goarch}
         if any(all(item.get(k) == v for k, v in rule.items()) for rule in build.get('ignore', [])):
             continue
-        if not simple or item == {'goos': 'linux', 'goarch': 'amd64'}:
+        if simple:
+            if item == {'goos': 'linux', 'goarch': 'amd64'}:
+                result.append(item)
+        elif all_platforms or goos == 'linux':
             result.append(item)
     if not result:
         raise ValueError('empty release target matrix')
@@ -39,7 +42,7 @@ def targets(simple=False):
 
 
 def archive_name(version, target):
-    if not VERSION_RE.fullmatch(version) or target not in targets():
+    if not VERSION_RE.fullmatch(version) or target not in targets(all_platforms=True):
         raise ValueError('invalid release version or target')
     suffix = 'zip' if target['goos'] == 'windows' else 'tar.gz'
     return f"sub2api_{version}_{target['goos']}_{target['goarch']}.{suffix}"
@@ -66,24 +69,27 @@ def plan(args):
     if not VERSION_RE.fullmatch(version):
         raise ValueError('invalid VERSION')
     VERSION_FILE.write_text(version + '\n')
+    all_platforms = bool(getattr(args, 'all_platforms', False)) and not args.simple
     result = {'sha': sha, 'tag': tag, 'version': version,
               'owner_lower': os.environ.get('GITHUB_REPOSITORY_OWNER', '').lower(),
-              'simple': str(args.simple).lower(), 'dry_run': str(args.dry_run).lower(),
+              'simple': str(args.simple).lower(), 'all_platforms': str(all_platforms).lower(),
+              'dry_run': str(args.dry_run).lower(),
               'date': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-              'matrix': json.dumps({'include': targets(args.simple)}, separators=(',', ':'))}
+              'matrix': json.dumps({'include': targets(args.simple, all_platforms)}, separators=(',', ':'))}
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for key, value in result.items():
             output.write(f'{key}={value}\n')
 
 
 def generate_config(args):
+    all_platforms = bool(getattr(args, 'all_platforms', False)) and not args.simple
     data = config(args.simple if args.mode == 'publish' else False)
     data['snapshot'] = {'version_template': '{{ .Env.RELEASE_VERSION }}'}
     data['dockers'] = []
     data['docker_manifests'] = []
     if args.mode == 'build':
         target = {'goos': args.goos, 'goarch': args.goarch}
-        if target not in targets():
+        if target not in targets(all_platforms=True):
             raise ValueError('unsupported build target')
         for build in data['builds']:
             build['goos'], build['goarch'], build['ignore'] = [args.goos], [args.goarch], []
@@ -95,11 +101,14 @@ def generate_config(args):
         data['before'] = {'hooks': []}
         data['builds'] = [{'id': 'sub2api', 'skip': True}]
         data['archives'] = []
-        extra = [{'glob': 'release-input/sub2api_*.tar.gz'}, {'glob': 'release-input/sub2api_*.zip'}]
+        extra = [{'glob': 'release-input/sub2api_*.tar.gz'}]
+        if all_platforms:
+            extra.append({'glob': 'release-input/sub2api_*.zip'})
         if args.simple:
             data['checksum'] = {'disable': True}
         else:
             data['release']['extra_files'] = extra
+            data['release']['replace_existing_artifacts'] = True
             data['checksum'] = {'name_template': 'checksums.txt', 'algorithm': 'sha256', 'extra_files': extra}
     Path(args.output).write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
@@ -120,9 +129,10 @@ def collect(args):
 
 
 def verify(args):
+    all_platforms = bool(getattr(args, 'all_platforms', False)) and not args.simple
     directory = Path(args.input)
     expected = set()
-    for target in targets(args.simple):
+    for target in targets(args.simple, all_platforms):
         name = archive_name(args.version, target)
         manifest_name = f"manifest-{target['goos']}-{target['goarch']}.json"
         expected.update((name, manifest_name))
@@ -136,7 +146,8 @@ def verify(args):
 
 def contexts(args):
     verify(args)
-    for target in targets(args.simple):
+    all_platforms = bool(getattr(args, 'all_platforms', False)) and not args.simple
+    for target in targets(args.simple, all_platforms):
         if target['goos'] != 'linux':
             continue
         dest = Path(args.output) / target['goarch']
@@ -160,6 +171,7 @@ def main():
     p = commands.add_parser('plan')
     p.add_argument('--ref', required=True)
     p.add_argument('--simple', action='store_true')
+    p.add_argument('--all-platforms', action='store_true')
     p.add_argument('--dry-run', action='store_true')
     p.set_defaults(run=plan)
     p = commands.add_parser('config')
@@ -167,6 +179,7 @@ def main():
     p.add_argument('--goos')
     p.add_argument('--goarch')
     p.add_argument('--simple', action='store_true')
+    p.add_argument('--all-platforms', action='store_true')
     p.add_argument('--output', required=True)
     p.set_defaults(run=generate_config)
     p = commands.add_parser('collect')
@@ -178,6 +191,7 @@ def main():
         for arg in ('version', 'sha', 'input'):
             p.add_argument('--' + arg, required=True)
         p.add_argument('--simple', action='store_true')
+        p.add_argument('--all-platforms', action='store_true')
         if command == 'contexts':
             p.add_argument('--output', required=True)
         p.set_defaults(run=handler)

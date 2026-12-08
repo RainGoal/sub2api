@@ -32,10 +32,10 @@ class ReleaseMatrixTest(unittest.TestCase):
         Path('backend/cmd/server').mkdir(parents=True)
         release.VERSION_FILE.write_text('9.8.7\n')
 
-    def fixture_artifacts(self, simple=False):
+    def fixture_artifacts(self, simple=False, all_platforms=False):
         directory = Path('release-input')
         directory.mkdir()
-        for target in release.targets(simple):
+        for target in release.targets(simple, all_platforms):
             name = release.archive_name('9.8.7', target)
             archive = directory / name
             if target['goos'] == 'linux':
@@ -49,13 +49,20 @@ class ReleaseMatrixTest(unittest.TestCase):
             metadata = {'version': '9.8.7', 'sha': 'a' * 40, 'target': target,
                         'archive': name, 'sha256': release.sha256(archive)}
             (directory / f"manifest-{target['goos']}-{target['goarch']}.json").write_text(json.dumps(metadata))
-        return argparse.Namespace(input='release-input', version='9.8.7', sha='a' * 40, simple=simple, output='contexts')
+        return argparse.Namespace(input='release-input', version='9.8.7', sha='a' * 40,
+                                  simple=simple, all_platforms=all_platforms, output='contexts')
 
-    def test_full_and_simple_matrix_match_existing_targets(self):
-        full = release.targets()
+    def test_default_linux_full_and_simple_matrix_targets(self):
+        default_linux = release.targets()
+        self.assertEqual(default_linux, [
+            {'goos': 'linux', 'goarch': 'amd64'},
+            {'goos': 'linux', 'goarch': 'arm64'},
+        ])
+        full = release.targets(all_platforms=True)
         self.assertEqual(len(full), 5)
         self.assertNotIn({'goos': 'windows', 'goarch': 'arm64'}, full)
-        self.assertEqual(release.targets(True), [{'goos': 'linux', 'goarch': 'amd64'}])
+        self.assertEqual(release.targets(simple=True), [{'goos': 'linux', 'goarch': 'amd64'}])
+        self.assertEqual(release.targets(simple=True, all_platforms=True), [{'goos': 'linux', 'goarch': 'amd64'}])
 
     def test_leaf_keeps_packaging_and_selects_only_one_target(self):
         original = release.config()
@@ -70,10 +77,11 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertIn('{{ .Env.RELEASE_DATE }}', '\n'.join(leaf['builds'][0]['ldflags']))
 
     def test_publication_config_has_no_compilation_or_docker_work(self):
-        for simple in (False, True):
-            with self.subTest(simple=simple):
+        for simple, all_platforms in ((False, False), (False, True), (True, False)):
+            with self.subTest(simple=simple, all_platforms=all_platforms):
                 original = release.config(simple)
-                release.generate_config(argparse.Namespace(mode='publish', simple=simple, output='publisher.yaml'))
+                release.generate_config(argparse.Namespace(
+                    mode='publish', simple=simple, all_platforms=all_platforms, output='publisher.yaml'))
                 data = yaml.safe_load(Path('publisher.yaml').read_text())
                 self.assertTrue(data['builds'][0]['skip'])
                 self.assertFalse(data['archives'])
@@ -84,15 +92,24 @@ class ReleaseMatrixTest(unittest.TestCase):
                     self.assertTrue(data['checksum']['disable'])
                     self.assertTrue(data['release']['skip_upload'])
                 else:
-                    self.assertEqual(data['checksum']['extra_files'], data['release']['extra_files'])
+                    expected_extra = [{'glob': 'release-input/sub2api_*.tar.gz'}]
+                    if all_platforms:
+                        expected_extra.append({'glob': 'release-input/sub2api_*.zip'})
+                    self.assertEqual(data['release']['extra_files'], expected_extra)
+                    self.assertTrue(data['release']['replace_existing_artifacts'])
+                    self.assertEqual(data['checksum']['extra_files'], expected_extra)
 
     def test_collect_and_verify_hash_and_source_binding(self):
-        args = self.fixture_artifacts()
-        release.verify(args)
-        file = next(Path(args.input).glob('*.tar.gz'))
-        file.write_bytes(b'corrupted')
-        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-            release.verify(args)
+        for all_platforms in (False, True):
+            with self.subTest(all_platforms=all_platforms):
+                if Path('release-input').exists():
+                    shutil.rmtree('release-input')
+                args = self.fixture_artifacts(all_platforms=all_platforms)
+                release.verify(args)
+                file = next(Path(args.input).glob('*.tar.gz'))
+                file.write_bytes(b'corrupted')
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    release.verify(args)
 
     def test_missing_extra_and_wrong_commit_artifacts_are_rejected(self):
         args = self.fixture_artifacts(True)
@@ -133,10 +150,21 @@ class ReleaseMatrixTest(unittest.TestCase):
 
     def test_dry_run_plan_resolves_matrix_without_a_new_tag(self):
         with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs', 'GITHUB_REPOSITORY_OWNER': 'ExampleOwner'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
-            release.plan(argparse.Namespace(ref='feature/matrix', dry_run=True, simple=False))
+            release.plan(argparse.Namespace(ref='feature/matrix', dry_run=True, simple=False, all_platforms=False))
         output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
         self.assertEqual(output['dry_run'], 'true')
+        self.assertEqual(output['all_platforms'], 'false')
         self.assertEqual(output['owner_lower'], 'exampleowner')
+        self.assertEqual(json.loads(output['matrix'])['include'], [
+            {'goos': 'linux', 'goarch': 'amd64'},
+            {'goos': 'linux', 'goarch': 'arm64'},
+        ])
+
+        Path('outputs').unlink()
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs', 'GITHUB_REPOSITORY_OWNER': 'ExampleOwner'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
+            release.plan(argparse.Namespace(ref='feature/matrix', dry_run=True, simple=False, all_platforms=True))
+        output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
+        self.assertEqual(output['all_platforms'], 'true')
         self.assertEqual(len(json.loads(output['matrix'])['include']), 5)
 
     def test_docker_commands_do_not_publish_during_dry_run(self):
