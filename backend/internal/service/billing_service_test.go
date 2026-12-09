@@ -1418,6 +1418,44 @@ func TestCalculateCost_SupportsCacheBreakdown(t *testing.T) {
 	require.InDelta(t, expected5m+expected1h, cost.CacheCreationCost, 1e-10)
 }
 
+func TestCalculateCost_PartialCacheBreakdownBillsRemainderAt5mRate(t *testing.T) {
+	svc := &BillingService{
+		cfg: &config.Config{},
+		fallbackPrices: map[string]*ModelPricing{
+			"claude-sonnet-4": {
+				SupportsCacheBreakdown: true,
+				CacheCreation5mPrice:   4e-6,
+				CacheCreation1hPrice:   5e-6,
+			},
+		},
+	}
+	const rateMultiplier = 1.05
+	tests := []struct {
+		name       string
+		reported5m int
+		reported1h int
+		wantCost   float64
+	}{
+		{name: "partial 5m detail", reported5m: 88, wantCost: 100 * 4e-6},
+		{name: "partial 1h detail", reported1h: 60, wantCost: 40*4e-6 + 60*5e-6},
+		{name: "both details partial", reported5m: 60, reported1h: 25, wantCost: 75*4e-6 + 25*5e-6},
+		{name: "complete details", reported5m: 60, reported1h: 40, wantCost: 60*4e-6 + 40*5e-6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cost, err := svc.CalculateCost("claude-sonnet-4", UsageTokens{
+				CacheCreationTokens:   100,
+				CacheCreation5mTokens: tt.reported5m,
+				CacheCreation1hTokens: tt.reported1h,
+			}, rateMultiplier)
+			require.NoError(t, err)
+			require.InDelta(t, tt.wantCost, cost.CacheCreationCost, 1e-12)
+			require.InDelta(t, tt.wantCost, cost.TotalCost, 1e-12)
+			require.InDelta(t, tt.wantCost*rateMultiplier, cost.ActualCost, 1e-12)
+		})
+	}
+}
+
 func TestComputeCacheCreationCost_CapsContradictoryBreakdownAtAggregate(t *testing.T) {
 	svc := &BillingService{}
 	pricing := &ModelPricing{
