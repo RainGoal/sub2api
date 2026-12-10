@@ -7,18 +7,25 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { adminAPI } from '@/api'
-import { opsAPI, type OpsDashboardOverview, type OpsMetricThresholds, type OpsRealtimeTrafficSummary } from '@/api/admin/ops'
+import { opsAPI, type OpsDashboardOverview, type OpsGroupView, type OpsMetricThresholds, type OpsRealtimeTrafficSummary } from '@/api/admin/ops'
+import OpsGroupPicker from './OpsGroupPicker.vue'
+import OpsGroupViews from './OpsGroupViews.vue'
 import type { OpsRequestDetailsPreset } from './OpsRequestDetailsModal.vue'
 import { useAdminSettingsStore } from '@/stores'
 import { formatDateTimeLocalInput, formatNumber } from '@/utils/format'
-import { formatMemorySizeMB } from '../utils/opsFormatters'
+import { formatMemorySizeMB, getSLAThresholdLevel, getThresholdColorClass, type ThresholdLevel } from '../utils/opsFormatters'
 
 type RealtimeWindow = '1min' | '5min' | '30min' | '1h'
 
 interface Props {
   overview?: OpsDashboardOverview | null
   platform: string
-  groupId: number | null
+  groupId?: number | null
+  groupIds?: number[]
+  groupViews?: OpsGroupView[]
+  defaultGroupViewId?: string
+  savingGroupViews?: boolean
+  groupViewsReady?: boolean
   timeRange: string
   queryMode: string
   loading: boolean
@@ -33,7 +40,9 @@ interface Props {
 
 interface Emits {
   (e: 'update:platform', value: string): void
-  (e: 'update:group', value: number | null): void
+  (e: 'update:groupIds', value: number[]): void
+  (e: 'applyGroupView', view: OpsGroupView | null): void
+  (e: 'saveGroupViews', config: { group_views: OpsGroupView[]; default_group_view_id: string }, done: (saved: boolean) => void): void
   (e: 'update:timeRange', value: string): void
   (e: 'update:queryMode', value: string): void
   (e: 'update:customTimeRange', startTime: string, endTime: string): void
@@ -46,7 +55,7 @@ interface Emits {
   (e: 'exitFullscreen'): void
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { groupViewsReady: true })
 const emit = defineEmits<Emits>()
 
 const { t } = useI18n()
@@ -107,6 +116,10 @@ function formatCustomTimeRangeLabel(startTime: string, endTime: string): string 
 }
 
 const groups = ref<Array<{ id: number; name: string; platform: string }>>([])
+const groupsLoading = ref(false)
+const groupsLoadFailed = ref(false)
+const maxGroupSelection = 100
+const selectedGroups = computed(() => props.groupIds ?? (props.groupId ? [props.groupId] : []))
 
 const platformOptions = computed(() => [
   { value: '', label: t('common.all') },
@@ -133,43 +146,35 @@ const queryModeOptions = computed(() => [
   { value: 'preagg', label: t('admin.ops.queryMode.preagg') }
 ])
 
-const groupOptions = computed(() => {
-  const filtered = props.platform ? groups.value.filter((g) => g.platform === props.platform) : groups.value
-  return [{ value: null, label: t('common.all') }, ...filtered.map((g) => ({ value: g.id, label: g.name }))]
-})
+const groupOptions = computed(() => props.platform ? groups.value.filter((group) => group.platform === props.platform) : groups.value)
 
-watch(
-  () => props.platform,
-  (newPlatform) => {
-    if (!newPlatform) return
-    const currentGroup = groups.value.find((g) => g.id === props.groupId)
-    if (currentGroup && currentGroup.platform !== newPlatform) {
-      emit('update:group', null)
-    }
-  }
-)
-
-onMounted(async () => {
+async function loadGroups() {
+  if (groupsLoading.value) return
+  groupsLoading.value = true
+  groupsLoadFailed.value = false
   try {
     const list = await adminAPI.groups.getAll()
     groups.value = list.map((g) => ({ id: g.id, name: g.name, platform: g.platform }))
   } catch (e) {
     console.error('[OpsDashboardHeader] Failed to load groups', e)
-    groups.value = []
+    groupsLoadFailed.value = true
+  } finally {
+    groupsLoading.value = false
   }
-})
+}
+onMounted(loadGroups)
 
 function handlePlatformChange(val: string | number | boolean | null) {
-  emit('update:platform', String(val || ''))
+  const platform = String(val || '')
+  emit('update:platform', platform)
+  if (!platform) return
+  const incompatible = new Set(groups.value.filter((group) => group.platform !== platform).map((group) => group.id))
+  const retainedGroups = selectedGroups.value.filter((id) => !incompatible.has(id))
+  if (retainedGroups.length !== selectedGroups.value.length) emit('update:groupIds', retainedGroups)
 }
 
-function handleGroupChange(val: string | number | boolean | null) {
-  if (val === null || val === '' || typeof val === 'boolean') {
-    emit('update:group', null)
-    return
-  }
-  const id = typeof val === 'number' ? val : Number.parseInt(String(val), 10)
-  emit('update:group', Number.isFinite(id) && id > 0 ? id : null)
+function handleGroupViewsSave(config: { group_views: OpsGroupView[]; default_group_view_id: string }, done: (saved: boolean) => void) {
+  emit('saveGroupViews', config, done)
 }
 
 function handleTimeRangeChange(val: string | number | boolean | null) {
@@ -216,22 +221,6 @@ function openErrorDetails(kind: 'request' | 'upstream') {
 }
 
 // --- Threshold checking helpers ---
-type ThresholdLevel = 'normal' | 'warning' | 'critical'
-
-function getSLAThresholdLevel(slaPercent: number | null): ThresholdLevel {
-  if (slaPercent == null) return 'normal'
-  const threshold = props.thresholds?.sla_percent_min
-  if (threshold == null) return 'normal'
-
-  // SLA is "higher is better":
-  // - below threshold => critical
-  // - within +0.1% buffer => warning
-  const warningBuffer = 0.1
-
-  if (slaPercent < threshold) return 'critical'
-  if (slaPercent < threshold + warningBuffer) return 'warning'
-  return 'normal'
-}
 
 function getTTFTThresholdLevel(ttftMs: number | null): ThresholdLevel {
   if (ttftMs == null) return 'normal'
@@ -260,24 +249,15 @@ function getUpstreamErrorRateThresholdLevel(upstreamErrorRatePercent: number | n
   return 'normal'
 }
 
-function getThresholdColorClass(level: ThresholdLevel): string {
-  switch (level) {
-    case 'critical':
-      return 'text-red-600 dark:text-red-400'
-    case 'warning':
-      return 'text-yellow-600 dark:text-yellow-400'
-    default:
-      return 'text-green-600 dark:text-green-400'
-  }
-}
-
 // --- Realtime / Overview labels ---
 
 const totalRequestsLabel = computed(() => formatNumber(overview.value?.request_count_total ?? 0))
 const totalTokensLabel = computed(() => formatNumber(overview.value?.token_consumed ?? 0))
 
 const realtimeTrafficSummary = ref<OpsRealtimeTrafficSummary | null>(null)
-const realtimeTrafficLoading = ref(false)
+let realtimeRequest = 0
+let loadingRealtimeScope = ''
+const realtimeScope = computed(() => JSON.stringify([realtimeWindow.value, props.platform, selectedGroups.value]))
 
 function makeZeroRealtimeTrafficSummary(): OpsRealtimeTrafficSummary {
   const now = new Date().toISOString()
@@ -286,36 +266,43 @@ function makeZeroRealtimeTrafficSummary(): OpsRealtimeTrafficSummary {
     start_time: now,
     end_time: now,
     platform: props.platform,
-    group_id: props.groupId,
+    group_id: selectedGroups.value.length === 1 ? selectedGroups.value[0] : null,
     qps: { current: 0, peak: 0, avg: 0 },
     tps: { current: 0, peak: 0, avg: 0 }
   }
 }
 
 async function loadRealtimeTrafficSummary() {
-  if (realtimeTrafficLoading.value) return
+  const scope = realtimeScope.value
+  if (loadingRealtimeScope === scope) return
   if (!adminSettingsStore.opsRealtimeMonitoringEnabled) {
     realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
     return
   }
-  realtimeTrafficLoading.value = true
+  const request = ++realtimeRequest
+  if (loadingRealtimeScope) realtimeTrafficSummary.value = null
+  loadingRealtimeScope = scope
+  const ids = selectedGroups.value
   try {
-    const res = await opsAPI.getRealtimeTrafficSummary(realtimeWindow.value, props.platform, props.groupId)
+    const res = await opsAPI.getRealtimeTrafficSummary(realtimeWindow.value, props.platform, ids.length === 1 ? ids[0] : null, ids.length > 1 ? ids : undefined)
+    if (request !== realtimeRequest || scope !== realtimeScope.value) return
     if (res && res.enabled === false) {
       adminSettingsStore.setOpsRealtimeMonitoringEnabledLocal(false)
     }
     realtimeTrafficSummary.value = res?.summary ?? null
   } catch (err) {
+    if (request !== realtimeRequest || scope !== realtimeScope.value) return
     console.error('[OpsDashboardHeader] Failed to load realtime traffic summary', err)
     realtimeTrafficSummary.value = null
   } finally {
-    realtimeTrafficLoading.value = false
+    if (request === realtimeRequest) loadingRealtimeScope = ''
   }
 }
 
 watch(
-  () => [realtimeWindow.value, props.platform, props.groupId] as const,
+  realtimeScope,
   () => {
+    realtimeTrafficSummary.value = null
     loadRealtimeTrafficSummary()
   },
   { immediate: true }
@@ -326,6 +313,8 @@ watch(
   (enabled) => {
     if (!enabled) {
       // Keep UI stable when realtime monitoring is turned off.
+      realtimeRequest++
+      loadingRealtimeScope = ''
       realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
     } else {
       loadRealtimeTrafficSummary()
@@ -394,6 +383,7 @@ const slaPercent = computed(() => {
   if ((overview.value?.request_count_sla ?? 0) <= 0) return null
   return v * 100
 })
+const slaThresholdLevel = computed(() => getSLAThresholdLevel(slaPercent.value, props.thresholds?.sla_percent_min))
 
 const errorRatePercent = computed(() => {
   const v = overview.value?.error_rate
@@ -893,7 +883,7 @@ function handleToolbarRefresh() {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3">
+      <div class="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto">
         <template v-if="!props.fullscreen">
           <Select
             :model-value="platform"
@@ -902,11 +892,15 @@ function handleToolbarRefresh() {
             @update:model-value="handlePlatformChange"
           />
 
-          <Select
-            :model-value="groupId"
-            :options="groupOptions"
-            class="w-full sm:w-[160px]"
-            @update:model-value="handleGroupChange"
+          <OpsGroupPicker
+            :model-value="selectedGroups"
+            :groups="groupOptions"
+            :max-groups="maxGroupSelection"
+            :loading="groupsLoading"
+            :load-failed="groupsLoadFailed"
+            class="w-full sm:w-[180px]"
+            @update:model-value="emit('update:groupIds', $event)"
+            @retry="loadGroups"
           />
 
           <div class="mx-1 hidden h-4 w-[1px] bg-gray-200 dark:bg-dark-700 sm:block"></div>
@@ -976,20 +970,37 @@ function handleToolbarRefresh() {
           <span class="hidden sm:inline">{{ t('common.settings') }}</span>
         </button>
 
-        <!-- Enter Fullscreen Button (hidden in fullscreen mode) -->
         <button
-          v-if="!props.fullscreen"
           type="button"
           class="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
-          :title="t('admin.ops.fullscreen.enter')"
-          @click="emit('enterFullscreen')"
+          :title="t(props.fullscreen ? 'admin.ops.fullscreen.exit' : 'admin.ops.fullscreen.enter')"
+          @click="props.fullscreen ? emit('exitFullscreen') : emit('enterFullscreen')"
         >
           <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            <path v-if="props.fullscreen" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 4v5H4m0-5 5 5m6-5v5h5m0-5-5 5M9 20v-5H4m0 5 5-5m6 5v-5h5m0 5-5-5" />
+            <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
           </svg>
         </button>
       </div>
     </div>
+
+    <OpsGroupViews
+      v-if="!props.fullscreen"
+      :platform="platform"
+      :platform-options="platformOptions"
+      :groups="groups"
+      :group-ids="selectedGroups"
+      :views="groupViews ?? []"
+      :default-view-id="defaultGroupViewId ?? ''"
+      :saving="savingGroupViews ?? false"
+      :ready="groupViewsReady"
+      :max-groups="maxGroupSelection"
+      :groups-loading="groupsLoading"
+      :groups-load-failed="groupsLoadFailed"
+      @apply="emit('applyGroupView', $event)"
+      @save="handleGroupViewsSave"
+      @retry-groups="loadGroups"
+    />
 
     <div v-if="overview" class="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <!-- Left: Health + Realtime -->
@@ -1250,7 +1261,7 @@ function handleToolbarRefresh() {
             <div class="flex items-center gap-2">
               <span class="text-[10px] font-bold uppercase text-gray-400">{{ t('admin.ops.sla') }}</span>
               <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.sla')" />
-              <span class="h-1.5 w-1.5 rounded-full" :class="getSLAThresholdLevel(slaPercent) === 'critical' ? 'bg-red-500' : getSLAThresholdLevel(slaPercent) === 'warning' ? 'bg-yellow-500' : 'bg-green-500'"></span>
+              <span class="h-1.5 w-1.5 rounded-full" :class="slaThresholdLevel === 'critical' ? 'bg-red-500' : slaThresholdLevel === 'warning' ? 'bg-yellow-500' : 'bg-green-500'"></span>
             </div>
             <button
               v-if="!props.fullscreen"
@@ -1261,11 +1272,11 @@ function handleToolbarRefresh() {
               {{ t('admin.ops.requestDetails.details') }}
             </button>
           </div>
-          <div class="mt-2 text-3xl font-black" :class="getThresholdColorClass(getSLAThresholdLevel(slaPercent))">
+          <div class="mt-2 text-3xl font-black" :class="getThresholdColorClass(slaThresholdLevel)">
             {{ slaPercent == null ? '-' : `${slaPercent.toFixed(3)}%` }}
           </div>
           <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
-            <div class="h-full transition-all" :class="getSLAThresholdLevel(slaPercent) === 'critical' ? 'bg-red-500' : getSLAThresholdLevel(slaPercent) === 'warning' ? 'bg-yellow-500' : 'bg-green-500'" :style="{ width: `${Math.max((slaPercent ?? 0) - 90, 0) * 10}%` }"></div>
+            <div class="h-full transition-all" :class="slaThresholdLevel === 'critical' ? 'bg-red-500' : slaThresholdLevel === 'warning' ? 'bg-yellow-500' : 'bg-green-500'" :style="{ width: `${Math.max((slaPercent ?? 0) - 90, 0) * 10}%` }"></div>
           </div>
           <div class="mt-3 text-xs">
             <div class="flex justify-between">

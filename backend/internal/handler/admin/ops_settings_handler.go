@@ -226,6 +226,30 @@ func (h *OpsHandler) UpdateAdvancedSettings(c *gin.Context) {
 	response.Success(c, updated)
 }
 
+// UpdateGroupViews patches saved Ops views, the default view and pinned groups.
+// PATCH /api/v1/admin/ops/settings/group-views
+func (h *OpsHandler) UpdateGroupViews(c *gin.Context) {
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+	if err := h.opsService.RequireMonitoringEnabled(c.Request.Context()); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	var patch service.OpsGroupViewsPatch
+	if err := c.ShouldBindJSON(&patch); err != nil || patch.GroupViews == nil && patch.DefaultGroupViewID == nil && patch.PinnedGroupIDs == nil {
+		response.BadRequest(c, "Invalid group views update")
+		return
+	}
+	updated, err := h.opsService.UpdateOpsGroupViews(c.Request.Context(), patch)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, updated)
+}
+
 // GetMetricThresholds returns Ops metric thresholds (DB-backed).
 // GET /api/v1/admin/ops/settings/metric-thresholds
 func (h *OpsHandler) GetMetricThresholds(c *gin.Context) {

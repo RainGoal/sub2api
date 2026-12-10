@@ -115,6 +115,23 @@ func (r *settingRepository) CompareAndSwapPaymentInvoiceConfig(ctx context.Conte
 	return n == 1, err
 }
 
+// CompareAndSwapOpsAdvancedSettings keeps partial dashboard updates from replacing concurrent changes.
+func (r *settingRepository) CompareAndSwapOpsAdvancedSettings(ctx context.Context, expected *string, value string) (bool, error) {
+	const key = service.SettingKeyOpsAdvancedSettings
+	now := time.Now()
+	if expected == nil {
+		err := r.client.Setting.Create().SetKey(key).SetValue(value).SetUpdatedAt(now).
+			OnConflictColumns(setting.FieldKey).DoNothing().Exec(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	n, err := r.client.Setting.Update().Where(setting.KeyEQ(key), setting.ValueEQ(*expected)).
+		SetValue(value).SetUpdatedAt(now).Save(ctx)
+	return n == 1, err
+}
+
 // ReplaceExistingAdminAPIKey 原子轮换仍存在的旧版管理员密钥。
 // 受影响行数为零表示密钥已被删除或不存在，绝不能通过 upsert 重新创建。
 func (r *settingRepository) ReplaceExistingAdminAPIKey(ctx context.Context, value string) (bool, error) {

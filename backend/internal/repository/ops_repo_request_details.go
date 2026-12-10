@@ -40,8 +40,8 @@ func (r *opsRepository) ListRequestDetails(ctx context.Context, filter *service.
 		if platform := strings.TrimSpace(strings.ToLower(filter.Platform)); platform != "" {
 			addCondition(fmt.Sprintf("platform = $%d", len(args)+1), platform)
 		}
-		if filter.GroupID != nil && *filter.GroupID > 0 {
-			addCondition(fmt.Sprintf("group_id = $%d", len(args)+1), *filter.GroupID)
+		if condition, arg := opsGroupCondition("group_id", len(args)+1, filter.GroupID, filter.GroupIDs); condition != "" {
+			addCondition(condition, arg)
 		}
 
 		if filter.UserID != nil && *filter.UserID > 0 {

@@ -6,7 +6,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores'
-import { opsAPI, type OpsRequestDetailsParams, type OpsRequestDetail } from '@/api/admin/ops'
+import { buildOpsGroupParams, opsAPI, type OpsRequestDetailsParams, type OpsRequestDetail } from '@/api/admin/ops'
 import { parseTimeRangeMinutes, formatDateTime } from '../utils/opsFormatters'
 import { getAccountNameMap } from '../utils/accountNameMap'
 
@@ -21,9 +21,12 @@ export interface OpsRequestDetailsPreset {
 interface Props {
   modelValue: boolean
   timeRange: string
+  customStartTime?: string | null
+  customEndTime?: string | null
   preset: OpsRequestDetailsPreset
   platform?: string
   groupId?: number | null
+  groupIds?: readonly number[]
   resumeState?: boolean
 }
 
@@ -64,6 +67,9 @@ const rangeLabel = computed(() => {
 })
 
 function buildTimeParams(): Pick<OpsRequestDetailsParams, 'start_time' | 'end_time'> {
+  if (props.timeRange === 'custom' && props.customStartTime && props.customEndTime) {
+    return { start_time: props.customStartTime, end_time: props.customEndTime }
+  }
   const minutes = parseTimeRangeMinutes(props.timeRange)
   const endTime = new Date()
   const startTime = new Date(endTime.getTime() - minutes * 60 * 1000)
@@ -73,12 +79,16 @@ function buildTimeParams(): Pick<OpsRequestDetailsParams, 'start_time' | 'end_ti
   }
 }
 
+let latestFetch = 0
+
 const fetchData = async () => {
   if (!props.modelValue) return
+  const fetch = ++latestFetch
   loading.value = true
   try {
     const params: OpsRequestDetailsParams = {
       ...buildTimeParams(),
+      ...buildOpsGroupParams(props.groupIds, props.groupId),
       page: page.value,
       page_size: pageSize.value,
       kind: props.preset.kind ?? 'all',
@@ -87,22 +97,23 @@ const fetchData = async () => {
 
     const platform = (props.platform || '').trim()
     if (platform) params.platform = platform
-    if (typeof props.groupId === 'number' && props.groupId > 0) params.group_id = props.groupId
 
     if (typeof props.preset.min_duration_ms === 'number') params.min_duration_ms = props.preset.min_duration_ms
     if (typeof props.preset.max_duration_ms === 'number') params.max_duration_ms = props.preset.max_duration_ms
 
     const res = await opsAPI.listRequestDetails(params)
+    if (fetch !== latestFetch) return
     items.value = res.items || []
     total.value = res.total || 0
     refreshAccountNames()
   } catch (e: any) {
+    if (fetch !== latestFetch) return
     console.error('[OpsRequestDetailsModal] Failed to fetch request details', e)
     appStore.showError(e?.message || t('admin.ops.requestDetails.failedToLoad'))
     items.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (fetch === latestFetch) loading.value = false
   }
 }
 
@@ -120,16 +131,20 @@ watch(
 
 watch(
   () => [
+    props.modelValue,
     props.timeRange,
+    props.customStartTime,
+    props.customEndTime,
     props.platform,
     props.groupId,
+    props.groupIds,
     props.preset.kind,
     props.preset.sort,
     props.preset.min_duration_ms,
     props.preset.max_duration_ms
   ],
-  () => {
-    if (!props.modelValue) return
+  ([open], [wasOpen]) => {
+    if (!open || !wasOpen) return
     page.value = 1
     fetchData()
   }

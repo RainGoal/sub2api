@@ -9,6 +9,7 @@ type OpsOpenAITokenStatsFilter struct {
 
 	Platform string
 	GroupID  *int64
+	GroupIDs []int64
 
 	// Pagination mode (default): page/page_size
 	Page     int
@@ -37,8 +38,9 @@ type OpsOpenAITokenStatsResponse struct {
 	StartTime time.Time `json:"start_time"`
 	EndTime   time.Time `json:"end_time"`
 
-	Platform string `json:"platform,omitempty"`
-	GroupID  *int64 `json:"group_id,omitempty"`
+	Platform string  `json:"platform,omitempty"`
+	GroupID  *int64  `json:"group_id,omitempty"`
+	GroupIDs []int64 `json:"group_ids,omitempty"`
 
 	Items []*OpsOpenAITokenStatsItem `json:"items"`
 

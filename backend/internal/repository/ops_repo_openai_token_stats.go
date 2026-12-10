@@ -29,6 +29,7 @@ func (r *opsRepository) GetOpenAITokenStats(ctx context.Context, filter *service
 		EndTime:   filter.EndTime.UTC(),
 		Platform:  strings.TrimSpace(strings.ToLower(filter.Platform)),
 		GroupID:   filter.GroupID,
+		GroupIDs:  filter.GroupIDs,
 	}
 
 	join, where, baseArgs, next := buildUsageWhere(dashboardFilter, dashboardFilter.StartTime, dashboardFilter.EndTime, 1)
@@ -130,6 +131,7 @@ ORDER BY request_count DESC, model ASC`
 		EndTime:   dashboardFilter.EndTime,
 		Platform:  dashboardFilter.Platform,
 		GroupID:   dashboardFilter.GroupID,
+		GroupIDs:  dashboardFilter.GroupIDs,
 		Items:     items,
 		Total:     total,
 	}

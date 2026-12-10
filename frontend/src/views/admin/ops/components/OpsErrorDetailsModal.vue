@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import OpsErrorLogTable from './OpsErrorLogTable.vue'
-import { opsAPI, type OpsErrorLog } from '@/api/admin/ops'
+import { buildOpsGroupParams, opsAPI, type OpsErrorListQueryParams, type OpsErrorLog } from '@/api/admin/ops'
 import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
 
 interface Props {
@@ -14,6 +14,7 @@ interface Props {
   customEndTime?: string | null
   platform?: string
   groupId?: number | null
+  groupIds?: readonly number[]
   errorType: 'request' | 'upstream'
   resumeState?: boolean
 }
@@ -99,12 +100,16 @@ function onSort(nextSortBy: string, nextSortOrder: 'asc' | 'desc') {
   void fetchErrorLogs()
 }
 
+let latestFetch = 0
+
 async function fetchErrorLogs() {
   if (!props.show) return
 
+  const fetch = ++latestFetch
   loading.value = true
   try {
-    const params: Record<string, any> = {
+    const params: OpsErrorListQueryParams = {
+      ...buildOpsGroupParams(props.groupIds, props.groupId),
       page: page.value,
       page_size: pageSize.value,
       view: viewMode.value,
@@ -126,7 +131,6 @@ async function fetchErrorLogs() {
 
     const platform = String(props.platform || '').trim()
     if (platform) params.platform = platform
-    if (typeof props.groupId === 'number' && props.groupId > 0) params.group_id = props.groupId
 
     if (q.value.trim()) params.q = q.value.trim()
     if (statusCode.value === 'other') params.status_codes_other = '1'
@@ -142,14 +146,16 @@ async function fetchErrorLogs() {
     const res = props.errorType === 'upstream'
       ? await opsAPI.listUpstreamErrors(params)
       : await opsAPI.listRequestErrors(params)
+    if (fetch !== latestFetch) return
     rows.value = res.items || []
     total.value = res.total || 0
   } catch (err) {
+    if (fetch !== latestFetch) return
     console.error('[OpsErrorDetailsModal] Failed to fetch error logs', err)
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (fetch === latestFetch) loading.value = false
   }
 }
 
@@ -172,13 +178,14 @@ watch(
     page.value = 1
     pageSize.value = 10
     resetFilters()
-  }
+  },
+  { immediate: true }
 )
 
 watch(
-  () => [props.timeRange, props.customStartTime, props.customEndTime, props.platform, props.groupId] as const,
-  () => {
-    if (!props.show) return
+  () => [props.show, props.timeRange, props.customStartTime, props.customEndTime, props.platform, props.groupId, props.groupIds] as const,
+  ([show], [wasOpen]) => {
+    if (!show || !wasOpen) return
     page.value = 1
     fetchErrorLogs()
   }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -37,17 +37,13 @@ func (h *OpsHandler) GetConcurrencyStats(c *gin.Context) {
 	}
 
 	platformFilter := strings.TrimSpace(c.Query("platform"))
-	var groupID *int64
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		groupID = &id
+	groupID, groupIDs, err := parseOpsGroupFilter(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
-	platform, group, account, collectedAt, err := h.opsService.GetConcurrencyStats(c.Request.Context(), platformFilter, groupID)
+	platform, group, account, collectedAt, err := h.opsService.GetConcurrencyStats(c.Request.Context(), platformFilter, groupID, groupIDs...)
 	if err != nil {
 		if isOpsRealtimeRequestCanceled(c, err) {
 			return
@@ -136,17 +132,13 @@ func (h *OpsHandler) GetAccountAvailability(c *gin.Context) {
 	}
 
 	platform := strings.TrimSpace(c.Query("platform"))
-	var groupID *int64
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		groupID = &id
+	groupID, groupIDs, err := parseOpsGroupFilter(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
-	platformStats, groupStats, accountStats, collectedAt, err := h.opsService.GetAccountAvailabilityStats(c.Request.Context(), platform, groupID)
+	platformStats, groupStats, accountStats, collectedAt, err := h.opsService.GetAccountAvailabilityStats(c.Request.Context(), platform, groupID, groupIDs...)
 	if err != nil {
 		if isOpsRealtimeRequestCanceled(c, err) {
 			return
@@ -219,14 +211,10 @@ func (h *OpsHandler) GetRealtimeTrafficSummary(c *gin.Context) {
 	}
 
 	platform := strings.TrimSpace(c.Query("platform"))
-	var groupID *int64
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		groupID = &id
+	groupID, groupIDs, err := parseOpsGroupFilter(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	endTime := time.Now().UTC()
@@ -239,6 +227,7 @@ func (h *OpsHandler) GetRealtimeTrafficSummary(c *gin.Context) {
 			EndTime:   endTime,
 			Platform:  platform,
 			GroupID:   groupID,
+			GroupIDs:  groupIDs,
 			QPS:       service.OpsRateSummary{},
 			TPS:       service.OpsRateSummary{},
 		}
@@ -255,6 +244,7 @@ func (h *OpsHandler) GetRealtimeTrafficSummary(c *gin.Context) {
 		EndTime:   endTime,
 		Platform:  platform,
 		GroupID:   groupID,
+		GroupIDs:  groupIDs,
 		QueryMode: service.OpsQueryModeRaw,
 	}
 

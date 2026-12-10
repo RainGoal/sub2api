@@ -30,6 +30,58 @@ export default {
       loadingText: 'loading',
       ready: 'ready',
       autoRefreshRemaining: 'Remaining {seconds}s',
+      groupViews: {
+        title: 'Monitoring views',
+        manage: 'Manage views',
+        create: 'New view',
+        saveCurrent: 'Save current selection',
+        default: 'Default',
+        setDefault: 'Set as default',
+        unsetDefault: 'Clear default',
+        empty: 'No saved views.',
+        groups: 'Groups',
+        allGroups: 'All groups',
+        selectedGroups: '{count} group selected | {count} groups selected',
+        searchGroups: 'Search groups',
+        selectMatches: 'Select matches',
+        groupsLoadFailed: 'Could not load groups.',
+        groupLimit: 'Select up to {count} groups. Search to narrow the list.',
+        viewLimit: 'You can save up to {count} views.',
+        nameLimit: 'Use at most {count} characters.',
+        failedToLoad: 'Could not load monitoring views and watched groups.',
+        settingsError: 'Could not save monitoring views and watched groups.'
+      },
+      groupHealth: {
+        title: 'Group SLA health',
+        group: 'Group',
+        availability: 'SLA availability',
+        slaTraffic: 'SLA errors / requests',
+        impact: 'Impact on overall SLA',
+        impactHint: 'Change in overall SLA if this group is excluded. A positive value means the group lowers overall SLA.',
+        percentagePoints: '{value} pp',
+        errorShare: '{share} of SLA errors',
+        upstream: 'Upstream errors',
+        upstreamOther: 'Other',
+        watchGroup: 'Watch {group}',
+        errorDetails: 'Error details',
+        search: 'Search group names',
+        onlyAbnormal: 'Issues only',
+        onlyPinned: 'Watched only',
+        minRequests: 'Min. SLA requests',
+        sortBy: 'Sort by',
+        sort: {
+          drag: 'SLA impact',
+          sla: 'Lowest SLA',
+          errors: 'Most SLA errors',
+          requests: 'Most requests',
+          pinned: 'Watched first'
+        },
+        lowSample: 'Hidden below the request minimum: {count}',
+        empty: 'No group activity in this time range.',
+        noMatches: 'No groups match these filters.',
+        failedToLoad: 'Could not load group SLA health.',
+        retry: 'Retry'
+      },
       systemLogs: {
         title: 'System Logs',
         description: 'Newest logs are shown first. Filter, search, and clean up by condition.',
@@ -186,7 +238,8 @@ export default {
         }
       },
       fullscreen: {
-        enter: 'Enter Fullscreen'
+        enter: 'Enter Fullscreen',
+        exit: 'Exit Fullscreen'
       },
       diagnosis: {
         title: 'Smart Diagnosis',

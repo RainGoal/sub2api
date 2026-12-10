@@ -110,6 +110,7 @@ type OpsAdvancedSettings struct {
 	DisplayAlertEvents              bool `json:"display_alert_events"`
 	AutoRefreshEnabled              bool `json:"auto_refresh_enabled"`
 	AutoRefreshIntervalSec          int  `json:"auto_refresh_interval_seconds"`
+	OpsGroupViewsSettings
 }
 
 type OpsOpenAIAccountQuotaAutoPauseSettings struct {

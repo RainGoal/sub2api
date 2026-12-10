@@ -3,7 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -28,8 +28,22 @@ type opsDashboardSnapshotV2CacheKey struct {
 	EndTime      string               `json:"end_time"`
 	Platform     string               `json:"platform"`
 	GroupID      *int64               `json:"group_id"`
+	GroupIDs     []int64              `json:"group_ids,omitempty"`
 	QueryMode    service.OpsQueryMode `json:"mode"`
 	BucketSecond int                  `json:"bucket_second"`
+}
+
+func buildOpsDashboardSnapshotV2CacheKey(filter *service.OpsDashboardFilter, bucketSeconds int) string {
+	key, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
+		StartTime:    filter.StartTime.UTC().Format(time.RFC3339),
+		EndTime:      filter.EndTime.UTC().Format(time.RFC3339),
+		Platform:     filter.Platform,
+		GroupID:      filter.GroupID,
+		GroupIDs:     filter.GroupIDs,
+		QueryMode:    filter.QueryMode,
+		BucketSecond: bucketSeconds,
+	})
+	return string(key)
 }
 
 // GetDashboardSnapshotV2 returns ops dashboard core snapshot in one request.
@@ -56,25 +70,13 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
 
-	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
-		StartTime:    startTime.UTC().Format(time.RFC3339),
-		EndTime:      endTime.UTC().Format(time.RFC3339),
-		Platform:     filter.Platform,
-		GroupID:      filter.GroupID,
-		QueryMode:    filter.QueryMode,
-		BucketSecond: bucketSeconds,
-	})
-	cacheKey := string(keyRaw)
+	cacheKey := buildOpsDashboardSnapshotV2CacheKey(filter, bucketSeconds)
 
 	if cached, ok := opsDashboardSnapshotV2Cache.Get(cacheKey); ok {
 		if cached.ETag != "" {

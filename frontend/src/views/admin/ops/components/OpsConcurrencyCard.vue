@@ -6,6 +6,7 @@ import { opsAPI, type OpsAccountAvailabilityStatsResponse, type OpsConcurrencySt
 interface Props {
   platformFilter?: string
   groupIdFilter?: number | null
+  groupIdsFilter?: readonly number[]
   refreshToken: number
 }
 
@@ -41,7 +42,7 @@ const displayDimension = computed<'platform' | 'group' | 'account' | 'user'>(() 
   if (typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0) {
     return 'account'
   }
-  if (props.platformFilter) {
+  if (props.platformFilter || props.groupIdsFilter?.length) {
     return 'group'
   }
   return 'platform'
@@ -260,37 +261,43 @@ const displayTitle = computed(() => {
 })
 
 async function loadData() {
+  const seq = ++latestLoad
   loading.value = true
   errorMessage.value = ''
   try {
     if (showByUser.value) {
       // 用户视图模式只加载用户并发数据
       const userData = await opsAPI.getUserConcurrencyStats()
+      if (seq !== latestLoad) return
       userConcurrency.value = userData
     } else {
       // 常规模式加载账号/平台/分组数据
       const [concData, availData] = await Promise.all([
-        opsAPI.getConcurrencyStats(props.platformFilter, props.groupIdFilter),
-        opsAPI.getAccountAvailabilityStats(props.platformFilter, props.groupIdFilter)
+        opsAPI.getConcurrencyStats(props.platformFilter, props.groupIdFilter, props.groupIdsFilter),
+        opsAPI.getAccountAvailabilityStats(props.platformFilter, props.groupIdFilter, props.groupIdsFilter)
       ])
+      if (seq !== latestLoad) return
       concurrency.value = concData
       availability.value = availData
     }
   } catch (err: any) {
+    if (seq !== latestLoad) return
     console.error('[OpsConcurrencyCard] Failed to load data', err)
     errorMessage.value = err?.response?.data?.detail || t('admin.ops.concurrency.loadFailed')
   } finally {
-    loading.value = false
+    if (seq === latestLoad) loading.value = false
   }
 }
 
 // 刷新节奏由父组件统一控制（OpsDashboard Header 的刷新状态/倒计时）
+let latestLoad = 0
 watch(
-  () => props.refreshToken,
+  () => [props.refreshToken, props.platformFilter, props.groupIdFilter, props.groupIdsFilter] as const,
   () => {
     if (!realtimeEnabled.value) return
     loadData()
-  }
+  },
+  { immediate: true }
 )
 
 // 切换用户视图时重新加载数据

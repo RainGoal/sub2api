@@ -149,25 +149,19 @@ ORDER BY bucket ASC`
 	var byPlatform []*service.OpsThroughputPlatformBreakdownItem
 	var topGroups []*service.OpsThroughputGroupBreakdownItem
 
-	platform := ""
-	if filter != nil {
-		platform = strings.TrimSpace(strings.ToLower(filter.Platform))
-	}
-	groupID := (*int64)(nil)
-	if filter != nil {
-		groupID = filter.GroupID
-	}
+	platform := strings.TrimSpace(strings.ToLower(filter.Platform))
+	hasGroupFilter := hasOpsGroupFilter(filter)
 
 	// Drilldown helpers:
 	// - No platform/group: totals by platform
 	// - Platform selected but no group: top groups in that platform
-	if platform == "" && (groupID == nil || *groupID <= 0) {
+	if platform == "" && !hasGroupFilter {
 		items, err := r.getThroughputBreakdownByPlatform(ctx, start, end)
 		if err != nil {
 			return nil, err
 		}
 		byPlatform = items
-	} else if platform != "" && (groupID == nil || *groupID <= 0) {
+	} else if platform != "" && !hasGroupFilter {
 		items, err := r.getThroughputTopGroupsByPlatform(ctx, start, end, platform, 10)
 		if err != nil {
 			return nil, err

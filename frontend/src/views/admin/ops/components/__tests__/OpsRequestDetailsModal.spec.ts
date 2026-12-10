@@ -13,7 +13,10 @@ const { listRequestDetails, listAccounts, viewport } = vi.hoisted(() => ({
 }))
 
 vi.mock('@vueuse/core', () => ({ useMediaQuery: () => ref(viewport.desktop) }))
-vi.mock('@/api/admin/ops', () => ({ opsAPI: { listRequestDetails } }))
+vi.mock('@/api/admin/ops', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/admin/ops')>(),
+  opsAPI: { listRequestDetails }
+}))
 vi.mock('@/api/admin/accounts', () => ({ accountsAPI: { list: listAccounts } }))
 vi.mock('@/api', () => ({ adminAPI: { groups: { getAll: vi.fn().mockResolvedValue([]) } } }))
 vi.mock('@/stores', () => ({
@@ -56,6 +59,23 @@ describe('Ops request latency details', () => {
       ],
       total: 2,
     })
+  })
+
+  it('passes multiple groups and the dashboard custom range to the request list', async () => {
+    const wrapper = await openDetails('duration_desc')
+    await wrapper.setProps({
+      groupIds: [2, 7],
+      timeRange: 'custom',
+      customStartTime: '2026-09-10T00:00:00Z',
+      customEndTime: '2026-09-10T02:00:00Z',
+    })
+    await flushPromises()
+    expect(listRequestDetails).toHaveBeenLastCalledWith(expect.objectContaining({
+      group_ids: '2,7',
+      start_time: '2026-09-10T00:00:00Z',
+      end_time: '2026-09-10T02:00:00Z',
+    }))
+    wrapper.unmount()
   })
 
   it('opens the TTFT card with first-token sorting and successful requests', async () => {

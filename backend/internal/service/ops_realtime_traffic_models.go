@@ -11,8 +11,9 @@ type OpsRealtimeTrafficSummary struct {
 	StartTime time.Time `json:"start_time"`
 	EndTime   time.Time `json:"end_time"`
 
-	Platform string `json:"platform"`
-	GroupID  *int64 `json:"group_id"`
+	Platform string  `json:"platform"`
+	GroupID  *int64  `json:"group_id"`
+	GroupIDs []int64 `json:"group_ids,omitempty"`
 
 	QPS OpsRateSummary `json:"qps"`
 	TPS OpsRateSummary `json:"tps"`

@@ -270,6 +270,7 @@ func registerOpsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		{
 			settings.GET("/metric-thresholds", h.Admin.Ops.GetMetricThresholds)
 			settings.PUT("/metric-thresholds", h.Admin.Ops.UpdateMetricThresholds)
+			settings.PATCH("/group-views", h.Admin.Ops.UpdateGroupViews)
 		}
 
 		// WebSocket realtime (QPS/TPS)
@@ -310,6 +311,7 @@ func registerOpsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		// Dashboard (vNext - raw path for MVP)
 		ops.GET("/dashboard/snapshot-v2", h.Admin.Ops.GetDashboardSnapshotV2)
 		ops.GET("/dashboard/overview", h.Admin.Ops.GetDashboardOverview)
+		ops.GET("/dashboard/group-health", h.Admin.Ops.GetDashboardGroupHealth)
 		ops.GET("/dashboard/throughput-trend", h.Admin.Ops.GetDashboardThroughputTrend)
 		ops.GET("/dashboard/latency-histogram", h.Admin.Ops.GetDashboardLatencyHistogram)
 		ops.GET("/dashboard/error-trend", h.Admin.Ops.GetDashboardErrorTrend)

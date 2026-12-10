@@ -30,6 +30,58 @@ export default {
       loadingText: '加载中...',
       ready: '就绪',
       autoRefreshRemaining: '剩余 {seconds}s',
+      groupViews: {
+        title: '监控视角',
+        manage: '管理视角',
+        create: '新建视角',
+        saveCurrent: '保存当前筛选',
+        default: '默认',
+        setDefault: '设为默认',
+        unsetDefault: '取消默认',
+        empty: '暂无已保存的视角。',
+        groups: '分组',
+        allGroups: '全部分组',
+        selectedGroups: '已选 {count} 个分组',
+        searchGroups: '搜索分组',
+        selectMatches: '全选搜索结果',
+        groupsLoadFailed: '分组加载失败。',
+        groupLimit: '最多选择 {count} 个分组，可搜索缩小范围。',
+        viewLimit: '最多保存 {count} 个视角。',
+        nameLimit: '名称最多 {count} 个字符。',
+        failedToLoad: '加载监控视角和关注分组失败。',
+        settingsError: '保存监控视角和关注分组失败。'
+      },
+      groupHealth: {
+        title: '分组 SLA 健康榜单',
+        group: '分组',
+        availability: 'SLA 可用率',
+        slaTraffic: 'SLA 错误数 / 请求数',
+        impact: '对整体 SLA 的影响',
+        impactHint: '剔除该分组后整体 SLA 的变化量。正值表示该分组拉低了整体 SLA。',
+        percentagePoints: '{value} 个百分点',
+        errorShare: '占 SLA 错误 {share}',
+        upstream: '上游错误',
+        upstreamOther: '其他',
+        watchGroup: '关注 {group}',
+        errorDetails: '错误明细',
+        search: '搜索分组名称',
+        onlyAbnormal: '仅看异常',
+        onlyPinned: '仅看关注分组',
+        minRequests: '最小 SLA 请求数',
+        sortBy: '排序',
+        sort: {
+          drag: '拖累度',
+          sla: 'SLA 最低',
+          errors: 'SLA 错误数最多',
+          requests: '请求量最多',
+          pinned: '关注优先'
+        },
+        lowSample: '{count} 个分组因低于最小请求数而隐藏',
+        empty: '所选时间范围内没有分组活动。',
+        noMatches: '没有符合筛选条件的分组。',
+        failedToLoad: '加载分组 SLA 健康榜单失败。',
+        retry: '重试'
+      },
       systemLogs: {
         title: '系统日志',
         description: '优先显示最新日志，可按条件筛选、搜索和清理。',
@@ -186,7 +238,8 @@ export default {
         endTime: '结束时间'
       },
       fullscreen: {
-        enter: '进入全屏'
+        enter: '进入全屏',
+        exit: '退出全屏'
       },
       diagnosis: {
         title: '智能诊断',

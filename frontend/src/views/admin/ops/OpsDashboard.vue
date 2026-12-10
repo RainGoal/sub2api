@@ -15,6 +15,11 @@
         :overview="overview"
         :platform="platform"
         :group-id="groupId"
+        :group-ids="groupIds"
+        :group-views="groupViewsSettings.group_views ?? []"
+        :default-group-view-id="groupViewsSettings.default_group_view_id ?? ''"
+        :saving-group-views="savingGroupViews"
+        :group-views-ready="groupViewsReady"
         :time-range="timeRange"
         :query-mode="queryMode"
         :loading="loading"
@@ -27,7 +32,9 @@
         :custom-end-time="customEndTime"
         @update:time-range="onTimeRangeChange"
         @update:platform="onPlatformChange"
-        @update:group="onGroupChange"
+        @update:group-ids="onGroupChange"
+        @apply-group-view="applyGroupView"
+        @save-group-views="saveGroupViews"
         @update:query-mode="onQueryModeChange"
         @update:custom-time-range="onCustomTimeRangeChange"
         @refresh="fetchData"
@@ -39,10 +46,24 @@
         @exit-fullscreen="exitFullscreen"
       />
 
+      <OpsGroupHealthCard
+        v-if="opsEnabled && !(loading && !hasLoadedOnce)"
+        :health="groupHealth"
+        :loading="loadingGroupHealth"
+        :error="groupHealthError"
+        :sla-threshold="metricThresholds?.sla_percent_min"
+        :pinned-group-ids="groupViewsSettings.pinned_group_ids ?? []"
+        :pin-saving="savingGroupViews || !groupViewsReady"
+        @focus="focusGroup"
+        @errors="openGroupErrors"
+        @toggle-pin="toggleGroupPin"
+        @retry="fetchData"
+      />
+
       <!-- Row: Concurrency + Throughput -->
       <div v-if="opsEnabled && !(loading && !hasLoadedOnce)" class="grid grid-cols-1 gap-6 lg:grid-cols-4">
         <div class="lg:col-span-1 min-h-[360px]">
-          <OpsConcurrencyCard :platform-filter="platform" :group-id-filter="groupId" :refresh-token="dashboardRefreshToken" />
+          <OpsConcurrencyCard :platform-filter="platform" :group-id-filter="groupId" :group-ids-filter="groupIds" :refresh-token="dashboardRefreshToken" />
         </div>
         <div class="lg:col-span-1 h-[360px]">
           <OpsSwitchRateTrendChart
@@ -89,6 +110,7 @@
         <OpsOpenAITokenStatsCard
           :platform-filter="platform"
           :group-id-filter="groupId"
+          :group-ids-filter="groupIds"
           :refresh-token="dashboardRefreshToken"
         />
       </div>
@@ -110,48 +132,56 @@
         <BaseDialog :show="showAlertRulesCard" :title="t('admin.ops.alertRules.title')" width="extra-wide" @close="showAlertRulesCard = false">
           <OpsAlertRulesCard />
         </BaseDialog>
-
-        <OpsErrorDetailsModal
-          :show="showErrorDetails"
-          :time-range="timeRange"
-          :custom-start-time="customStartTime"
-          :custom-end-time="customEndTime"
-          :platform="platform"
-          :group-id="groupId"
-          :error-type="errorDetailsType"
-          :resume-state="resumeListState"
-          @update:show="showErrorDetails = $event"
-          @openErrorDetail="openError"
-        />
-
-        <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="errorDetailsType" :back-to-list="detailReturnTarget !== null" @back="handleBackToList" />
-
-        <OpsRequestDetailsModal
-          v-model="showRequestDetails"
-          :time-range="timeRange"
-          :preset="requestDetailsPreset"
-          :platform="platform"
-          :group-id="groupId"
-          :resume-state="resumeListState"
-          @openErrorDetail="openError"
-        />
       </template>
+
+      <OpsErrorDetailsModal
+        :show="showErrorDetails"
+        :time-range="timeRange"
+        :custom-start-time="customStartTime"
+        :custom-end-time="customEndTime"
+        :platform="platform"
+        :group-ids="errorDetailsGroupIds ?? groupIds"
+        :error-type="errorDetailsType"
+        :resume-state="resumeListState"
+        @update:show="showErrorDetails = $event"
+        @openErrorDetail="openError"
+      />
+
+      <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="errorDetailsType" :back-to-list="detailReturnTarget !== null" @back="handleBackToList" />
+
+      <OpsRequestDetailsModal
+        v-model="showRequestDetails"
+        :time-range="timeRange"
+        :custom-start-time="customStartTime"
+        :custom-end-time="customEndTime"
+        :preset="requestDetailsPreset"
+        :platform="platform"
+        :group-ids="groupIds"
+        :resume-state="resumeListState"
+        @openErrorDetail="openError"
+      />
     </div>
   </component>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import {
+  buildOpsGroupParams,
   opsAPI,
+  type OpsDashboardParams,
   type OpsDashboardOverview,
   type OpsErrorDistributionResponse,
   type OpsErrorTrendResponse,
+  type OpsGroupHealthItem,
+  type OpsGroupHealthResponse,
+  type OpsGroupView,
+  type OpsGroupViewsSettings,
   type OpsLatencyHistogramResponse,
   type OpsThroughputTrendResponse,
   type OpsMetricThresholds
@@ -164,6 +194,7 @@ import OpsErrorDetailModal from './components/OpsErrorDetailModal.vue'
 import OpsErrorDistributionChart from './components/OpsErrorDistributionChart.vue'
 import OpsErrorDetailsModal from './components/OpsErrorDetailsModal.vue'
 import OpsErrorTrendChart from './components/OpsErrorTrendChart.vue'
+import OpsGroupHealthCard from './components/OpsGroupHealthCard.vue'
 import OpsLatencyChart from './components/OpsLatencyChart.vue'
 import OpsThroughputTrendChart from './components/OpsThroughputTrendChart.vue'
 import OpsSwitchRateTrendChart from './components/OpsSwitchRateTrendChart.vue'
@@ -173,6 +204,7 @@ import OpsSystemLogTable from './components/OpsSystemLogTable.vue'
 import OpsRequestDetailsModal, { type OpsRequestDetailsPreset } from './components/OpsRequestDetailsModal.vue'
 import OpsSettingsDialog from './components/OpsSettingsDialog.vue'
 import OpsAlertRulesCard from './components/OpsAlertRulesCard.vue'
+import { normalizeOpsGroupIds, resolveOpsGroupFilters } from './utils/opsGroupFilters'
 
 const route = useRoute()
 const router = useRouter()
@@ -195,7 +227,13 @@ const lastUpdated = ref<Date | null>(new Date())
 
 const timeRange = ref<TimeRange>('1h')
 const platform = ref<string>('')
-const groupId = ref<number | null>(null)
+const groupIds = ref<number[]>([])
+const groupId = computed(() => groupIds.value.length === 1 ? groupIds.value[0] : null)
+const groupViewsSettings = ref<OpsGroupViewsSettings>({})
+const groupViewsReady = ref(false)
+const savingGroupViews = ref(false)
+let groupViewsRevision = 0
+let dashboardInitialized = false
 const queryMode = ref<QueryMode>('auto')
 const customStartTime = ref<string | null>(null)
 const customEndTime = ref<string | null>(null)
@@ -207,6 +245,7 @@ const QUERY_KEYS = {
   timeRange: 'tr',
   platform: 'platform',
   groupId: 'group_id',
+  groupIds: 'group_ids',
   queryMode: 'mode',
   fullscreen: 'fullscreen',
 
@@ -217,7 +256,6 @@ const QUERY_KEYS = {
   openAlertRules: 'open_alert_rules'
 } as const
 
-const isApplyingRouteQuery = ref(false)
 const isSyncingRouteQuery = ref(false)
 
 // Fullscreen mode
@@ -227,13 +265,13 @@ const isFullscreen = computed(() => {
 })
 
 function exitFullscreen() {
-  const nextQuery = { ...route.query }
+  const nextQuery = buildQueryFromState()
   delete nextQuery[QUERY_KEYS.fullscreen]
   router.replace({ query: nextQuery })
 }
 
 function enterFullscreen() {
-  const nextQuery = { ...route.query, [QUERY_KEYS.fullscreen]: '1' }
+  const nextQuery = { ...buildQueryFromState(), [QUERY_KEYS.fullscreen]: '1' }
   router.replace({ query: nextQuery })
 }
 
@@ -282,10 +320,8 @@ const applyRouteQueryToState = () => {
     timeRange.value = nextTimeRange as TimeRange
   }
 
-  platform.value = readQueryString(QUERY_KEYS.platform) || ''
-
-  const groupIdRaw = readQueryNumber(QUERY_KEYS.groupId)
-  groupId.value = typeof groupIdRaw === 'number' && groupIdRaw > 0 ? groupIdRaw : null
+  const filters = resolveOpsGroupFilters(route.query, groupViewsSettings.value)
+  setGroupFilters(filters.platform, filters.groupIds)
 
   const nextMode = readQueryString(QUERY_KEYS.queryMode)
   if (nextMode && allowedQueryModes.has(nextMode as QueryMode)) {
@@ -323,14 +359,19 @@ const buildQueryFromState = () => {
 
   if (timeRange.value !== '1h') next[QUERY_KEYS.timeRange] = timeRange.value
   if (platform.value) next[QUERY_KEYS.platform] = platform.value
-  if (typeof groupId.value === 'number' && groupId.value > 0) next[QUERY_KEYS.groupId] = String(groupId.value)
+  if (groupIds.value.length === 1) next[QUERY_KEYS.groupId] = String(groupIds.value[0])
+  if (groupIds.value.length > 1) next[QUERY_KEYS.groupIds] = groupIds.value.join(',')
+  // An explicit empty platform preserves the All view across reloads when a default exists.
+  if (!platform.value && groupIds.value.length === 0 && groupViewsSettings.value.default_group_view_id) {
+    next[QUERY_KEYS.platform] = ''
+  }
+  if (isFullscreen.value) next[QUERY_KEYS.fullscreen] = readQueryString(QUERY_KEYS.fullscreen)
   if (queryMode.value !== 'auto') next[QUERY_KEYS.queryMode] = queryMode.value
 
   return next
 }
 
 const syncQueryToRoute = useDebounceFn(async () => {
-  if (isApplyingRouteQuery.value) return
   const nextQuery = buildQueryFromState()
 
   const curr = route.query as Record<string, any>
@@ -350,6 +391,9 @@ const syncQueryToRoute = useDebounceFn(async () => {
 
 const overview = ref<OpsDashboardOverview | null>(null)
 const metricThresholds = ref<OpsMetricThresholds | null>(null)
+const groupHealth = ref<OpsGroupHealthResponse | null>(null)
+const loadingGroupHealth = ref(true)
+const groupHealthError = ref(false)
 
 const throughputTrend = ref<OpsThroughputTrendResponse | null>(null)
 const loadingTrend = ref(false)
@@ -371,6 +415,7 @@ const showErrorModal = ref(false)
 
 const showErrorDetails = ref(false)
 const errorDetailsType = ref<'request' | 'upstream'>('request')
+const errorDetailsGroupIds = ref<number[] | null>(null)
 
 const showRequestDetails = ref(false)
 const requestDetailsPreset = ref<OpsRequestDetailsPreset>({
@@ -423,8 +468,13 @@ const { pause: pauseCountdown, resume: resumeCountdown } = useIntervalFn(
 
 // Load ops dashboard presentation settings from backend.
 async function loadDashboardAdvancedSettings() {
+  const revision = groupViewsRevision
   try {
     const settings = await opsAPI.getAdvancedSettings()
+    if (revision === groupViewsRevision && !savingGroupViews.value) {
+      setGroupViewsSettings(settings)
+      groupViewsReady.value = true
+    }
     showAlertEvents.value = settings.display_alert_events
     showOpenAITokenStats.value = settings.display_openai_token_stats
     autoRefreshEnabled.value = settings.auto_refresh_enabled
@@ -440,14 +490,64 @@ async function loadDashboardAdvancedSettings() {
   }
 }
 
+function setGroupViewsSettings(settings: OpsGroupViewsSettings) {
+  groupViewsSettings.value = {
+    group_views: settings.group_views,
+    default_group_view_id: settings.default_group_view_id,
+    pinned_group_ids: settings.pinned_group_ids,
+  }
+}
+
+async function saveGroupViews(patch: OpsGroupViewsSettings, done?: (saved: boolean) => void) {
+  if (savingGroupViews.value || !groupViewsReady.value) {
+    done?.(false)
+    return
+  }
+  savingGroupViews.value = true
+  groupViewsRevision += 1
+  try {
+    setGroupViewsSettings(await opsAPI.updateGroupViews(patch))
+    done?.(true)
+  } catch (err) {
+    done?.(false)
+    appStore.showError(t('admin.ops.groupViews.settingsError'))
+    console.error('[OpsDashboard] Failed to update group views', err)
+  } finally {
+    savingGroupViews.value = false
+  }
+}
+
 function handleThroughputSelectPlatform(nextPlatform: string) {
-  platform.value = nextPlatform || ''
-  groupId.value = null
+  setGroupFilters(nextPlatform || '', [])
 }
 
 function handleThroughputSelectGroup(nextGroupId: number) {
-  const id = Number.isFinite(nextGroupId) && nextGroupId > 0 ? nextGroupId : null
-  groupId.value = id
+  onGroupChange([nextGroupId])
+}
+
+function focusGroup(group: OpsGroupHealthItem) {
+  setGroupFilters(platform.value, [group.group_id])
+}
+
+function openGroupErrors(group: OpsGroupHealthItem) {
+  openErrorDetails('request', [group.group_id])
+}
+
+function toggleGroupPin(id: number) {
+  const pinned = groupViewsSettings.value.pinned_group_ids ?? []
+  const next = pinned.includes(id) ? pinned.filter((groupId) => groupId !== id) : [...pinned, id]
+  void saveGroupViews({ pinned_group_ids: next })
+}
+
+function setGroupFilters(nextPlatform: string, ids: readonly number[]) {
+  platform.value = nextPlatform
+  const next = normalizeOpsGroupIds(ids)
+  if (groupIds.value.join(',') !== next.join(',')) groupIds.value = next
+}
+
+function applyGroupView(view: OpsGroupView | null) {
+  setGroupFilters(view?.platform ?? '', view?.group_ids ?? [])
+  if (dashboardInitialized) void syncQueryToRoute()
 }
 
 function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
@@ -465,8 +565,9 @@ function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
   showRequestDetails.value = true
 }
 
-function openErrorDetails(kind: 'request' | 'upstream') {
+function openErrorDetails(kind: 'request' | 'upstream', ids?: number[]) {
   errorDetailsType.value = kind
+  errorDetailsGroupIds.value = ids ?? null
   // Ensure only one modal visible at a time.
   showRequestDetails.value = false
   showErrorModal.value = false
@@ -494,19 +595,8 @@ function onPlatformChange(v: string | number | boolean | null) {
   platform.value = typeof v === 'string' ? v : ''
 }
 
-function onGroupChange(v: string | number | boolean | null) {
-  if (v === null) {
-    groupId.value = null
-    return
-  }
-  if (typeof v === 'number') {
-    groupId.value = v > 0 ? v : null
-    return
-  }
-  if (typeof v === 'string') {
-    const n = Number.parseInt(v, 10)
-    groupId.value = Number.isFinite(n) && n > 0 ? n : null
-  }
+function onGroupChange(ids: number[]) {
+  setGroupFilters(platform.value, ids)
 }
 
 function onQueryModeChange(v: string | number | boolean | null) {
@@ -545,10 +635,10 @@ function handleBackToList() {
   }, 0)
 }
 
-function buildApiParams() {
-  const params: any = {
+function buildApiParams(): OpsDashboardParams {
+  const params: OpsDashboardParams = {
     platform: platform.value || undefined,
-    group_id: groupId.value ?? undefined,
+    ...buildOpsGroupParams(groupIds.value),
     mode: queryMode.value
   }
 
@@ -567,10 +657,10 @@ function buildApiParams() {
   return params
 }
 
-function buildSwitchTrendParams() {
-  const params: any = {
+function buildSwitchTrendParams(): OpsDashboardParams {
+  const params: OpsDashboardParams = {
     platform: platform.value || undefined,
-    group_id: groupId.value ?? undefined,
+    ...buildOpsGroupParams(groupIds.value),
     mode: queryMode.value
   }
   const endTime = new Date()
@@ -709,9 +799,25 @@ async function refreshErrorDistributionWithCancel(fetchSeq: number, signal: Abor
   }
 }
 
+async function refreshGroupHealthWithCancel(fetchSeq: number, signal: AbortSignal) {
+  loadingGroupHealth.value = true
+  groupHealthError.value = false
+  try {
+    const data = await opsAPI.getDashboardGroupHealth(buildApiParams(), { signal })
+    if (fetchSeq === dashboardFetchSeq) groupHealth.value = data
+  } catch (err) {
+    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    groupHealth.value = null
+    groupHealthError.value = true
+  } finally {
+    if (fetchSeq === dashboardFetchSeq) loadingGroupHealth.value = false
+  }
+}
+
 async function refreshDeferredPanels(fetchSeq: number, signal: AbortSignal) {
   if (!opsEnabled.value) return
   await Promise.all([
+    refreshGroupHealthWithCancel(fetchSeq, signal),
     refreshLatencyHistogramWithCancel(fetchSeq, signal),
     refreshErrorDistributionWithCancel(fetchSeq, signal)
   ])
@@ -736,6 +842,8 @@ async function fetchData() {
   dashboardFetchController = new AbortController()
 
   loading.value = true
+  loadingGroupHealth.value = true
+  groupHealthError.value = false
   errorMessage.value = ''
   try {
     await Promise.all([
@@ -770,36 +878,28 @@ async function fetchData() {
 }
 
 watch(
-  () => [timeRange.value, platform.value, groupId.value, queryMode.value] as const,
-  () => {
-    if (isApplyingRouteQuery.value) return
-    if (opsEnabled.value) {
-      fetchData()
-    }
-    syncQueryToRoute()
+  () => [timeRange.value, platform.value, groupIds.value, queryMode.value, customStartTime.value, customEndTime.value] as const,
+  (next, prev) => {
+    if (!dashboardInitialized || next.every((value, index) => value === prev[index])) return
+    if (opsEnabled.value) void fetchData()
   }
 )
 
+watch(
+  () => [timeRange.value, platform.value, groupIds.value, queryMode.value] as const,
+  () => { if (dashboardInitialized && !applyingRouteFilters) void syncQueryToRoute() },
+  { flush: 'sync' }
+)
+
+let applyingRouteFilters = false
 watch(
   () => route.query,
   () => {
     if (isSyncingRouteQuery.value) return
 
-    const prevTimeRange = timeRange.value
-    const prevPlatform = platform.value
-    const prevGroupId = groupId.value
-
-    isApplyingRouteQuery.value = true
+    applyingRouteFilters = true
     applyRouteQueryToState()
-    isApplyingRouteQuery.value = false
-
-    const changed =
-      prevTimeRange !== timeRange.value || prevPlatform !== platform.value || prevGroupId !== groupId.value
-    if (changed) {
-      if (opsEnabled.value) {
-        fetchData()
-      }
-    }
+    applyingRouteFilters = false
   }
 )
 
@@ -818,6 +918,12 @@ onMounted(async () => {
 
   // Load auto refresh settings
   await loadDashboardAdvancedSettings()
+
+  const initialFilters = resolveOpsGroupFilters(route.query, groupViewsSettings.value)
+  setGroupFilters(initialFilters.platform, initialFilters.groupIds)
+  // Let the initial filter state settle before enabling subsequent filter refreshes.
+  await nextTick()
+  dashboardInitialized = true
 
   if (opsEnabled.value) {
     await fetchData()

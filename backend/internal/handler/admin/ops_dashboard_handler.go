@@ -37,13 +37,9 @@ func (h *OpsHandler) GetDashboardOverview(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	data, err := h.opsService.GetDashboardOverview(c.Request.Context(), filter)
@@ -78,13 +74,9 @@ func (h *OpsHandler) GetDashboardThroughputTrend(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
@@ -120,13 +112,9 @@ func (h *OpsHandler) GetDashboardLatencyHistogram(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	data, err := h.opsService.GetLatencyHistogram(c.Request.Context(), filter)
@@ -161,13 +149,9 @@ func (h *OpsHandler) GetDashboardErrorTrend(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
@@ -203,13 +187,9 @@ func (h *OpsHandler) GetDashboardErrorDistribution(c *gin.Context) {
 		Platform:  strings.TrimSpace(c.Query("platform")),
 		QueryMode: parseOpsQueryMode(c),
 	}
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid group_id")
-			return
-		}
-		filter.GroupID = &id
+	if filter.GroupID, filter.GroupIDs, err = parseOpsGroupFilter(c); err != nil {
+		response.BadRequest(c, err.Error())
+		return
 	}
 
 	data, err := h.opsService.GetErrorDistribution(c.Request.Context(), filter)
@@ -270,13 +250,11 @@ func parseOpsOpenAITokenStatsFilter(c *gin.Context) (*service.OpsOpenAITokenStat
 		Platform:  strings.TrimSpace(c.Query("platform")),
 	}
 
-	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
-		id, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || id <= 0 {
-			return nil, fmt.Errorf("invalid group_id")
-		}
-		filter.GroupID = &id
+	groupID, groupIDs, err := parseOpsGroupFilter(c)
+	if err != nil {
+		return nil, fmt.Errorf("%s", strings.ToLower(err.Error()))
 	}
+	filter.GroupID, filter.GroupIDs = groupID, groupIDs
 
 	topNRaw := strings.TrimSpace(c.Query("top_n"))
 	pageRaw := strings.TrimSpace(c.Query("page"))

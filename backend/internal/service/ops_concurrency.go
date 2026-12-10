@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -14,21 +15,21 @@ const (
 )
 
 type opsAccountStatsRepository interface {
-	ListOpsAccountsForStats(ctx context.Context, platformFilter string, groupIDFilter *int64) ([]Account, error)
+	ListOpsAccountsForStats(ctx context.Context, platformFilter string, groupIDFilter *int64, groupIDs ...int64) ([]Account, error)
 }
 
-func (s *OpsService) listAllAccountsForOps(ctx context.Context, platformFilter string, groupIDFilter *int64) ([]Account, error) {
+func (s *OpsService) listAllAccountsForOps(ctx context.Context, platformFilter string, groupIDFilter *int64, groupIDs []int64) ([]Account, error) {
 	if s == nil || s.accountRepo == nil {
 		return []Account{}, nil
 	}
 	if repo, ok := s.accountRepo.(opsAccountStatsRepository); ok {
-		return repo.ListOpsAccountsForStats(ctx, platformFilter, groupIDFilter)
+		return repo.ListOpsAccountsForStats(ctx, platformFilter, groupIDFilter, groupIDs...)
 	}
 
 	out := make([]Account, 0, 128)
 	page := 1
 	groupID := int64(0)
-	if groupIDFilter != nil {
+	if len(groupIDs) == 0 && groupIDFilter != nil {
 		groupID = *groupIDFilter
 	}
 	for {
@@ -59,6 +60,22 @@ func (s *OpsService) listAllAccountsForOps(ctx context.Context, platformFilter s
 	}
 
 	return out, nil
+}
+
+func opsAccountGroups(groups []*Group, groupID *int64, groupIDs []int64) []*Group {
+	if len(groupIDs) == 0 {
+		if groupID == nil || *groupID <= 0 {
+			return groups
+		}
+		groupIDs = []int64{*groupID}
+	}
+	var matching []*Group
+	for _, group := range groups {
+		if group != nil && slices.Contains(groupIDs, group.ID) {
+			matching = append(matching, group)
+		}
+	}
+	return matching
 }
 
 func (s *OpsService) getAccountsLoadMapBestEffort(ctx context.Context, accounts []Account) map[int64]*AccountLoadInfo {
@@ -113,17 +130,18 @@ func (s *OpsService) getAccountsLoadMapBestEffort(ctx context.Context, accounts 
 //
 // Optional filters:
 // - platformFilter: only include accounts in that platform (best-effort reduces DB load)
-// - groupIDFilter: only include accounts that belong to that group
+// - groupIDFilter / groupIDs: include accounts that belong to any selected group
 func (s *OpsService) GetConcurrencyStats(
 	ctx context.Context,
 	platformFilter string,
 	groupIDFilter *int64,
+	groupIDs ...int64,
 ) (map[string]*PlatformConcurrencyInfo, map[int64]*GroupConcurrencyInfo, map[int64]*AccountConcurrencyInfo, *time.Time, error) {
 	if err := s.RequireMonitoringEnabled(ctx); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
-	accounts, err := s.listAllAccountsForOps(ctx, platformFilter, groupIDFilter)
+	accounts, err := s.listAllAccountsForOps(ctx, platformFilter, groupIDFilter, groupIDs)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -140,21 +158,9 @@ func (s *OpsService) GetConcurrencyStats(
 			continue
 		}
 
-		var matchedGroup *Group
-		if groupIDFilter != nil && *groupIDFilter > 0 {
-			for _, grp := range acc.Groups {
-				if grp == nil || grp.ID <= 0 {
-					continue
-				}
-				if grp.ID == *groupIDFilter {
-					matchedGroup = grp
-					break
-				}
-			}
-			// Group filter provided: skip accounts not in that group.
-			if matchedGroup == nil {
-				continue
-			}
+		matchingGroups := opsAccountGroups(acc.Groups, groupIDFilter, groupIDs)
+		if len(matchingGroups) == 0 && (len(groupIDs) > 0 || (groupIDFilter != nil && *groupIDFilter > 0)) {
+			continue
 		}
 
 		load := loadMap[acc.ID]
@@ -168,12 +174,9 @@ func (s *OpsService) GetConcurrencyStats(
 		// Account-level view picks one display group (the first group).
 		displayGroupID := int64(0)
 		displayGroupName := ""
-		if matchedGroup != nil {
-			displayGroupID = matchedGroup.ID
-			displayGroupName = matchedGroup.Name
-		} else if len(acc.Groups) > 0 && acc.Groups[0] != nil {
-			displayGroupID = acc.Groups[0].ID
-			displayGroupName = acc.Groups[0].Name
+		if len(matchingGroups) > 0 && matchingGroups[0] != nil {
+			displayGroupID = matchingGroups[0].ID
+			displayGroupName = matchingGroups[0].Name
 		}
 
 		if _, ok := account[acc.ID]; !ok {
@@ -207,8 +210,10 @@ func (s *OpsService) GetConcurrencyStats(
 		}
 
 		// Group aggregation (one account may contribute to multiple groups).
-		if matchedGroup != nil {
-			grp := matchedGroup
+		for _, grp := range matchingGroups {
+			if grp == nil || grp.ID <= 0 {
+				continue
+			}
 			if _, ok := group[grp.ID]; !ok {
 				group[grp.ID] = &GroupConcurrencyInfo{
 					GroupID:   grp.ID,
@@ -227,30 +232,6 @@ func (s *OpsService) GetConcurrencyStats(
 			g.MaxCapacity += int64(acc.Concurrency)
 			g.CurrentInUse += currentInUse
 			g.WaitingInQueue += waiting
-		} else {
-			for _, grp := range acc.Groups {
-				if grp == nil || grp.ID <= 0 {
-					continue
-				}
-				if _, ok := group[grp.ID]; !ok {
-					group[grp.ID] = &GroupConcurrencyInfo{
-						GroupID:   grp.ID,
-						GroupName: grp.Name,
-						Platform:  grp.Platform,
-					}
-				}
-				g := group[grp.ID]
-				if g.GroupName == "" && grp.Name != "" {
-					g.GroupName = grp.Name
-				}
-				if g.Platform != "" && grp.Platform != "" && g.Platform != grp.Platform {
-					// Groups are expected to be platform-scoped. If mismatch is observed, avoid misleading labels.
-					g.Platform = ""
-				}
-				g.MaxCapacity += int64(acc.Concurrency)
-				g.CurrentInUse += currentInUse
-				g.WaitingInQueue += waiting
-			}
 		}
 	}
 

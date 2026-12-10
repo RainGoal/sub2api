@@ -100,7 +100,9 @@ func TestOpsRuntimeSettingsAdministrativeUpdatesAreImmediatelyVisible(t *testing
 
 	cfg := defaultOpsAdvancedSettings()
 	cfg.IgnoreNoAvailableAccounts = true
-	svc.storeAdvancedSettingsSnapshot(cfg)
+	svc.runtimeSettingsMu.Lock()
+	svc.storeAdvancedSettingsSnapshotLocked(cfg)
+	svc.runtimeSettingsMu.Unlock()
 	got, err := svc.GetOpsAdvancedSettings(context.Background())
 	if err != nil {
 		t.Fatalf("GetOpsAdvancedSettings() error = %v", err)

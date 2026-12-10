@@ -174,6 +174,7 @@ func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *ser
 		EndTime:   end,
 		Platform:  strings.TrimSpace(filter.Platform),
 		GroupID:   filter.GroupID,
+		GroupIDs:  filter.GroupIDs,
 
 		SuccessCount:         successCount,
 		ErrorCountTotal:      errorTotal,
@@ -241,18 +242,27 @@ func (r *opsRepository) getDashboardOverviewPreaggregated(ctx context.Context, f
 		return r.getDashboardOverviewRaw(ctx, filter)
 	}
 
+	if err := r.requireOpsHourlyCoverage(ctx, filter, aggFullStart, aggFullEnd); err != nil {
+		return nil, err
+	}
+
 	// 1) Pre-aggregated stable segment.
 	preaggRows, err := r.listHourlyMetricsRows(ctx, filter, aggFullStart, aggFullEnd)
 	if err != nil {
 		return nil, err
 	}
-	if len(preaggRows) == 0 {
-		// Distinguish "no data" vs "preagg not populated yet".
-		if exists, err := r.rawOpsDataExists(ctx, filter, aggFullStart, aggFullEnd); err == nil && exists {
-			return nil, service.ErrOpsPreaggregatedNotPopulated
-		}
-	}
 	preagg := aggregateHourlyRows(preaggRows)
+	if !hasOpsGroupFilter(filter) {
+		// The hourly writer joins successful usage to groups. Count the
+		// ungrouped successes from raw logs so the SLA denominator agrees
+		// with the raw path and the group-health attribution totals.
+		successCount, tokens, err := r.queryUngroupedUsageCounts(ctx, filter, aggFullStart, aggFullEnd)
+		if err != nil {
+			return nil, err
+		}
+		preagg.successCount += successCount
+		preagg.tokenConsumed += tokens
+	}
 
 	// 2) Raw head/tail fragments (at most ~1 hour each).
 	head := opsDashboardPartial{}
@@ -357,6 +367,7 @@ func (r *opsRepository) getDashboardOverviewPreaggregated(ctx context.Context, f
 		EndTime:   end,
 		Platform:  strings.TrimSpace(filter.Platform),
 		GroupID:   filter.GroupID,
+		GroupIDs:  filter.GroupIDs,
 
 		SuccessCount:         successCount,
 		ErrorCountTotal:      errorTotal,
@@ -427,34 +438,9 @@ func (r *opsRepository) listHourlyMetricsRows(ctx context.Context, filter *servi
 		return []opsHourlyMetricsRow{}, nil
 	}
 
-	where := "bucket_start >= $1 AND bucket_start < $2"
-	args := []any{start.UTC(), end.UTC()}
-	idx := 3
-
-	platform := ""
-	groupID := (*int64)(nil)
-	if filter != nil {
-		platform = strings.TrimSpace(strings.ToLower(filter.Platform))
-		groupID = filter.GroupID
-	}
-
-	switch {
-	case groupID != nil && *groupID > 0:
-		where += fmt.Sprintf(" AND group_id = $%d", idx)
-		args = append(args, *groupID)
-		idx++
-		if platform != "" {
-			where += fmt.Sprintf(" AND platform = $%d", idx)
-			args = append(args, platform)
-			// idx++ removed - not used after this
-		}
-	case platform != "":
-		where += fmt.Sprintf(" AND platform = $%d AND group_id IS NULL", idx)
-		args = append(args, platform)
-		// idx++ removed - not used after this
-	default:
-		where += " AND platform IS NULL AND group_id IS NULL"
-	}
+	scope, scopeArgs := opsHourlyScope(filter, 3)
+	where := "bucket_start >= $1 AND bucket_start < $2 AND " + scope
+	args := append([]any{start.UTC(), end.UTC()}, scopeArgs...)
 
 	q := `
 SELECT
@@ -721,30 +707,6 @@ func (r *opsRepository) queryRawPartial(ctx context.Context, filter *service.Ops
 	}, nil
 }
 
-func (r *opsRepository) rawOpsDataExists(ctx context.Context, filter *service.OpsDashboardFilter, start, end time.Time) (bool, error) {
-	{
-		join, where, args, _ := buildUsageWhere(filter, start, end, 1)
-		q := `SELECT EXISTS(SELECT 1 FROM usage_logs ul ` + join + ` ` + where + ` LIMIT 1)`
-		var exists bool
-		if err := r.db.QueryRowContext(ctx, q, args...).Scan(&exists); err != nil {
-			return false, err
-		}
-		if exists {
-			return true, nil
-		}
-	}
-
-	{
-		where, args, _ := buildErrorWhere(filter, start, end, 1)
-		q := `SELECT EXISTS(SELECT 1 FROM ops_error_logs ` + where + ` LIMIT 1)`
-		var exists bool
-		if err := r.db.QueryRowContext(ctx, q, args...).Scan(&exists); err != nil {
-			return false, err
-		}
-		return exists, nil
-	}
-}
-
 type opsPercentileSegment struct {
 	weight int64
 	p      service.OpsPercentiles
@@ -835,7 +797,15 @@ func maxTime(a, b time.Time) time.Time {
 
 func (r *opsRepository) queryUsageCounts(ctx context.Context, filter *service.OpsDashboardFilter, start, end time.Time) (successCount int64, tokenConsumed int64, err error) {
 	join, where, args, _ := buildUsageWhere(filter, start, end, 1)
+	return r.queryUsageCountsWhere(ctx, join, where, args)
+}
 
+func (r *opsRepository) queryUngroupedUsageCounts(ctx context.Context, filter *service.OpsDashboardFilter, start, end time.Time) (int64, int64, error) {
+	join, where, args, _ := buildUsageWhere(filter, start, end, 1)
+	return r.queryUsageCountsWhere(ctx, join, where+" AND ul.group_id IS NULL", args)
+}
+
+func (r *opsRepository) queryUsageCountsWhere(ctx context.Context, join, where string, args []any) (successCount int64, tokenConsumed int64, err error) {
 	q := `
 SELECT
   COALESCE(COUNT(*), 0) AS success_count,
@@ -912,6 +882,14 @@ FROM usage_logs ul
 	return duration, ttft, tCount, nil
 }
 
+const opsErrorCountColumns = `
+  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400),
+  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND is_business_limited),
+  COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND NOT is_business_limited),
+  COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) NOT IN (429, 529)),
+  COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) = 429),
+  COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) = 529)`
+
 func (r *opsRepository) queryErrorCounts(ctx context.Context, filter *service.OpsDashboardFilter, start, end time.Time) (
 	errorTotal int64,
 	businessLimited int64,
@@ -923,16 +901,7 @@ func (r *opsRepository) queryErrorCounts(ctx context.Context, filter *service.Op
 ) {
 	where, args, _ := buildErrorWhere(filter, start, end, 1)
 
-	q := `
-SELECT
-  COALESCE(COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400), 0) AS error_total,
-  COALESCE(COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND is_business_limited), 0) AS business_limited,
-  COALESCE(COUNT(*) FILTER (WHERE COALESCE(status_code, 0) >= 400 AND NOT is_business_limited), 0) AS error_sla,
-  COALESCE(COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) NOT IN (429, 529)), 0) AS upstream_excl,
-  COALESCE(COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) = 429), 0) AS upstream_429,
-  COALESCE(COUNT(*) FILTER (WHERE error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) = 529), 0) AS upstream_529
-FROM ops_error_logs
-` + where
+	q := "SELECT " + opsErrorCountColumns + " FROM ops_error_logs " + where
 
 	if err := r.db.QueryRowContext(ctx, q, args...).Scan(
 		&errorTotal,
@@ -1020,9 +989,11 @@ func isQueryTimeoutErr(err error) bool {
 func buildUsageWhere(filter *service.OpsDashboardFilter, start, end time.Time, startIndex int) (join string, where string, args []any, nextIndex int) {
 	platform := ""
 	groupID := (*int64)(nil)
+	var groupIDs []int64
 	if filter != nil {
 		platform = strings.TrimSpace(strings.ToLower(filter.Platform))
 		groupID = filter.GroupID
+		groupIDs = filter.GroupIDs
 	}
 
 	idx := startIndex
@@ -1036,9 +1007,9 @@ func buildUsageWhere(filter *service.OpsDashboardFilter, start, end time.Time, s
 	clauses = append(clauses, fmt.Sprintf("ul.created_at < $%d", idx))
 	idx++
 
-	if groupID != nil && *groupID > 0 {
-		args = append(args, *groupID)
-		clauses = append(clauses, fmt.Sprintf("ul.group_id = $%d", idx))
+	if condition, arg := opsGroupCondition("ul.group_id", idx, groupID, groupIDs); condition != "" {
+		args = append(args, arg)
+		clauses = append(clauses, condition)
 		idx++
 	}
 	if platform != "" {
@@ -1057,9 +1028,11 @@ func buildUsageWhere(filter *service.OpsDashboardFilter, start, end time.Time, s
 func buildErrorWhere(filter *service.OpsDashboardFilter, start, end time.Time, startIndex int) (where string, args []any, nextIndex int) {
 	platform := ""
 	groupID := (*int64)(nil)
+	var groupIDs []int64
 	if filter != nil {
 		platform = strings.TrimSpace(strings.ToLower(filter.Platform))
 		groupID = filter.GroupID
+		groupIDs = filter.GroupIDs
 	}
 
 	idx := startIndex
@@ -1075,9 +1048,9 @@ func buildErrorWhere(filter *service.OpsDashboardFilter, start, end time.Time, s
 
 	clauses = append(clauses, "is_count_tokens = FALSE")
 
-	if groupID != nil && *groupID > 0 {
-		args = append(args, *groupID)
-		clauses = append(clauses, fmt.Sprintf("group_id = $%d", idx))
+	if condition, arg := opsGroupCondition("group_id", idx, groupID, groupIDs); condition != "" {
+		args = append(args, arg)
+		clauses = append(clauses, condition)
 		idx++
 	}
 	if platform != "" {

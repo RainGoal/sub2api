@@ -458,6 +458,7 @@ func validateOpsAdvancedSettings(cfg *OpsAdvancedSettings) error {
 func (s *OpsService) GetOpsAdvancedSettings(ctx context.Context) (*OpsAdvancedSettings, error) {
 	_ = ctx
 	cfg := s.OpsAdvancedSettingsSnapshot()
+	cfg.OpsGroupViewsSettings = cfg.clone()
 	return &cfg, nil
 }
 
@@ -488,20 +489,22 @@ func (s *OpsService) UpdateOpsAdvancedSettings(ctx context.Context, cfg *OpsAdva
 		return nil, err
 	}
 
-	normalizeOpsAdvancedSettings(cfg)
-	raw, err := json.Marshal(cfg)
-	if err != nil {
+	// Dashboard preferences have a dedicated partial update endpoint. An older
+	// client or an already open advanced-settings dialog may submit stale preferences.
+	updated := *cfg
+	if err := s.mutateOpsAdvancedSettings(ctx, func(current *OpsAdvancedSettings) error {
+		updated.OpsGroupViewsSettings = current.clone()
+		normalizeOpsAdvancedSettings(&updated)
+		*current = updated
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	if err := s.settingRepo.Set(ctx, SettingKeyOpsAdvancedSettings, string(raw)); err != nil {
-		return nil, err
-	}
-	s.storeAdvancedSettingsSnapshot(cfg)
 	// Push the new quota auto-pause settings straight into the in-memory cache that
 	// the OpenAI scheduling hot path reads, so the next request observes the new value
 	// without waiting for the background refresher's TTL.
 	if s.quotaAutoPauseSink != nil {
-		s.quotaAutoPauseSink(cfg.OpenAIAccountQuotaAutoPause)
+		s.quotaAutoPauseSink(updated.OpenAIAccountQuotaAutoPause)
 	}
 
 	// notify cleanup service to reload schedule/enabled.
@@ -512,9 +515,7 @@ func (s *OpsService) UpdateOpsAdvancedSettings(ctx context.Context, cfg *OpsAdva
 		}
 	}
 
-	updated := &OpsAdvancedSettings{}
-	_ = json.Unmarshal(raw, updated)
-	return updated, nil
+	return &updated, nil
 }
 
 // =========================

@@ -13,6 +13,57 @@ export interface OpsRequestOptions {
   signal?: AbortSignal
 }
 
+export interface OpsGroupParams {
+  group_id?: number | null
+  group_ids?: string
+}
+
+export function buildOpsGroupParams(groupIds?: readonly number[], groupId?: number | null): OpsGroupParams {
+  if (groupIds && groupIds.length > 1) return { group_ids: groupIds.join(',') }
+  const id = groupIds?.[0] ?? groupId
+  return typeof id === 'number' && id > 0 ? { group_id: id } : {}
+}
+
+export interface OpsDashboardParams extends OpsGroupParams {
+  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
+  start_time?: string
+  end_time?: string
+  platform?: string
+  mode?: OpsQueryMode
+}
+
+export interface OpsGroupHealthItem {
+  group_id: number
+  group_name: string
+  platform: string
+  success_count: number
+  request_count_total: number
+  request_count_sla: number
+  error_count_total: number
+  error_count_sla: number
+  business_limited_count: number
+  sla: number
+  error_rate: number
+  upstream_error_rate: number
+  upstream_error_count_excl_429_529: number
+  upstream_429_count: number
+  upstream_529_count: number
+  error_share: number
+  sla_drag: number
+}
+
+export interface OpsGroupHealthResponse {
+  start_time: string
+  end_time: string
+  platform: string
+  group_ids?: number[]
+  total_success_count: number
+  total_error_count_sla: number
+  total_request_count_sla: number
+  overall_sla: number
+  items: OpsGroupHealthItem[]
+}
+
 export type OpsUpstreamErrorEvent = {
   at_unix_ms?: number
   platform?: string
@@ -141,7 +192,7 @@ export interface OpsRequestDetail {
   stream?: boolean
 }
 
-export interface OpsRequestDetailsParams {
+export interface OpsRequestDetailsParams extends OpsGroupParams {
   time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
   start_time?: string
   end_time?: string
@@ -149,7 +200,6 @@ export interface OpsRequestDetailsParams {
   kind?: OpsRequestDetailsKind
 
   platform?: string
-  group_id?: number | null
 
   user_id?: number
   api_key_id?: number
@@ -244,10 +294,9 @@ export interface OpsOpenAITokenStatsResponse {
   top_n?: number | null
 }
 
-export interface OpsOpenAITokenStatsParams {
+export interface OpsOpenAITokenStatsParams extends OpsGroupParams {
   time_range?: OpsOpenAITokenStatsTimeRange
   platform?: string
-  group_id?: number | null
   page?: number
   page_size?: number
   top_n?: number
@@ -347,14 +396,8 @@ export interface OpsUserConcurrencyStatsResponse {
   timestamp?: string
 }
 
-export async function getConcurrencyStats(platform?: string, groupId?: number | null): Promise<OpsConcurrencyStatsResponse> {
-  const params: Record<string, any> = {}
-  if (platform) {
-    params.platform = platform
-  }
-  if (typeof groupId === 'number' && groupId > 0) {
-    params.group_id = groupId
-  }
+export async function getConcurrencyStats(platform?: string, groupId?: number | null, groupIds?: readonly number[]): Promise<OpsConcurrencyStatsResponse> {
+  const params = { platform: platform || undefined, ...buildOpsGroupParams(groupIds, groupId) }
 
   const { data } = await apiClient.get<OpsConcurrencyStatsResponse>('/admin/ops/concurrency', { params })
   return data
@@ -409,14 +452,8 @@ export interface OpsAccountAvailabilityStatsResponse {
   timestamp?: string
 }
 
-export async function getAccountAvailabilityStats(platform?: string, groupId?: number | null): Promise<OpsAccountAvailabilityStatsResponse> {
-  const params: Record<string, any> = {}
-  if (platform) {
-    params.platform = platform
-  }
-  if (typeof groupId === 'number' && groupId > 0) {
-    params.group_id = groupId
-  }
+export async function getAccountAvailabilityStats(platform?: string, groupId?: number | null, groupIds?: readonly number[]): Promise<OpsAccountAvailabilityStatsResponse> {
+  const params = { platform: platform || undefined, ...buildOpsGroupParams(groupIds, groupId) }
   const { data } = await apiClient.get<OpsAccountAvailabilityStatsResponse>('/admin/ops/account-availability', { params })
   return data
 }
@@ -446,15 +483,10 @@ export interface OpsRealtimeTrafficSummaryResponse {
 export async function getRealtimeTrafficSummary(
   window: string,
   platform?: string,
-  groupId?: number | null
+  groupId?: number | null,
+  groupIds?: readonly number[]
 ): Promise<OpsRealtimeTrafficSummaryResponse> {
-  const params: Record<string, any> = { window }
-  if (platform) {
-    params.platform = platform
-  }
-  if (typeof groupId === 'number' && groupId > 0) {
-    params.group_id = groupId
-  }
+  const params = { window, platform: platform || undefined, ...buildOpsGroupParams(groupIds, groupId) }
 
   const { data } = await apiClient.get<OpsRealtimeTrafficSummaryResponse>('/admin/ops/realtime-traffic', { params })
   return data
@@ -794,7 +826,20 @@ export interface OpsOpenAIAccountQuotaAutoPauseSettings {
   default_threshold_7d: number // 0~1，0 表示不启用全局默认 7d 阈值
 }
 
-export interface OpsAdvancedSettings {
+export interface OpsGroupView {
+  id: string
+  name: string
+  group_ids: number[]
+  platform?: string
+}
+
+export interface OpsGroupViewsSettings {
+  group_views?: OpsGroupView[]
+  default_group_view_id?: string
+  pinned_group_ids?: number[]
+}
+
+export interface OpsAdvancedSettings extends OpsGroupViewsSettings {
   data_retention: OpsDataRetentionSettings
   aggregation: OpsAggregationSettings
   openai_account_quota_auto_pause: OpsOpenAIAccountQuotaAutoPauseSettings
@@ -972,14 +1017,7 @@ export interface OpsErrorDetail extends OpsErrorLog {
 export type OpsErrorLogsResponse = PaginatedResponse<OpsErrorLog>
 
 export async function getDashboardOverview(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsDashboardOverview> {
   const { data } = await apiClient.get<OpsDashboardOverview>('/admin/ops/dashboard/overview', {
@@ -989,15 +1027,19 @@ export async function getDashboardOverview(
   return data
 }
 
+export async function getDashboardGroupHealth(
+  params: OpsDashboardParams,
+  options: OpsRequestOptions = {}
+): Promise<OpsGroupHealthResponse> {
+  const { data } = await apiClient.get<OpsGroupHealthResponse>('/admin/ops/dashboard/group-health', {
+    params,
+    signal: options.signal
+  })
+  return data
+}
+
 export async function getDashboardSnapshotV2(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsDashboardSnapshotV2Response> {
   const { data } = await apiClient.get<OpsDashboardSnapshotV2Response>('/admin/ops/dashboard/snapshot-v2', {
@@ -1008,14 +1050,7 @@ export async function getDashboardSnapshotV2(
 }
 
 export async function getThroughputTrend(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsThroughputTrendResponse> {
   const { data } = await apiClient.get<OpsThroughputTrendResponse>('/admin/ops/dashboard/throughput-trend', {
@@ -1026,14 +1061,7 @@ export async function getThroughputTrend(
 }
 
 export async function getLatencyHistogram(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsLatencyHistogramResponse> {
   const { data } = await apiClient.get<OpsLatencyHistogramResponse>('/admin/ops/dashboard/latency-histogram', {
@@ -1044,14 +1072,7 @@ export async function getLatencyHistogram(
 }
 
 export async function getErrorTrend(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsErrorTrendResponse> {
   const { data } = await apiClient.get<OpsErrorTrendResponse>('/admin/ops/dashboard/error-trend', {
@@ -1062,14 +1083,7 @@ export async function getErrorTrend(
 }
 
 export async function getErrorDistribution(
-  params: {
-  time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
-  start_time?: string
-  end_time?: string
-  platform?: string
-  group_id?: number | null
-  mode?: OpsQueryMode
-  },
+  params: OpsDashboardParams,
   options: OpsRequestOptions = {}
 ): Promise<OpsErrorDistributionResponse> {
   const { data } = await apiClient.get<OpsErrorDistributionResponse>('/admin/ops/dashboard/error-distribution', {
@@ -1092,14 +1106,13 @@ export async function getOpenAITokenStats(
 
 export type OpsErrorListView = 'errors' | 'excluded' | 'all'
 
-export type OpsErrorListQueryParams = {
+export type OpsErrorListQueryParams = OpsGroupParams & {
   page?: number
   page_size?: number
   time_range?: string
   start_time?: string
   end_time?: string
   platform?: string
-  group_id?: number | null
   account_id?: number | null
   user_id?: number
   api_key_id?: number
@@ -1305,6 +1318,11 @@ export async function updateAdvancedSettings(config: OpsAdvancedSettings): Promi
   return data
 }
 
+export async function updateGroupViews(patch: OpsGroupViewsSettings): Promise<OpsGroupViewsSettings> {
+  const { data } = await apiClient.patch<OpsGroupViewsSettings>('/admin/ops/settings/group-views', patch)
+  return data
+}
+
 // ==================== Metric Thresholds ====================
 
 async function getMetricThresholds(): Promise<OpsMetricThresholds> {
@@ -1319,6 +1337,7 @@ async function updateMetricThresholds(thresholds: OpsMetricThresholds): Promise<
 export const opsAPI = {
   getDashboardSnapshotV2,
   getDashboardOverview,
+  getDashboardGroupHealth,
   getThroughputTrend,
   getLatencyHistogram,
   getErrorTrend,
@@ -1362,6 +1381,7 @@ export const opsAPI = {
   resetRuntimeLogConfig,
   getAdvancedSettings,
   updateAdvancedSettings,
+  updateGroupViews,
   getMetricThresholds,
   updateMetricThresholds,
   listSystemLogs,

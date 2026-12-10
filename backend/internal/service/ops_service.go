@@ -381,18 +381,14 @@ func (s *OpsService) SetMonitoringEnabled(enabled bool) {
 	s.runtimeSettingsMu.Unlock()
 }
 
-func (s *OpsService) storeAdvancedSettingsSnapshot(cfg *OpsAdvancedSettings) {
-	if s == nil || cfg == nil {
-		return
-	}
-	s.runtimeSettingsMu.Lock()
+func (s *OpsService) storeAdvancedSettingsSnapshotLocked(cfg *OpsAdvancedSettings) {
 	current := s.runtimeSettings.Load()
 	next := &opsRuntimeSettingsSnapshot{monitoringEnabled: true, advanced: *cfg}
+	next.advanced.OpsGroupViewsSettings = cfg.clone()
 	if current != nil {
 		next.monitoringEnabled = current.monitoringEnabled
 	}
 	s.runtimeSettings.Store(next)
-	s.runtimeSettingsMu.Unlock()
 }
 
 // SanitizeOpsErrorBodyForQueue removes credentials and truncates the body

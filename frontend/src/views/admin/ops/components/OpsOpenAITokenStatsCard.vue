@@ -4,12 +4,13 @@ import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { opsAPI, type OpsOpenAITokenStatsResponse, type OpsOpenAITokenStatsTimeRange } from '@/api/admin/ops'
+import { buildOpsGroupParams, opsAPI, type OpsOpenAITokenStatsParams, type OpsOpenAITokenStatsResponse, type OpsOpenAITokenStatsTimeRange } from '@/api/admin/ops'
 import { formatNumber } from '@/utils/format'
 
 interface Props {
   platformFilter?: string
   groupIdFilter?: number | null
+  groupIdsFilter?: readonly number[]
   refreshToken: number
 }
 
@@ -81,10 +82,10 @@ function formatInt(v?: number | null): string {
 }
 
 function buildParams() {
-  const params: Record<string, any> = {
+  const params: OpsOpenAITokenStatsParams = {
     time_range: timeRange.value,
     platform: props.platformFilter || undefined,
-    group_id: typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0 ? props.groupIdFilter : undefined
+    ...buildOpsGroupParams(props.groupIdsFilter, props.groupIdFilter)
   }
 
   if (viewMode.value === 'topn') {
@@ -124,6 +125,7 @@ watch(
     pageSize: pageSize.value,
     platform: props.platformFilter,
     groupId: props.groupIdFilter,
+    groupIds: props.groupIdsFilter,
     refreshToken: props.refreshToken
   }),
   (next, prev) => {
@@ -134,7 +136,8 @@ watch(
       next.viewMode !== prev.viewMode ||
       next.pageSize !== prev.pageSize ||
       next.platform !== prev.platform ||
-      next.groupId !== prev.groupId
+      next.groupId !== prev.groupId ||
+      next.groupIds !== prev.groupIds
 
     if (next.viewMode === 'pagination' && filtersChanged && next.page !== 1) {
       page.value = 1

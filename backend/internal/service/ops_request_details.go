@@ -50,6 +50,7 @@ type OpsRequestDetailFilter struct {
 
 	Platform string
 	GroupID  *int64
+	GroupIDs []int64
 
 	UserID    *int64
 	APIKeyID  *int64

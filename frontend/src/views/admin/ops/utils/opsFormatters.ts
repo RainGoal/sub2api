@@ -8,6 +8,26 @@
 import type { OpsSeverity } from '@/api/admin/ops'
 import { formatBytes } from '@/utils/format'
 
+export type ThresholdLevel = 'normal' | 'warning' | 'critical'
+
+export function getSLAThresholdLevel(slaPercent: number | null, threshold?: number | null): ThresholdLevel {
+  if (slaPercent == null || threshold == null) return 'normal'
+  if (slaPercent < threshold) return 'critical'
+  if (slaPercent < threshold + 0.1) return 'warning'
+  return 'normal'
+}
+
+export function getThresholdColorClass(level: ThresholdLevel): string {
+  switch (level) {
+    case 'critical':
+      return 'text-red-600 dark:text-red-400'
+    case 'warning':
+      return 'text-yellow-600 dark:text-yellow-400'
+    default:
+      return 'text-green-600 dark:text-green-400'
+  }
+}
+
 export function getSeverityClass(severity: OpsSeverity): string {
   const classes: Record<string, string> = {
     P0: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
