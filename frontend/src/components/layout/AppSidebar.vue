@@ -831,6 +831,7 @@ const adminNavItems = computed((): NavItem[] => {
     // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
+    { path: '/admin/iq-tests', label: t('admin.iqTests.title'), icon: ChartIcon },
     { path: '/admin/upstream-balances', label: t('admin.upstreamBalances.title'), icon: UpstreamBalanceIcon },
     { path: '/admin/video-task-reviews', label: t('admin.videoTaskReviews.title'), icon: VideoReviewIcon },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },

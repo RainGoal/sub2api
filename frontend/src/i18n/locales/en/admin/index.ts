@@ -14,6 +14,7 @@ import videoTaskReviews from './videoTaskReviews'
 import claudePool from './claudePool'
 import invoices from './invoices'
 import coupons from './coupons'
+import iqTests from './iqTests'
 
 export default {
   ...overview,
@@ -32,4 +33,5 @@ export default {
   ...claudePool,
   ...invoices,
   ...coupons,
+  ...iqTests,
 }

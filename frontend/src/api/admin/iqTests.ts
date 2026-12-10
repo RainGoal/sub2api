@@ -1,0 +1,212 @@
+import { apiClient, buildApiUrl } from '@/api/client'
+import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
+import { refreshAuthTokens } from '@/api/tokenRefresh'
+import { getLocale } from '@/i18n'
+
+const path = '/admin/iq-tests'
+export const renderModes = ['svg', 'markdown', 'text', 'json'] as const
+export const categories = ['svg', 'reasoning', 'coding', 'instruction', 'custom'] as const
+export const verdicts = ['excellent', 'normal', 'degraded', 'abnormal'] as const
+export const statuses = ['running', 'success', 'failed', 'timeout'] as const
+
+export type IQRenderMode = typeof renderModes[number]
+export type IQVerdict = typeof verdicts[number]
+export type IQStatus = typeof statuses[number]
+export type IQTargetType = 'account' | 'group'
+
+export interface IQSettings {
+  iq_test_enabled: boolean
+  iq_test_public_enabled: boolean
+  iq_test_public_require_auth: boolean
+}
+
+export interface IQPromptInput {
+  slug?: string | null
+  name: string
+  description: string
+  category: typeof categories[number]
+  render_mode: IQRenderMode
+  system_prompt: string
+  user_prompt: string
+  max_tokens: number
+  temperature?: number | null
+  reasoning_effort?: string | null
+  timeout_seconds: number
+  validation_rules: Record<string, unknown>
+  allow_public: boolean
+  enabled: boolean
+  sort_order: number
+}
+
+export interface IQPrompt extends IQPromptInput {
+  id: number
+  is_builtin: boolean
+}
+
+export interface IQRun {
+  id: number
+  target_type: IQTargetType
+  prompt_id?: number | null
+  prompt_snapshot?: { name?: string; render_mode?: IQRenderMode; allow_public?: boolean }
+  group_id?: number | null
+  account_id?: number | null
+  account_name?: string
+  requested_model: string
+  resolved_model?: string
+  status: IQStatus
+  response_text?: string
+  thinking_text?: string
+  extracted_artifact?: string
+  artifact_mime?: string
+  format_valid?: boolean | null
+  latency_ms?: number | null
+  first_token_ms?: number | null
+  output_chars?: number | null
+  error_message?: string
+  admin_verdict?: IQVerdict | '' | null
+  admin_note?: string
+  is_public: boolean
+  started_at: string
+  finished_at?: string | null
+}
+
+export interface IQReview {
+  admin_verdict: IQVerdict | ''
+  admin_note: string
+  is_public: boolean
+}
+
+export interface IQRunRequest {
+  model_id: string
+  prompt_id?: number
+  custom_prompt?: string
+  render_mode?: IQRenderMode
+}
+
+export interface IQRunFilters {
+  group_id?: number
+  account_id?: number
+  model?: string
+  prompt_id?: number
+  status?: IQStatus
+  admin_verdict?: IQVerdict
+  page?: number
+  page_size?: number
+}
+
+interface RunList {
+  items: IQRun[]
+  total: number
+  page: number
+  page_size: number
+}
+
+type StreamEvent = {
+  type: 'start' | 'content' | 'thinking' | 'complete' | 'error'
+  text?: string
+  message?: string
+  run?: IQRun
+}
+
+async function readRunStream(response: Response, onEvent: (event: StreamEvent) => void): Promise<IQRun> {
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    throw { status: response.status, message: payload?.message }
+  }
+  if (!response.body) throw {}
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      const frames = buffer.split(/\r?\n\r?\n/)
+      buffer = frames.pop() ?? ''
+      if (buffer.length > 2_000_000) throw {}
+      if (done && buffer) frames.push(buffer)
+
+      for (const frame of frames) {
+        let type = ''
+        const data: string[] = []
+        for (const line of frame.split(/\r?\n/)) {
+          if (line.startsWith('event:')) type = line.slice(6).trim()
+          if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+        }
+        if (!data.length) continue
+        const payload = JSON.parse(data.join('\n'))
+        const event = { ...payload, type: type || payload.type } as StreamEvent
+        onEvent(event)
+        if ((event.type === 'complete' || event.type === 'error') && event.run) return event.run
+        if (event.type === 'error') throw { message: event.message }
+      }
+      if (done) throw {}
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+async function runAccount(id: number, request: IQRunRequest, onEvent: (event: StreamEvent) => void, signal: AbortSignal) {
+  const send = (token: string | null) => fetch(buildApiUrl(path + '/run/account'), {
+    method: 'POST',
+    headers: {
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      Accept: 'text/event-stream',
+      'Accept-Language': getLocale(),
+      'Content-Type': 'application/json',
+      [ADMIN_UI_REQUEST_HEADER]: '1'
+    },
+    signal,
+    body: JSON.stringify({ ...request, account_id: id })
+  })
+  const token = localStorage.getItem('auth_token')
+  let response = await send(token)
+  if (response.status === 401 && localStorage.getItem('refresh_token')) {
+    const refreshed = await refreshAuthTokens({ failedAccessToken: token })
+    response = await send(refreshed.access_token)
+  }
+  return readRunStream(response, onEvent)
+}
+
+export const iqTestsAPI = {
+  async getSettings() {
+    return (await apiClient.get<IQSettings>(path + '/settings')).data
+  },
+  async updateSettings(settings: IQSettings) {
+    return (await apiClient.put<IQSettings>(path + '/settings', settings)).data
+  },
+  async listPrompts() {
+    const { data } = await apiClient.get<IQPrompt[] | null>(path + '/prompts')
+    return data ?? []
+  },
+  async savePrompt(prompt: IQPromptInput, id?: number) {
+    if (id) return (await apiClient.put<IQPrompt>(path + '/prompts/' + id, prompt)).data
+    return (await apiClient.post<IQPrompt>(path + '/prompts', prompt)).data
+  },
+  async deletePrompt(id: number) {
+    await apiClient.delete(path + '/prompts/' + id)
+  },
+  runAccount,
+  async runGroup(id: number, request: IQRunRequest, signal: AbortSignal) {
+    return (await apiClient.post<IQRun>(path + '/run/group', { ...request, group_id: id }, {
+      signal,
+      timeout: 660_000
+    })).data
+  },
+  async listRuns(filters: IQRunFilters = {}, signal?: AbortSignal) {
+    const { data } = await apiClient.get<RunList>(path + '/runs', { params: filters, signal })
+    return { ...data, items: data.items ?? [] }
+  },
+  async getRun(id: number) {
+    return (await apiClient.get<IQRun>(path + '/runs/' + id)).data
+  },
+  async reviewRun(id: number, review: IQReview) {
+    return (await apiClient.patch<IQRun>(path + '/runs/' + id + '/review', review)).data
+  },
+  async deleteRun(id: number) {
+    await apiClient.delete(path + '/runs/' + id)
+  }
+}

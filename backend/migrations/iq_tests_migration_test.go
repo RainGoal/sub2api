@@ -1,0 +1,40 @@
+package migrations
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestIQTestsMigration(t *testing.T) {
+	raw, err := FS.ReadFile("265_add_iq_tests.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Equal(t, 3, strings.Count(sql, "create table if not exists"))
+	for _, fragment := range []string{
+		"create table if not exists iq_test_prompts (",
+		"create table if not exists iq_test_schedules (",
+		"create table if not exists iq_test_runs (",
+		"slug varchar(100) unique",
+		"max_tokens integer not null default 4096",
+		"timeout_seconds integer not null default 120",
+		"max_results integer not null default 30",
+		"references groups(id) on delete cascade",
+		"references iq_test_prompts(id) on delete restrict",
+		"references iq_test_schedules(id) on delete set null",
+		"references iq_test_prompts(id) on delete set null",
+		"publish_to_public boolean not null default false",
+		"is_public boolean not null default false",
+		"check (not is_public or (target_type = 'group' and group_id is not null and status = 'success'))",
+		"on iq_test_runs(group_id, requested_model, prompt_id, finished_at desc) where is_public = true and status = 'success'",
+		"'pelican_bicycle_svg'",
+		"'logic_sequence_json'",
+		"'instruction_exact_json'",
+		"on conflict (slug) do nothing",
+	} {
+		require.Contains(t, sql, fragment)
+	}
+	require.NotContains(t, sql, "alter table")
+	require.NotContains(t, sql, "usage_logs")
+}

@@ -37,6 +37,7 @@ func RegisterAdminRoutes(
 	registerAdminPaymentCouponRoutes(admin, h.Admin.PaymentCoupon)
 	registerClaudePoolAdminRoutes(admin, h.ClaudePool)
 	registerVideoTaskReviewRoutes(admin, h)
+	registerIQTestRoutes(admin, h.Admin.IQTest)
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)

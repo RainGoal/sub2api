@@ -498,6 +498,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/iq-tests',
+    name: 'AdminIQTests',
+    component: () => import('@/views/admin/IQTestsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'IQ Benchmark',
+      titleKey: 'admin.iqTests.title',
+      descriptionKey: 'admin.iqTests.pageDescription'
+    }
+  },
+  {
     path: '/admin/channels',
     redirect: '/admin/channels/pricing'
   },

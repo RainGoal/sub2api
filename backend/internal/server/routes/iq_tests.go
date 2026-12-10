@@ -1,0 +1,36 @@
+package routes
+
+import (
+	"net/http"
+
+	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/gin-gonic/gin"
+)
+
+func registerIQTestRoutes(router *gin.RouterGroup, h *admin.IQTestHandler) {
+	if h == nil {
+		return
+	}
+	iq := router.Group("/iq-tests", func(c *gin.Context) {
+		if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+			response.Error(c, http.StatusForbidden, "IQ benchmark requires full admin access")
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+	iq.GET("/settings", h.GetSettings)
+	iq.PUT("/settings", h.UpdateSettings)
+	iq.GET("/prompts", h.ListPrompts)
+	iq.POST("/prompts", h.CreatePrompt)
+	iq.PUT("/prompts/:id", h.UpdatePrompt)
+	iq.DELETE("/prompts/:id", h.DeletePrompt)
+	iq.POST("/run/account", h.RunAccount)
+	iq.POST("/run/group", h.RunGroup)
+	iq.GET("/runs", h.ListRuns)
+	iq.GET("/runs/:id", h.GetRun)
+	iq.PATCH("/runs/:id/review", h.ReviewRun)
+	iq.DELETE("/runs/:id", h.DeleteRun)
+}
