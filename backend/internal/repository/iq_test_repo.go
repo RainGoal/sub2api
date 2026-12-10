@@ -140,7 +140,7 @@ func (r *IQTestRepository) ListRuns(ctx context.Context, f domain.IQTestRunFilte
 		size = 20
 	}
 	where := ` FROM iq_test_runs WHERE TRUE`
-	args := make([]any, 0, 8)
+	args := make([]any, 0, 10)
 	add := func(column string, value any) {
 		args = append(args, value)
 		where += fmt.Sprintf(" AND %s=$%d", column, len(args))
@@ -162,6 +162,12 @@ func (r *IQTestRepository) ListRuns(ctx context.Context, f domain.IQTestRunFilte
 	}
 	if f.AdminVerdict != "" {
 		add("admin_verdict", f.AdminVerdict)
+	}
+	if f.ScheduleID > 0 {
+		add("schedule_id", f.ScheduleID)
+	}
+	if f.BatchID != "" {
+		add("batch_id", f.BatchID)
 	}
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -195,6 +201,24 @@ func (r *IQTestRepository) ListRuns(ctx context.Context, f domain.IQTestRunFilte
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+func (r *IQTestRepository) ListRunsByBatch(ctx context.Context, batchID string) ([]domain.IQTestRun, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+iqTestRunColumns+`
+		FROM iq_test_runs WHERE batch_id=$1 ORDER BY created_at,id`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]domain.IQTestRun, 0, 6)
+	for rows.Next() {
+		run, err := scanIQTestRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
 }
 
 func (r *IQTestRepository) ReviewRun(ctx context.Context, id int64, review domain.IQTestReview) (*domain.IQTestRun, error) {

@@ -1,6 +1,20 @@
 <template>
-  <BaseDialog :show="show" :title="t('admin.iqTests.title') + ' · ' + target.name" width="wide" @close="emit('close')">
+  <BaseDialog :show="show" :title="t('admin.iqTests.title') + ' · ' + target.name" :width="isBatch ? 'full' : 'wide'" @close="emit('close')">
     <div class="space-y-4">
+      <div v-if="groupModes && target.type === 'group'" class="flex flex-wrap items-center justify-between gap-3">
+        <div v-if="enabled" role="group" :aria-label="t('admin.iqTests.groupMode')" class="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
+          <button v-for="mode in groupRunModes" :key="mode" type="button" class="rounded-md px-3 py-1.5 text-sm font-medium"
+            :class="groupMode === mode ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-600 dark:text-primary-300' : 'text-gray-600 dark:text-gray-300'"
+            :aria-pressed="groupMode === mode" :disabled="running" @click="groupMode = mode">
+            {{ t(mode === 'single' ? 'admin.iqTests.groupSingle' : 'admin.iqTests.groupBatch') }}
+          </button>
+        </div>
+        <RouterLink v-if="!running" :to="{ name: 'AdminIQTests', query: { tab: 'schedules', group_id: String(target.id) } }"
+          class="btn btn-secondary btn-sm gap-1.5" @click="emit('close')">
+          <Icon name="calendar" size="sm" />
+          {{ t('admin.iqTests.configureGroupSchedule') }}
+        </RouterLink>
+      </div>
       <p v-if="loading" class="text-sm text-gray-500" role="status">{{ t('common.loading') }}</p>
       <p v-if="error" class="break-words text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div v-if="loaded && !enabled" class="rounded-lg border border-gray-200 p-3 text-sm dark:border-dark-600">
@@ -38,11 +52,27 @@
             </select>
           </label>
         </template>
-        <button class="btn btn-primary" type="submit" :disabled="running || !modelId || (promptId === '' && !customPrompt.trim())">
+        <fieldset v-if="isBatch" class="space-y-3" :disabled="running">
+          <label class="block max-w-xs">
+            <span class="input-label">{{ t('admin.iqTests.batchSelection') }}</span>
+            <select v-model="batchSelection" class="input">
+              <option value="automatic">{{ t('admin.iqTests.batchAutomatic') }}</option>
+              <option value="manual">{{ t('admin.iqTests.batchManual') }}</option>
+            </select>
+          </label>
+          <label v-if="batchSelection === 'automatic'" class="block max-w-xs">
+            <span class="input-label">{{ t('admin.iqTests.batchTopN') }}</span>
+            <select v-model="topN" class="input">
+              <option v-for="count in [2, 3, 4, 5, 6]" :key="count" :value="count">{{ count }}</option>
+            </select>
+          </label>
+          <IQBatchAccountPicker v-else v-model="batchAccounts" :group-id="target.id" />
+        </fieldset>
+        <button class="btn btn-primary" type="submit" :disabled="running || !modelId || (promptId === '' && !customPrompt.trim()) || !batchReady">
           {{ t(running ? 'admin.iqTests.statuses.running' : 'admin.iqTests.run') }}
         </button>
       </form>
-      <section v-if="running" class="space-y-2" aria-live="polite">
+      <section v-if="running && target.type === 'account'" class="space-y-2" aria-live="polite">
         <h4 class="text-sm font-semibold">{{ t('admin.iqTests.liveOutput') }}</h4>
         <pre v-if="streamedText" class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">{{ streamedText }}</pre>
         <details v-if="thinkingText" class="text-sm">
@@ -50,10 +80,19 @@
           <pre class="max-h-52 overflow-auto whitespace-pre-wrap break-words text-xs">{{ thinkingText }}</pre>
         </details>
       </section>
-      <template v-if="result">
+      <template v-if="result && !isBatch">
         <IQRunResult :run="result" />
         <IQRunReview :run="result" :prompt-allows-public="prompts.find(item => item.id === result?.prompt_id)?.allow_public" @saved="result = $event" />
       </template>
+      <section v-if="isBatch && batchRuns.length" class="space-y-2">
+        <h4 class="text-sm font-semibold">{{ t('admin.iqTests.batchResults') }}</h4>
+        <div class="grid gap-3 sm:grid-cols-2" :class="{ 'xl:grid-cols-3': batchRuns.length >= 3 }">
+          <article v-for="item in batchRuns" :key="item.run.id" class="min-w-0 space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+            <h5 class="break-words text-sm font-semibold">{{ item.accountLabel }}</h5>
+            <IQRunResult :run="item.run" />
+          </article>
+        </div>
+      </section>
       <section v-if="enabled && target.type === 'account'" class="border-t border-gray-200 pt-3 dark:border-dark-700">
         <h4 class="mb-2 text-sm font-semibold">{{ t('admin.iqTests.recentRuns') }}</h4>
         <p v-if="recentError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ recentError }}</p>
@@ -72,19 +111,22 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import { iqTestsAPI, renderModes, type IQPrompt, type IQRenderMode, type IQRun, type IQRunRequest, type IQTargetType } from '@/api/admin/iqTests'
+import { iqTestsAPI, renderModes, type IQGroupBatchRequest, type IQPrompt, type IQRenderMode, type IQRun, type IQRunRequest, type IQTargetType } from '@/api/admin/iqTests'
 import type { GroupPlatform } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import Icon from '@/components/icons/Icon.vue'
+import IQBatchAccountPicker from './IQBatchAccountPicker.vue'
 import IQRunResult from './IQRunResult.vue'
 import IQRunReview from './IQRunReview.vue'
 
 const props = defineProps<{
   show: boolean
   target: { id: number; name: string; type: IQTargetType; platform?: GroupPlatform }
+  groupModes?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
@@ -106,6 +148,15 @@ const customPrompt = ref('')
 const renderMode = ref<IQRenderMode>('text')
 const streamedText = ref('')
 const thinkingText = ref('')
+const groupRunModes = ['single', 'batch'] as const
+const groupMode = ref<typeof groupRunModes[number]>('single')
+const isBatch = computed(() => props.groupModes && props.target.type === 'group' && groupMode.value === 'batch')
+const batchSelection = ref<'automatic' | 'manual'>('automatic')
+const topN = ref(3)
+const batchAccounts = ref<{ id: number; name: string }[]>([])
+const batchReady = computed(() => !isBatch.value || batchSelection.value === 'automatic' ||
+  (batchAccounts.value.length >= 2 && batchAccounts.value.length <= 6))
+const batchRuns = ref<{ run: IQRun; accountLabel: string }[]>([])
 let generation = 0
 let runController: AbortController | undefined
 
@@ -129,6 +180,11 @@ watch(() => [props.show, props.target.id, props.target.type] as const, async ([s
   recentError.value = ''
   recent.value = []
   result.value = undefined
+  groupMode.value = 'single'
+  batchSelection.value = 'automatic'
+  topN.value = 3
+  batchAccounts.value = []
+  batchRuns.value = []
   prompts.value = []
   models.value = []
   manualGroupModel.value = false
@@ -199,7 +255,7 @@ async function openRun(id: number) {
 }
 
 async function run() {
-  if (!enabled.value || running.value || openingRun.value || !modelId.value) return
+  if (!enabled.value || running.value || openingRun.value || !modelId.value || !batchReady.value) return
   const request: IQRunRequest = { model_id: modelId.value }
   if (promptId.value !== '') request.prompt_id = promptId.value
   else {
@@ -218,6 +274,21 @@ async function run() {
   streamedText.value = ''
   thinkingText.value = ''
   try {
+    if (isBatch.value) {
+      const batchRequest: IQGroupBatchRequest = batchSelection.value === 'automatic'
+        ? { ...request, top_n: topN.value }
+        : { ...request, account_ids: batchAccounts.value.map(account => account.id) }
+      batchRuns.value = []
+      const batch = await iqTestsAPI.runGroupBatch(id, batchRequest, controller.signal)
+      if (requestGeneration === generation) {
+        batchRuns.value = batch.runs.map(run => ({
+          run,
+          accountLabel: run.account_name || batchAccounts.value.find(account => account.id === run.account_id)?.name ||
+            t('admin.iqTests.accountTarget', { id: run.account_id ?? '–' })
+        }))
+      }
+      return
+    }
     const completed = type === 'account'
       ? await iqTestsAPI.runAccount(id, request, (event) => {
         if (requestGeneration !== generation) return

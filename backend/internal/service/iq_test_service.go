@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
@@ -52,6 +54,8 @@ func (s *SettingService) UpdateIQTestSettings(ctx context.Context, settings IQTe
 }
 
 type IQTestRepository interface {
+	IQTestScheduleRepository
+	ListRunsByBatch(context.Context, string) ([]domain.IQTestRun, error)
 	ListPrompts(context.Context) ([]domain.IQTestPrompt, error)
 	GetPrompt(context.Context, int64) (*domain.IQTestPrompt, error)
 	CreatePrompt(context.Context, *domain.IQTestPrompt) error
@@ -71,15 +75,17 @@ type iqTestExecutor interface {
 
 type IQTestService struct {
 	IQTestRepository
-	accounts AccountRepository
-	gateway  *GatewayService
-	settings *SettingService
-	executor iqTestExecutor
-	slots    chan struct{}
+	accounts         AccountRepository
+	gateway          *GatewayService
+	settings         *SettingService
+	executor         iqTestExecutor
+	slots            chan struct{}
+	scheduleLocation *time.Location
+	runningSchedules sync.Map
 }
 
-func NewIQTestService(repo IQTestRepository, accounts AccountRepository, gateway *GatewayService, settings *SettingService, executor *AccountTestService) *IQTestService {
-	return &IQTestService{IQTestRepository: repo, accounts: accounts, gateway: gateway, settings: settings, executor: executor, slots: make(chan struct{}, 2)}
+func NewIQTestService(repo IQTestRepository, accounts AccountRepository, gateway *GatewayService, settings *SettingService, executor *AccountTestService, cfg *config.Config) *IQTestService {
+	return &IQTestService{IQTestRepository: repo, accounts: accounts, gateway: gateway, settings: settings, executor: executor, slots: make(chan struct{}, 2), scheduleLocation: iqScheduleLocation(cfg)}
 }
 
 func iqTestBadRequest(message string) error {
@@ -87,7 +93,7 @@ func iqTestBadRequest(message string) error {
 }
 
 var iqTestSlug = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,99}$")
-var iqTestRenderModes = []string{"svg", "markdown", "text", "json"}
+var iqTestRenderModes = []string{"svg", "html", "markdown", "text", "json"}
 var iqTestVerdicts = []string{"", "excellent", "normal", "degraded", "abnormal"}
 var iqTestRunStatuses = []string{"", "running", "success", "failed", "timeout"}
 
@@ -163,7 +169,8 @@ func (s *IQTestService) ReviewRun(ctx context.Context, id int64, review domain.I
 }
 
 func (s *IQTestService) ListRuns(ctx context.Context, filter domain.IQTestRunFilter) ([]domain.IQTestRun, int64, error) {
-	if !slices.Contains(iqTestRunStatuses, filter.Status) || !slices.Contains(iqTestVerdicts, filter.AdminVerdict) || len(filter.Model) > 240 {
+	if !slices.Contains(iqTestRunStatuses, filter.Status) || !slices.Contains(iqTestVerdicts, filter.AdminVerdict) || len(filter.Model) > 240 ||
+		filter.BatchID != "" && !validIQBatchID(filter.BatchID) {
 		return nil, 0, iqTestBadRequest("Invalid benchmark filter")
 	}
 	return s.IQTestRepository.ListRuns(ctx, filter)
@@ -193,13 +200,24 @@ func (s *IQTestService) RunGroup(ctx context.Context, input IQTestRequest) (*dom
 }
 
 func (s *IQTestService) prepareRun(ctx context.Context, input IQTestRequest) (*domain.IQTestPrompt, error) {
-	flags, err := s.settings.GetIQTestSettings(ctx)
-	if err != nil {
+	if err := s.checkIQTestEnabled(ctx); err != nil {
 		return nil, err
 	}
-	if !flags.Enabled {
-		return nil, infraerrors.Forbidden("IQ_TEST_DISABLED", "IQ benchmark is disabled")
+	return s.prepareIQPrompt(ctx, input)
+}
+
+func (s *IQTestService) checkIQTestEnabled(ctx context.Context) error {
+	flags, err := s.settings.GetIQTestSettings(ctx)
+	if err != nil {
+		return err
 	}
+	if !flags.Enabled {
+		return infraerrors.Forbidden("IQ_TEST_DISABLED", "IQ benchmark is disabled")
+	}
+	return nil
+}
+
+func (s *IQTestService) prepareIQPrompt(ctx context.Context, input IQTestRequest) (*domain.IQTestPrompt, error) {
 	hasCustom := strings.TrimSpace(input.CustomPrompt) != ""
 	if input.ModelID == "" || len(input.ModelID) > 240 || input.PromptID < 0 || (input.PromptID > 0) == hasCustom {
 		return nil, iqTestBadRequest("A model and one prompt source are required")
@@ -224,12 +242,10 @@ func (s *IQTestService) run(ctx context.Context, input IQTestRequest, start func
 	if err != nil {
 		return nil, err
 	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
-		return nil, infraerrors.TooManyRequests("IQ_TEST_BUSY", "IQ benchmark is busy")
+	if !s.tryIQSlot() {
+		return nil, errIQBusy
 	}
+	defer s.releaseIQSlot()
 	var candidates []*Account
 	upstreamModel := input.ModelID
 	run := &domain.IQTestRun{RequestedModel: input.ModelID, Status: domain.IQTestStatusRunning, TargetType: domain.IQTestTargetAccount, TriggerSource: domain.IQTestTriggerManualAccount}
@@ -246,22 +262,50 @@ func (s *IQTestService) run(ctx context.Context, input IQTestRequest, start func
 		}
 		candidates = []*Account{account}
 	}
+	return s.runIQCandidates(ctx, run, candidates, upstreamModel, prompt, start, emit)
+}
+
+var errIQBusy = infraerrors.TooManyRequests("IQ_TEST_BUSY", "IQ benchmark is busy")
+
+func (s *IQTestService) tryIQSlot() bool {
+	select {
+	case s.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *IQTestService) releaseIQSlot() {
+	<-s.slots
+}
+
+func (s *IQTestService) runIQCandidates(ctx context.Context, run *domain.IQTestRun, candidates []*Account, model string, prompt *domain.IQTestPrompt, start func(), emit func(TestEvent)) (*domain.IQTestRun, error) {
 	if prompt.ID > 0 {
 		run.PromptID = &prompt.ID
 	}
-	run.PromptSnapshot, err = json.Marshal(prompt)
+	snapshot, err := json.Marshal(prompt)
 	if err != nil {
 		return nil, err
 	}
+	run.PromptSnapshot = snapshot
 	run.AccountID = &candidates[0].ID
 	run.StartedAt = time.Now().UTC()
-	if err = s.CreateRun(ctx, run); err != nil {
+	createCtx := ctx
+	if run.BatchID != nil {
+		// Record every selected account even if the caller disconnects.
+		var cancel context.CancelFunc
+		createCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
+	err = s.CreateRun(createCtx, run)
+	if err != nil {
 		return nil, err
 	}
 	if start != nil {
 		start()
 	}
-	s.executeRun(ctx, run, candidates, upstreamModel, prompt, emit)
+	s.executeRun(ctx, run, candidates, model, prompt, emit)
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelSave()
 	if err = s.FinishRun(saveCtx, run); err != nil {
@@ -326,6 +370,12 @@ func iqTestValidateOutput(prompt *domain.IQTestPrompt, output string) (artifact,
 			return "", "", false
 		}
 		return svg, "image/svg+xml", valid
+	case "html":
+		outputHTML, err := sanitizeIQTestHTML(output)
+		if err != nil {
+			return "", "", false
+		}
+		return outputHTML, "text/html", valid
 	case "json":
 		if strings.HasPrefix(trimmed, "```") && strings.HasSuffix(trimmed, "```") {
 			header, body, ok := strings.Cut(trimmed, "\n")

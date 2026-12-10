@@ -2,12 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import IQTestRunner from '../IQTestRunner.vue'
+import GroupIQTestModal from '../GroupIQTestModal.vue'
 import { iqTestsAPI, type IQRun } from '@/api/admin/iqTests'
 import { adminAPI } from '@/api/admin'
 import messages from '@/i18n/locales/en/admin/iqTests'
+import type { AccountListItem, AdminGroup } from '@/types'
 
 vi.mock('@/api/admin', () => ({
-  adminAPI: { accounts: { getAvailableModels: vi.fn() }, groups: { getModelAllowlistCandidates: vi.fn() } }
+  adminAPI: { accounts: { getAvailableModels: vi.fn(), list: vi.fn() }, groups: { getModelAllowlistCandidates: vi.fn() } }
 }))
 vi.mock('@/api/admin/iqTests', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/admin/iqTests')>(),
@@ -16,7 +18,8 @@ vi.mock('@/api/admin/iqTests', async importOriginal => ({
     listPrompts: vi.fn(),
     listRuns: vi.fn(),
     runAccount: vi.fn(),
-    runGroup: vi.fn()
+    runGroup: vi.fn(),
+    runGroupBatch: vi.fn()
   }
 }))
 
@@ -33,6 +36,19 @@ function runner(type: 'account' | 'group') {
 const result: IQRun = {
   id: 15, target_type: 'account', requested_model: 'model-a', status: 'success',
   is_public: false, started_at: '2026-01-01T00:00:00Z', response_text: 'Final output'
+}
+
+function groupModal() {
+  return mount(GroupIQTestModal, {
+    props: { show: true, group: { id: 23, name: 'Test group' } as AdminGroup },
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: { admin: messages, common: { loading: 'Loading' } } } })],
+      stubs: {
+        BaseDialog: { template: '<div><slot /></div>' },
+        RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' }
+      }
+    }
+  })
 }
 
 describe('IQ test runner', () => {
@@ -83,5 +99,61 @@ describe('IQ test runner', () => {
     }, expect.any(AbortSignal))
     expect(iqTestsAPI.runAccount).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('#15')
+  })
+
+  it('runs a top-N batch once and shows each account result alongside the others', async () => {
+    const runs = [
+      { ...result, account_id: 101 },
+      { ...result, id: 16, account_id: 102, status: 'failed' as const, error_message: 'Upstream timeout', response_text: '' }
+    ]
+    let resolveBatch: (value: { batch_id: string; runs: IQRun[] }) => void = () => undefined
+    vi.mocked(iqTestsAPI.runGroupBatch).mockImplementation(() => new Promise(resolve => { resolveBatch = resolve }))
+    const wrapper = groupModal()
+    await flushPromises()
+    await wrapper.get('button[aria-pressed="false"]').trigger('click')
+    await wrapper.get('textarea').setValue('Solve this exercise')
+    await wrapper.findAll('fieldset select')[1].setValue('2')
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form').trigger('submit')
+    expect(iqTestsAPI.runGroupBatch).toHaveBeenCalledTimes(1)
+    expect(iqTestsAPI.runGroupBatch).toHaveBeenCalledWith(23, {
+      model_id: 'model-a', custom_prompt: 'Solve this exercise', render_mode: 'text', top_n: 2
+    }, expect.any(AbortSignal))
+    expect(iqTestsAPI.runGroup).not.toHaveBeenCalled()
+    resolveBatch({ batch_id: 'example', runs })
+    await flushPromises()
+    const articles = wrapper.findAll('article')
+    expect(articles[0].text()).toContain('Account #101')
+    expect(articles[0].text()).toContain('Final output')
+    expect(articles[1].text()).toContain('Account #102')
+    expect(articles[1].text()).toContain('Upstream timeout')
+    expect(JSON.parse(wrapper.get('a[data-to]').attributes('data-to')!)).toEqual({
+      name: 'AdminIQTests', query: { tab: 'schedules', group_id: '23' }
+    })
+  })
+
+  it('bounds manual selection to two through six accounts from the selected group', async () => {
+    const accounts = Array.from({ length: 7 }, (_, index) => ({ id: index + 1, name: 'Account ' + (index + 1) } as AccountListItem))
+    vi.mocked(adminAPI.accounts.list).mockResolvedValue({ items: accounts, total: accounts.length, page: 1, page_size: 30, pages: 1 })
+    vi.mocked(iqTestsAPI.runGroupBatch).mockResolvedValue({ batch_id: 'manual', runs: [{ ...result, account_id: 1 }] })
+    const wrapper = groupModal()
+    await flushPromises()
+    await wrapper.get('button[aria-pressed="false"]').trigger('click')
+    await wrapper.get('textarea').setValue('Solve this exercise')
+    await wrapper.get('fieldset select').setValue('manual')
+    await flushPromises()
+    expect(adminAPI.accounts.list).toHaveBeenCalledWith(1, 30, {
+      group: '23', lite: '1', sort_by: 'id', sort_order: 'asc'
+    }, { signal: expect.any(AbortSignal) })
+    const boxes = wrapper.findAll<HTMLInputElement>('input[type="checkbox"]')
+    await boxes[0].setValue(true)
+    expect(wrapper.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(true)
+    for (const checkbox of boxes.slice(1, 6)) await checkbox.setValue(true)
+    expect(boxes[6].element.disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(iqTestsAPI.runGroupBatch).toHaveBeenCalledWith(23,
+      expect.objectContaining({ account_ids: [1, 2, 3, 4, 5, 6] }), expect.any(AbortSignal))
+    expect(wrapper.get('article h5').text()).toBe('Account 1')
   })
 })

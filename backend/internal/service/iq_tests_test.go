@@ -26,6 +26,40 @@ func TestIQTestSVG(t *testing.T) {
 	}
 }
 
+func TestIQTestSVGSMIL(t *testing.T) {
+	raw := `<!DOCTYPE html><html><body><svg viewBox="0 0 100 100" xmlns:xlink="http://www.w3.org/1999/xlink">
+		<defs><path id="track" d="M0 0 L50 50"/></defs>
+		<g><animateTransform attributeName="transform" type="rotate" values="0 50 50;180 50 50;360 50 50" keyTimes="0;0.5;1"
+			begin="0s;wheel.end+1s" end="00:03;wheel.click" dur="2s" repeatCount="indefinite"/></g>
+		<circle><animate attributeName="fill" values="red;url(#paint);blue" dur="3s"/>
+		<animateMotion path="M0 0 L50 50" keyPoints="0;1" keyTimes="0;1"><mpath xlink:href="#track"/></animateMotion>
+		<set attributeName="opacity" to="0.5"/></circle></svg></body></html>`
+	got, mime, valid := iqTestValidateOutput(&domain.IQTestPrompt{RenderMode: "svg"}, raw)
+	require.True(t, valid)
+	require.Equal(t, "image/svg+xml", mime)
+	for _, fragment := range []string{"<animateTransform", `attributeName="transform"`, `values="0 50 50;180 50 50;360 50 50"`, `keyTimes="0;0.5;1"`, `begin="0s;wheel.end+1s"`, `end="00:03;wheel.click"`, `values="red;url(#paint);blue"`, `<animateMotion path="M0 0 L50 50"`, `<mpath href="#track"`, `<set attributeName="opacity"`} {
+		require.Contains(t, got, fragment)
+	}
+	require.NotContains(t, got, "<html")
+}
+
+func TestIQTestSVGSMILRejectsUnsafeAttributes(t *testing.T) {
+	raw := `<svg><circle><set attributeName="href" to="https://example.invalid"/>
+		<set attributeName="xlink:href" to="bad"/><set attributeName="onload" to="bad"/>
+		<set attributeName="style" to="bad"/><set attributeName="src" to="bad"/><set attributeName="id" to="bad"/>
+		<script>bad</script><foreignObject><text>bad</text></foreignObject>
+		<animate attributeName="fill" values="red;url(https://example.invalid/a)" from="url(//example.invalid/a)" to="url(#safe)"/>
+		<animate attributeName="r" begin="0s;url(test)" end="0s;@test" keyTimes="0;{1}" keySplines="0 0 1 1;/*test" values="1;javascript:bad"/>
+		<animateMotion href="//example.invalid/a"><mpath href="https://example.invalid/a"/></animateMotion>
+		</circle></svg>`
+	got, err := sanitizeIQTestSVG(raw)
+	require.NoError(t, err)
+	require.Contains(t, got, `to="url(#safe)"`)
+	for _, fragment := range []string{"<set", "<script", "foreignObject", "example.invalid", "bad", "begin=", "end=", "keyTimes=", "keySplines=", "values=", "from="} {
+		require.NotContains(t, got, fragment)
+	}
+}
+
 type iqSelectionGroupRepo struct {
 	GroupRepository
 	group *Group

@@ -15,6 +15,8 @@
         <form class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7" @submit.prevent="applyFilters">
           <label><span class="input-label">{{ t('admin.iqTests.groupId') }}</span><input v-model.number="draft.group_id" class="input" type="number" min="1" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.accountId') }}</span><input v-model.number="draft.account_id" class="input" type="number" min="1" /></label>
+          <label><span class="input-label">{{ t('admin.iqTests.scheduleId') }}</span><input v-model.number="draft.schedule_id" class="input" type="number" min="1" /></label>
+          <label><span class="input-label">{{ t('admin.iqTests.batchId') }}</span><input v-model.trim="draft.batch_id" class="input" maxlength="64" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.model') }}</span><input v-model.trim="draft.model" class="input" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.prompt') }}</span>
             <select v-model="draft.prompt_id" class="input">
@@ -93,6 +95,9 @@
           <button type="button" class="btn btn-secondary btn-sm" :disabled="page * pageSize >= total || loadingRuns" @click="loadRuns(page + 1)">{{ t('admin.iqTests.next') }}</button>
         </div>
       </section>
+      <section v-else-if="selectedTab === 'schedules'" role="tabpanel" :aria-label="t('admin.iqTests.schedules')">
+        <IQScheduleList :prompts="prompts" :initial-group-id="scheduleGroupId" @history="openScheduleHistory" />
+      </section>
       <section v-else role="tabpanel" :aria-label="t('admin.iqTests.bank')" class="space-y-3">
         <button type="button" class="btn btn-primary" :disabled="loadingPrompts" @click="editor = {}">{{ t('admin.iqTests.newPrompt') }}</button>
         <p v-if="promptsError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ promptsError }}</p>
@@ -162,8 +167,9 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { iqTestsAPI, statuses, verdicts, type IQRun, type IQRunFilters, type IQPrompt, type IQSettings } from '@/api/admin/iqTests'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -173,11 +179,20 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import IQPromptEditor from '@/components/admin/iqTest/IQPromptEditor.vue'
 import IQRunResult from '@/components/admin/iqTest/IQRunResult.vue'
 import IQRunReview from '@/components/admin/iqTest/IQRunReview.vue'
+import IQScheduleList from '@/components/admin/iqTest/IQScheduleList.vue'
 
 const { t, d } = useI18n()
 const app = useAppStore()
-const tabs = ['records', 'bank'] as const
-const selectedTab = ref<typeof tabs[number]>('records')
+const route = useRoute()
+const tabs = ['records', 'bank', 'schedules'] as const
+const selectedTab = ref<typeof tabs[number]>(route.query.tab === 'schedules' ? 'schedules' : 'records')
+const scheduleGroupId = computed(() => {
+  const groupID = Number(route.query.group_id)
+  return Number.isSafeInteger(groupID) && groupID > 0 ? groupID : undefined
+})
+watch(() => [route.query.tab, route.query.group_id], ([tab]) => {
+  if (tab === 'schedules') selectedTab.value = 'schedules'
+})
 const draft = reactive<IQRunFilters>({})
 let filters: IQRunFilters = {}
 const page = ref(1)
@@ -251,7 +266,18 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  clearDraft()
+  applyFilters()
+}
+
+function clearDraft() {
   for (const key of Object.keys(draft) as (keyof IQRunFilters)[]) delete draft[key]
+}
+
+function openScheduleHistory(scheduleId: number) {
+  clearDraft()
+  draft.schedule_id = scheduleId
+  selectedTab.value = 'records'
   applyFilters()
 }
 

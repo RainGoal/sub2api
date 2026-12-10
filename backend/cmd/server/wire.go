@@ -124,6 +124,7 @@ func provideCleanup(
 	openAIGateway *service.OpenAIGatewayService,
 	seedanceVideoRecovery *service.SeedanceVideoRecoveryService,
 	scheduledTestRunner *service.ScheduledTestRunnerService,
+	iqTestScheduler *service.IQTestSchedulerService,
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
@@ -382,6 +383,12 @@ func provideCleanup(
 			{"ScheduledTestRunnerService", func() error {
 				if scheduledTestRunner != nil {
 					scheduledTestRunner.Stop()
+				}
+				return nil
+			}},
+			{"IQTestSchedulerService", func() error {
+				if iqTestScheduler != nil {
+					iqTestScheduler.Stop()
 				}
 				return nil
 			}},

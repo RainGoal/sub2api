@@ -38,3 +38,12 @@ func TestIQTestsMigration(t *testing.T) {
 	require.NotContains(t, sql, "alter table")
 	require.NotContains(t, sql, "usage_logs")
 }
+
+func TestIQTestHTMLRenderModeMigration(t *testing.T) {
+	raw, err := FS.ReadFile("266_iq_test_html_render_mode.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Contains(t, sql, "alter table iq_test_prompts drop constraint if exists iq_test_prompts_render_mode_check, add constraint iq_test_prompts_render_mode_check check (render_mode in ('svg', 'html', 'markdown', 'text', 'json'))")
+	require.Contains(t, sql, "'pelican_bicycle_html', 'animated pelican riding a bicycle', 'self-contained html and svg animation.', 'svg', 'html'")
+	require.Contains(t, sql, "true, true, 11) on conflict (slug) do nothing")
+}

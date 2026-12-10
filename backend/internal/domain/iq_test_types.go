@@ -17,6 +17,8 @@ const (
 	IQTestTargetGroup          = "group"
 	IQTestTriggerManualAccount = "manual_account"
 	IQTestTriggerManualGroup   = "manual_group"
+	IQTestTriggerManualBatch   = "manual_batch"
+	IQTestTriggerScheduled     = "scheduled"
 	IQTestStatusRunning        = "running"
 	IQTestStatusSuccess        = "success"
 	IQTestStatusFailed         = "failed"
@@ -80,9 +82,32 @@ type IQTestRun struct {
 }
 
 type IQTestRunFilter struct {
-	GroupID, AccountID, PromptID int64
-	Model, Status, AdminVerdict  string
-	Page, PageSize               int
+	GroupID, AccountID, PromptID, ScheduleID int64
+	Model, Status, AdminVerdict, BatchID     string
+	Page, PageSize                           int
+}
+
+type IQTestSchedule struct {
+	ID              int64      `json:"id"`
+	Name            string     `json:"name"`
+	GroupID         int64      `json:"group_id"`
+	PromptID        int64      `json:"prompt_id"`
+	ModelID         string     `json:"model_id"`
+	CronExpression  string     `json:"cron_expression"`
+	Enabled         bool       `json:"enabled"`
+	PublishToPublic bool       `json:"publish_to_public"`
+	MaxResults      int        `json:"max_results"`
+	LastRunAt       *time.Time `json:"last_run_at"`
+	NextRunAt       *time.Time `json:"next_run_at"`
+	LastStatus      string     `json:"last_status"`
+	CreatedBy       *int64     `json:"created_by"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type IQTestScheduleFilter struct {
+	GroupID int64
+	Enabled *bool
 }
 
 type IQTestReview struct {

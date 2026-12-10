@@ -202,8 +202,8 @@ func (h *IQTestHandler) RunAccount(c *gin.Context) {
 
 func (h *IQTestHandler) ListRuns(c *gin.Context) {
 	page, size := response.ParsePagination(c)
-	filter := domain.IQTestRunFilter{Page: min(page, 1_000_000), PageSize: min(size, 100), Model: strings.TrimSpace(c.Query("model")), Status: c.Query("status"), AdminVerdict: c.Query("admin_verdict")}
-	for key, target := range map[string]*int64{"group_id": &filter.GroupID, "account_id": &filter.AccountID, "prompt_id": &filter.PromptID} {
+	filter := domain.IQTestRunFilter{Page: min(page, 1_000_000), PageSize: min(size, 100), Model: strings.TrimSpace(c.Query("model")), Status: c.Query("status"), AdminVerdict: c.Query("admin_verdict"), BatchID: strings.TrimSpace(c.Query("batch_id"))}
+	for key, target := range map[string]*int64{"group_id": &filter.GroupID, "account_id": &filter.AccountID, "prompt_id": &filter.PromptID, "schedule_id": &filter.ScheduleID} {
 		if raw := c.Query(key); raw != "" {
 			id, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || id <= 0 {

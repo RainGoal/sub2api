@@ -13,27 +13,9 @@ var errIQNoCandidate = infraerrors.Conflict("IQ_TEST_NO_CANDIDATE", "No healthy 
 // iqTestCandidates reuses scheduling predicates and group ordering without
 // invoking gateway selection, which can write health and session state.
 func (s *GatewayService) iqTestCandidates(ctx context.Context, groupID int64, model string, thresholds map[string]int) ([]*Account, string, error) {
-	group, err := s.groupRepo.GetByIDLite(ctx, groupID)
+	ctx, group, platform, model, err := s.iqTestGroupModel(ctx, groupID, model)
 	if err != nil {
 		return nil, "", err
-	}
-	if !group.IsActive() {
-		return nil, "", errIQNoCandidate
-	}
-	platform := group.Platform
-	if platform == PlatformComposite {
-		decision, matched, err := s.resolveCompositeRouteDecision(ctx, group, model, CompositeRouteEndpointAny)
-		if err != nil {
-			return nil, "", err
-		}
-		if !matched {
-			return nil, "", errIQNoCandidate
-		}
-		ctx = WithCompositeRouteDecision(ctx, decision)
-		platform, model = decision.TargetPlatform, decision.UpstreamModel
-	}
-	if s.checkChannelPricingRestriction(ctx, &groupID, model) {
-		return nil, "", errIQNoCandidate
 	}
 	mixed := platform == PlatformAnthropic || platform == PlatformGemini
 	platforms := []string{platform}
@@ -77,6 +59,32 @@ func (s *GatewayService) iqTestCandidates(ctx context.Context, groupID int64, mo
 		return containsInt64(routedIDs, candidates[i].ID) && !containsInt64(routedIDs, candidates[j].ID)
 	})
 	return candidates, model, nil
+}
+
+func (s *GatewayService) iqTestGroupModel(ctx context.Context, groupID int64, model string) (context.Context, *Group, string, string, error) {
+	group, err := s.groupRepo.GetByIDLite(ctx, groupID)
+	if err != nil {
+		return ctx, nil, "", "", err
+	}
+	if !group.IsActive() {
+		return ctx, nil, "", "", errIQNoCandidate
+	}
+	platform := group.Platform
+	if platform == PlatformComposite {
+		decision, matched, err := s.resolveCompositeRouteDecision(ctx, group, model, CompositeRouteEndpointAny)
+		if err != nil {
+			return ctx, nil, "", "", err
+		}
+		if !matched {
+			return ctx, nil, "", "", errIQNoCandidate
+		}
+		ctx = WithCompositeRouteDecision(ctx, decision)
+		platform, model = decision.TargetPlatform, decision.UpstreamModel
+	}
+	if s.checkChannelPricingRestriction(ctx, &groupID, model) {
+		return ctx, nil, "", "", errIQNoCandidate
+	}
+	return ctx, group, platform, model, nil
 }
 
 func (s *GatewayService) iqTestHasQuota(ctx context.Context, account *Account) bool {

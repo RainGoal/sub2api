@@ -77,18 +77,78 @@ func TestIQTestRepositoryPersistsLifecycle(t *testing.T) {
 func TestIQTestRepositoryFiltersAndPaginatesRuns(t *testing.T) {
 	repo, mock := newIQTestMockRepository(t)
 	filter := domain.IQTestRunFilter{GroupID: 1, AccountID: 2, PromptID: 3, Model: "m", Status: "success",
-		AdminVerdict: "normal", Page: 2, PageSize: 10}
-	where := `FROM iq_test_runs WHERE TRUE AND group_id=\$1 AND account_id=\$2 AND prompt_id=\$3 AND requested_model=\$4 AND status=\$5 AND admin_verdict=\$6`
+		AdminVerdict: "normal", ScheduleID: 4, BatchID: "batch", Page: 2, PageSize: 10}
+	where := `FROM iq_test_runs WHERE TRUE AND group_id=\$1 AND account_id=\$2 AND prompt_id=\$3 AND requested_model=\$4 AND status=\$5 AND admin_verdict=\$6 AND schedule_id=\$7 AND batch_id=\$8`
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT COUNT\(\*\) `+where).
-		WithArgs(1, 2, 3, "m", "success", "normal").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
-	mock.ExpectQuery(`SELECT id,.*`+where+` ORDER BY created_at DESC,id DESC LIMIT \$7 OFFSET \$8`).
-		WithArgs(1, 2, 3, "m", "success", "normal", 10, 10).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		WithArgs(1, 2, 3, "m", "success", "normal", 4, "batch").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
+	mock.ExpectQuery(`SELECT id,.*`+where+` ORDER BY created_at DESC,id DESC LIMIT \$9 OFFSET \$10`).
+		WithArgs(1, 2, 3, "m", "success", "normal", 4, "batch", 10, 10).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectCommit()
 	runs, total, err := repo.ListRuns(context.Background(), filter)
 	require.NoError(t, err)
 	require.Empty(t, runs)
 	require.Equal(t, int64(4), total)
+}
+
+func TestIQTestRepositoryScheduleLifecycle(t *testing.T) {
+	repo, mock := newIQTestMockRepository(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	cron := "0 9 * * *"
+	s := domain.IQTestSchedule{Name: "daily", GroupID: 2, PromptID: 3, ModelID: "model",
+		CronExpression: cron, Enabled: true, MaxResults: 30, NextRunAt: &now}
+	mock.ExpectQuery("INSERT INTO iq_test_schedules").
+		WithArgs("daily", 2, 3, "model", cron, true, false, 30, now, nil).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(4, now, now))
+	require.NoError(t, repo.CreateSchedule(ctx, &s))
+	require.Equal(t, int64(4), s.ID)
+
+	scheduleRow := func() *sqlmock.Rows {
+		return sqlmock.NewRows(strings.Fields("id name group_id prompt_id model_id cron_expression enabled publish_to_public max_results last_run_at next_run_at last_status created_by created_at updated_at")).
+			AddRow(4, "daily", 2, 3, "model", cron, true, false, 30, nil, now, "", nil, now, now)
+	}
+	mock.ExpectQuery(`FROM iq_test_schedules WHERE id=\$1`).WithArgs(4).WillReturnRows(scheduleRow())
+	got, err := repo.GetSchedule(ctx, 4)
+	require.NoError(t, err)
+	require.Equal(t, s, *got)
+	enabled := true
+	mock.ExpectQuery(`FROM iq_test_schedules WHERE TRUE AND group_id=\$1 AND enabled=\$2 ORDER BY id DESC`).
+		WithArgs(2, true).WillReturnRows(scheduleRow())
+	list, err := repo.ListSchedules(ctx, domain.IQTestScheduleFilter{GroupID: 2, Enabled: &enabled})
+	require.NoError(t, err)
+	require.Equal(t, []domain.IQTestSchedule{s}, list)
+	mock.ExpectQuery(`WHERE enabled=TRUE AND next_run_at IS NOT NULL AND next_run_at <= \$1 ORDER BY next_run_at,id`).
+		WithArgs(now).WillReturnRows(scheduleRow())
+	due, err := repo.ListDueSchedules(ctx, now)
+	require.NoError(t, err)
+	require.Equal(t, []domain.IQTestSchedule{s}, due)
+
+	s.Enabled, s.NextRunAt = false, nil
+	mock.ExpectQuery(`UPDATE iq_test_schedules SET name=\$2,.*WHERE id=\$1 RETURNING last_run_at`).
+		WithArgs(4, "daily", 2, 3, "model", cron, false, false, 30, nil).
+		WillReturnRows(sqlmock.NewRows([]string{"last_run_at", "last_status", "created_by", "created_at", "updated_at"}).AddRow(now, "success", nil, now, now))
+	require.NoError(t, repo.UpdateSchedule(ctx, &s))
+	require.Equal(t, "success", s.LastStatus)
+	mock.ExpectExec(`UPDATE iq_test_schedules SET last_run_at=\$2,next_run_at=\$3,last_status=\$4,updated_at=NOW\(\) WHERE id=\$1`).
+		WithArgs(4, now, nil, "failed").WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, repo.UpdateScheduleAfterRun(ctx, 4, now, nil, "failed"))
+	mock.ExpectExec(`DELETE FROM iq_test_runs WHERE schedule_id=\$1 AND id IN \(SELECT id FROM iq_test_runs WHERE schedule_id=\$1 ORDER BY created_at DESC,id DESC OFFSET \$2\)`).
+		WithArgs(4, 30).WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, repo.PruneScheduleRuns(ctx, 4, 30))
+	mock.ExpectExec(`DELETE FROM iq_test_schedules WHERE id=\$1`).WithArgs(4).WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, repo.DeleteSchedule(ctx, 4))
+	mock.ExpectExec(`DELETE FROM iq_test_schedules WHERE id=\$1`).WithArgs(4).WillReturnResult(sqlmock.NewResult(0, 0))
+	require.ErrorIs(t, repo.DeleteSchedule(ctx, 4), domain.ErrIQTestNotFound)
+}
+
+func TestIQTestRepositoryFetchesOnlyRequestedBatch(t *testing.T) {
+	repo, mock := newIQTestMockRepository(t)
+	mock.ExpectQuery(`FROM iq_test_runs WHERE batch_id=\$1 ORDER BY created_at,id`).WithArgs("batch-1").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	runs, err := repo.ListRunsByBatch(context.Background(), "batch-1")
+	require.NoError(t, err)
+	require.Equal(t, []domain.IQTestRun{}, runs)
 }
 
 func TestIQTestRepositoryEnforcesPublicationAndProjectsPublicFields(t *testing.T) {

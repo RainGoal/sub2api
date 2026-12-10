@@ -4,7 +4,7 @@ import { refreshAuthTokens } from '@/api/tokenRefresh'
 import { getLocale } from '@/i18n'
 
 const path = '/admin/iq-tests'
-export const renderModes = ['svg', 'markdown', 'text', 'json'] as const
+export const renderModes = ['svg', 'html', 'markdown', 'text', 'json'] as const
 export const categories = ['svg', 'reasoning', 'coding', 'instruction', 'custom'] as const
 export const verdicts = ['excellent', 'normal', 'degraded', 'abnormal'] as const
 export const statuses = ['running', 'success', 'failed', 'timeout'] as const
@@ -45,6 +45,9 @@ export interface IQPrompt extends IQPromptInput {
 
 export interface IQRun {
   id: number
+  batch_id?: string | null
+  schedule_id?: number | null
+  trigger_source?: 'manual_account' | 'manual_group' | 'manual_batch' | 'scheduled'
   target_type: IQTargetType
   prompt_id?: number | null
   prompt_snapshot?: { name?: string; render_mode?: IQRenderMode; allow_public?: boolean }
@@ -85,6 +88,8 @@ export interface IQRunRequest {
 
 export interface IQRunFilters {
   group_id?: number
+  schedule_id?: number
+  batch_id?: string
   account_id?: number
   model?: string
   prompt_id?: number
@@ -92,6 +97,42 @@ export interface IQRunFilters {
   admin_verdict?: IQVerdict
   page?: number
   page_size?: number
+}
+
+export interface IQScheduleInput {
+  name: string
+  group_id: number
+  prompt_id: number
+  model_id: string
+  cron_expression: string
+  enabled: boolean
+  publish_to_public: boolean
+  max_results: number
+}
+
+export interface IQSchedule extends IQScheduleInput {
+  id: number
+  last_status?: IQStatus | '' | null
+  last_run_at?: string | null
+  next_run_at?: string | null
+  created_by?: number | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface IQScheduleFilters {
+  group_id?: number
+  enabled?: boolean
+}
+
+export interface IQGroupBatchRequest extends IQRunRequest {
+  account_ids?: number[]
+  top_n?: number
+}
+
+export interface IQGroupBatchResult {
+  batch_id: string
+  runs: IQRun[]
 }
 
 interface RunList {
@@ -189,12 +230,36 @@ export const iqTestsAPI = {
   async deletePrompt(id: number) {
     await apiClient.delete(path + '/prompts/' + id)
   },
+  async listSchedules(filters: IQScheduleFilters = {}, signal?: AbortSignal) {
+    const { data } = await apiClient.get<IQSchedule[] | null>(path + '/schedules', { params: filters, signal })
+    return data ?? []
+  },
+  async saveSchedule(input: IQScheduleInput, id?: number) {
+    if (id) return (await apiClient.put<IQSchedule>(path + '/schedules/' + id, input)).data
+    return (await apiClient.post<IQSchedule>(path + '/schedules', input)).data
+  },
+  async deleteSchedule(id: number) {
+    await apiClient.delete(path + '/schedules/' + id)
+  },
+  async runSchedule(id: number) {
+    return (await apiClient.post<IQRun>(path + '/schedules/' + id + '/run', undefined, { timeout: 660_000 })).data
+  },
   runAccount,
   async runGroup(id: number, request: IQRunRequest, signal: AbortSignal) {
     return (await apiClient.post<IQRun>(path + '/run/group', { ...request, group_id: id }, {
       signal,
       timeout: 660_000
     })).data
+  },
+  async runGroupBatch(id: number, request: IQGroupBatchRequest, signal: AbortSignal) {
+    return (await apiClient.post<IQGroupBatchResult>(path + '/run/group-batch', { ...request, group_id: id }, {
+      signal,
+      timeout: 1_860_000
+    })).data
+  },
+  async getBatchRuns(batchID: string, signal?: AbortSignal) {
+    const { data } = await apiClient.get<IQRun[] | null>(path + '/batches/' + encodeURIComponent(batchID), { signal })
+    return data ?? []
   },
   async listRuns(filters: IQRunFilters = {}, signal?: AbortSignal) {
     const { data } = await apiClient.get<RunList>(path + '/runs', { params: filters, signal })
