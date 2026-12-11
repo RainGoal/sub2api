@@ -800,18 +800,19 @@ describe("admin SettingsView controls", () => {
     expect(wrapper.find("#channel_monitor_probe_max_account_switches").exists()).toBe(false);
   });
 
-  it("normalizes legacy community settings and saves a complete empty object", async () => {
+  it("shows an empty community list and saves an empty configuration", async () => {
     getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, contact_info: "support@example.com" });
     const wrapper = mountView();
     await flushPromises();
     const fields = wrapper.get('[data-testid="community-contact-settings"]').findAll("input, textarea");
-    expect(fields).toHaveLength(7);
+    expect(fields).toHaveLength(2);
     expect(fields.every((field) => (field.element as HTMLInputElement).value === "")).toBe(true);
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
     expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
       contact_info: "support@example.com",
       community_contact: {
+        notice: { "zh-CN": "", "en-US": "" }, items: [],
         group_name: { "zh-CN": "", "en-US": "" },
         description: { "zh-CN": "", "en-US": "" },
         group_number: "", invite_url: "", qr_image_url: "",
@@ -827,18 +828,27 @@ describe("admin SettingsView controls", () => {
     });
     const wrapper = mountView();
     await flushPromises();
-    expect((wrapper.get('[id="community-contact-group_name.zh-CN"]').element as HTMLInputElement).value).toBe("测试群");
-    expect((wrapper.get('[id="community-contact-description.en-US"]').element as HTMLTextAreaElement).value).toBe("");
-    await wrapper.get('[id="community-contact-group_name.en-US"]').setValue(" Test Group ");
-    await wrapper.get('[id="community-contact-description.zh-CN"]').setValue("  测试介绍  ");
-    await wrapper.get('[id="community-contact-description.en-US"]').setValue(" Test description ");
-    await wrapper.get('[id="community-contact-invite_url"]').setValue(" https://example.com/join?code=AbC ");
-    await wrapper.get('[id="community-contact-qr_image_url"]').setValue(" /images/qr.png ");
+    expect((wrapper.get('[id="community-contact-items.0.title.zh-CN"]').element as HTMLInputElement).value).toBe("测试群");
+    expect((wrapper.get('[id="community-contact-items.0.description.en-US"]').element as HTMLTextAreaElement).value).toBe("");
+    await wrapper.get('[id="community-contact-items.0.title.en-US"]').setValue(" Test Group ");
+    await wrapper.get('[id="community-contact-items.0.description.zh-CN"]').setValue("  测试介绍  ");
+    await wrapper.get('[id="community-contact-items.0.description.en-US"]').setValue(" Test description ");
+    await wrapper.get('[id="community-contact-items.0.invite_url"]').setValue(" https://example.com/join?code=AbC ");
+    await wrapper.get('[id="community-contact-items.0.qr_image_url"]').setValue(" /images/qr.png ");
+    await wrapper.get('[id="community-contact-notice.en-US"]').setValue(" **Events** ");
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
     expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
       contact_info: "support@example.com",
       community_contact: {
+        notice: { "zh-CN": "", "en-US": "**Events**" },
+        items: [expect.objectContaining({
+          id: "default",
+          title: { "zh-CN": "测试群", "en-US": "Test Group" },
+          description: { "zh-CN": "测试介绍", "en-US": "Test description" },
+          enabled: true,
+          sort_order: 0,
+        })],
         group_name: { "zh-CN": "测试群", "en-US": "Test Group" },
         description: { "zh-CN": "测试介绍", "en-US": "Test description" },
         group_number: "123456",
@@ -846,26 +856,79 @@ describe("admin SettingsView controls", () => {
         qr_image_url: "/images/qr.png",
       },
     }));
-    expect((wrapper.get('[id="community-contact-group_name.en-US"]').element as HTMLInputElement).value).toBe("Test Group");
+    expect((wrapper.get('[id="community-contact-items.0.title.en-US"]').element as HTMLInputElement).value).toBe("Test Group");
   });
 
-  it("blocks unsafe community URLs and returns to the invalid field's tab", async () => {
+  it("blocks unsafe community URLs, opens the collapsed item and returns to the invalid field's tab", async () => {
     const wrapper = mountView();
     await flushPromises();
-    const invite = wrapper.get('[id="community-contact-invite_url"]');
+    await wrapper.get('[data-testid="community-contact-add"]').trigger("click");
+    const invite = wrapper.get('[id="community-contact-items.0.invite_url"]');
     await invite.setValue("https://user:pass@example.com/join");
+    const disclosure = wrapper.get('[id="community-contact-items.0.id"]');
+    await disclosure.trigger("click");
+    expect(disclosure.attributes("aria-expanded")).toBe("false");
     await openSecurityTab(wrapper);
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
     expect(updateSettings).not.toHaveBeenCalled();
     expect(showError).toHaveBeenCalledWith("admin.settings.site.communityContact.errors.inviteUrlInvalid");
     expect(invite.attributes("aria-invalid")).toBe("true");
+    expect(disclosure.attributes("aria-expanded")).toBe("true");
     expect(wrapper.get("#settings-tab-general").attributes("aria-selected")).toBe("true");
     await invite.setValue("https://example.com/join");
     expect(invite.attributes("aria-invalid")).toBe("false");
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
     expect(updateSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("reorders, disables and removes channels without restoring the old mirror", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      community_contact: { group_number: "123456" },
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    const section = wrapper.get('[data-testid="community-contact-settings"]');
+    await section.get('[data-testid="community-contact-add"]').trigger("click");
+    await section.get('[id="community-contact-items.1.title.en-US"]').setValue("Billing");
+    await section.get('[id="community-contact-items.1.group_number"]').setValue(" team@example.com ");
+    await section.findAll('[id="community-contact-items.1.default_for"] input')[2].setValue(true);
+    await section.findAll('[data-testid="community-contact-item"]')[1]
+      .get('[aria-label="admin.settings.site.communityContact.moveUp"]').trigger("click");
+    await section.findAll('[data-testid="community-contact-item"]')[1]
+      .get('[aria-label="admin.settings.site.communityContact.enabled"]').setValue(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      community_contact: expect.objectContaining({
+        group_number: "team@example.com",
+        items: [
+          expect.objectContaining({ id: "item-1", default_for: ["corporate"], enabled: true, sort_order: 0 }),
+          expect.objectContaining({ id: "default", enabled: false, sort_order: 1 }),
+        ],
+      }),
+    }));
+    const remove = '[aria-label="admin.settings.site.communityContact.remove"]';
+    await section.findAll(remove)[0].trigger("click");
+    await section.findAll(remove)[0].trigger("click");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      community_contact: expect.objectContaining({ items: [], group_number: "" }),
+    }));
+    expect(section.findAll('[data-testid="community-contact-item"]')).toHaveLength(0);
+  });
+
+  it("disables adding another channel at the item limit", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      community_contact: { items: Array.from({ length: 12 }, (_, index) => ({ id: `channel-${index}` })) },
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="community-contact-add"]').attributes("disabled")).toBeDefined();
   });
 
   it("disables community fields during save and prevents duplicate submissions", async () => {
@@ -881,7 +944,7 @@ describe("admin SettingsView controls", () => {
     finishSave({ ...baseSettingsResponse });
     await flushPromises();
     expect(wrapper.get('[data-testid="community-contact-settings"]').attributes("disabled")).toBeUndefined();
-    expect(wrapper.get('[id="community-contact-group_name.en-US"]').exists()).toBe(true);
+    expect(wrapper.get('[id="community-contact-notice.en-US"]').exists()).toBe(true);
   });
 
   it("loads and saves the open button visibility for each custom menu", async () => {

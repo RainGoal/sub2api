@@ -9044,7 +9044,6 @@ import type {
 } from "@/api/admin/settings";
 import type {
   AdminGroup,
-  CommunityContact,
   LoginAgreementDocument,
   NotifyEmailEntry,
   Proxy,
@@ -9078,6 +9077,7 @@ import OpenAICollaborationSettings from "@/components/admin/settings/OpenAIColla
 import {
   normalizeCommunityContact,
   validateCommunityContact,
+  type CommunityContactForm,
   type CommunityContactValidationError,
 } from "@/views/admin/settings/communityContact";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
@@ -9780,7 +9780,7 @@ type SettingsForm = Omit<
   | "wechat_connect_mobile_enabled"
   | "openai_oauth_scheduling_rate_multiplier"
 > & {
-  community_contact: CommunityContact;
+  community_contact: CommunityContactForm;
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
@@ -11401,7 +11401,9 @@ async function saveSettings() {
   communityContactError.value = contactError;
   if (contactError) {
     activeTab.value = "general";
-    appStore.showError(t(`admin.settings.site.communityContact.errors.${contactError.message}`));
+    appStore.showError(t(`admin.settings.site.communityContact.errors.${contactError.message}`, {
+      limit: contactError.limit,
+    }));
     await nextTick();
     document.getElementById(`community-contact-${contactError.field}`)?.focus();
     return;
@@ -11435,7 +11437,10 @@ async function saveSettings() {
       return;
     }
   }
-  form.community_contact = normalizeCommunityContact(form.community_contact);
+  form.community_contact = normalizeCommunityContact({
+    notice: form.community_contact.notice,
+    items: form.community_contact.items,
+  });
   saving.value = true;
   try {
     const normalizedTableDefaultPageSize = Math.floor(

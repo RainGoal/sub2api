@@ -333,7 +333,7 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.ContactInfo != after.ContactInfo {
 		changed = append(changed, "contact_info")
 	}
-	if before.CommunityContact != after.CommunityContact {
+	if !before.CommunityContact.Equal(after.CommunityContact) {
 		changed = append(changed, "community_contact")
 	}
 	if before.DocURL != after.DocURL {

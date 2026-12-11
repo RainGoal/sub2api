@@ -210,9 +210,29 @@ export interface LoginAgreementDocument {
   content_md: string
 }
 
+export type CommunityContactScene = 'general' | 'sidebar' | 'corporate' | 'partner'
+export type CommunityLocalizedText = { 'zh-CN': string; 'en-US': string }
+
+export interface CommunityContactItem {
+  id: string
+  title: CommunityLocalizedText
+  tag: CommunityLocalizedText
+  badge: CommunityLocalizedText
+  description: CommunityLocalizedText
+  number_label: CommunityLocalizedText
+  group_number: string
+  invite_url: string
+  qr_image_url: string
+  default_for?: CommunityContactScene[]
+  enabled: boolean
+  sort_order: number
+}
+
 export interface CommunityContact {
-  group_name: { 'zh-CN': string; 'en-US': string }
-  description: { 'zh-CN': string; 'en-US': string }
+  notice?: CommunityLocalizedText
+  items?: CommunityContactItem[]
+  group_name: CommunityLocalizedText
+  description: CommunityLocalizedText
   group_number: string
   invite_url: string
   qr_image_url: string

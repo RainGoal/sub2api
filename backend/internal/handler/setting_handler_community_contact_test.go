@@ -16,13 +16,22 @@ import (
 
 func TestSettingHandlerCommunityContactPublicJSONContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	empty := `{"group_name":{"zh-CN":"","en-US":""},"description":{"zh-CN":"","en-US":""},"group_number":"","invite_url":"","qr_image_url":""}`
+	empty := `{"notice":{"zh-CN":"","en-US":""},"group_name":{"zh-CN":"","en-US":""},"description":{"zh-CN":"","en-US":""},"group_number":"","invite_url":"","qr_image_url":""}`
 	configured := `{"group_name":{"zh-CN":"测试交流群","en-US":"Test community"},"description":{"zh-CN":"使用交流","en-US":""},"group_number":"10000001","invite_url":"https://community.example/invite","qr_image_url":"/community/qr.png"}`
 	for _, tc := range []struct {
 		name, stored, want string
 	}{
 		{"missing", "", empty},
-		{"configured", configured, configured},
+		{"legacy", configured, `{"notice":{"zh-CN":"","en-US":""},` + configured[1:]},
+		{"multiple", `{"notice":{"en-US":"Events"},"items":[{"id":"chat","group_number":"@chat","default_for":["general"]},{"id":"alerts","qr_image_url":"/alerts.png","enabled":false}]}`,
+			`{"notice":{"zh-CN":"","en-US":"Events"},"items":[
+				{"id":"chat","title":{"zh-CN":"","en-US":""},"tag":{"zh-CN":"","en-US":""},"badge":{"zh-CN":"","en-US":""},
+				"description":{"zh-CN":"","en-US":""},"number_label":{"zh-CN":"","en-US":""},
+				"group_number":"@chat","invite_url":"","qr_image_url":"","default_for":["general"],"enabled":true,"sort_order":0},
+				{"id":"alerts","title":{"zh-CN":"","en-US":""},"tag":{"zh-CN":"","en-US":""},"badge":{"zh-CN":"","en-US":""},
+				"description":{"zh-CN":"","en-US":""},"number_label":{"zh-CN":"","en-US":""},
+				"group_number":"","invite_url":"","qr_image_url":"/alerts.png","enabled":false,"sort_order":1}],
+				"group_name":{"zh-CN":"","en-US":""},"description":{"zh-CN":"","en-US":""},"group_number":"@chat","invite_url":"","qr_image_url":""}`},
 		{"malformed", `{"invite_url":"javascript:alert(1)"}`, empty},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

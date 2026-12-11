@@ -1012,6 +1012,7 @@ func TestAPIContracts(t *testing.T) {
 					"forwarded_client_ip_headers": [],
 					"contact_info": "support",
 					"community_contact": {
+						"notice": {"zh-CN": "", "en-US": ""},
 						"group_name": {"zh-CN": "", "en-US": ""},
 						"description": {"zh-CN": "", "en-US": ""},
 						"group_number": "",
@@ -1390,6 +1391,7 @@ func TestAPIContracts(t *testing.T) {
 					"forwarded_client_ip_headers": [],
 					"contact_info": "",
 					"community_contact": {
+						"notice": {"zh-CN": "", "en-US": ""},
 						"group_name": {"zh-CN": "", "en-US": ""},
 						"description": {"zh-CN": "", "en-US": ""},
 						"group_number": "",
