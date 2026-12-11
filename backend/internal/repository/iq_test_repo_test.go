@@ -151,6 +151,43 @@ func TestIQTestRepositoryFetchesOnlyRequestedBatch(t *testing.T) {
 	require.Equal(t, []domain.IQTestRun{}, runs)
 }
 
+func TestIQTestRepositoryCreatesBatchAtomically(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "commit"
+		if fail {
+			name = "rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			repo, mock := newIQTestMockRepository(t)
+			now := time.Now()
+			batchID, groupID := "batch-1", int64(12)
+			runs := []domain.IQTestRun{
+				{BatchID: &batchID, GroupID: &groupID, AccountID: new(int64(1)), RequestedModel: "model", TargetType: "account", TriggerSource: "manual_batch"},
+				{BatchID: &batchID, GroupID: &groupID, AccountID: new(int64(2)), RequestedModel: "model", TargetType: "account", TriggerSource: "manual_batch"},
+			}
+			mock.ExpectBegin()
+			mock.ExpectQuery("INSERT INTO iq_test_runs").
+				WithArgs(batchID, "manual_batch", nil, nil, "{}", "account", groupID, 1, "model").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "status", "started_at", "created_at"}).AddRow(7, "running", now, now))
+			second := mock.ExpectQuery("INSERT INTO iq_test_runs").
+				WithArgs(batchID, "manual_batch", nil, nil, "{}", "account", groupID, 2, "model")
+			if fail {
+				second.WillReturnError(&pq.Error{Code: "23503"})
+				mock.ExpectRollback()
+				require.ErrorIs(t, repo.CreateBatchRuns(context.Background(), runs), domain.ErrIQTestConflict)
+				return
+			}
+			second.WillReturnRows(sqlmock.NewRows([]string{"id", "status", "started_at", "created_at"}).AddRow(8, "running", now, now))
+			mock.ExpectCommit()
+			require.NoError(t, repo.CreateBatchRuns(context.Background(), runs))
+			require.Equal(t, int64(7), runs[0].ID)
+			require.Equal(t, int64(8), runs[1].ID)
+			require.Equal(t, domain.IQTestStatusRunning, runs[0].Status)
+			require.Equal(t, domain.IQTestStatusRunning, runs[1].Status)
+		})
+	}
+}
+
 func TestIQTestRepositoryEnforcesPublicationAndProjectsPublicFields(t *testing.T) {
 	repo, mock := newIQTestMockRepository(t)
 	ctx := context.Background()

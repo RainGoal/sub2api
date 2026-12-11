@@ -8,7 +8,7 @@ export const renderModes = ['svg', 'html', 'markdown', 'text', 'json'] as const
 export const categories = ['svg', 'reasoning', 'coding', 'instruction', 'custom'] as const
 export const verdicts = ['excellent', 'normal', 'degraded', 'abnormal'] as const
 export const statuses = ['running', 'success', 'failed', 'timeout'] as const
-export const reasoningEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const reasoningEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 
 export type IQRenderMode = typeof renderModes[number]
 export type IQVerdict = typeof verdicts[number]
@@ -52,7 +52,14 @@ export interface IQRun {
   trigger_source?: 'manual_account' | 'manual_group' | 'manual_batch' | 'scheduled'
   target_type: IQTargetType
   prompt_id?: number | null
-  prompt_snapshot?: { name?: string; render_mode?: IQRenderMode; allow_public?: boolean; reasoning_effort?: string | null }
+  prompt_snapshot?: {
+    name?: string
+    render_mode?: IQRenderMode
+    allow_public?: boolean
+    reasoning_effort?: string | null
+    max_tokens?: number
+    timeout_seconds?: number
+  }
   group_id?: number | null
   account_id?: number | null
   account_name?: string
@@ -88,6 +95,7 @@ export interface IQRunRequest {
   render_mode?: IQRenderMode
   reasoning_effort?: IQReasoningEffort | ''
   max_tokens?: number
+  timeout_seconds?: number
 }
 
 export interface IQRunFilters {
@@ -147,9 +155,11 @@ interface RunList {
 }
 
 type StreamEvent = {
-  type: 'start' | 'content' | 'thinking' | 'complete' | 'error'
+  type: 'start' | 'content' | 'thinking' | 'retry' | 'complete' | 'error'
   text?: string
   message?: string
+  error?: string
+  run_id?: number
   run?: IQRun
 }
 
@@ -184,7 +194,7 @@ async function readRunStream(response: Response, onEvent: (event: StreamEvent) =
         const event = { ...payload, type: type || payload.type } as StreamEvent
         onEvent(event)
         if ((event.type === 'complete' || event.type === 'error') && event.run) return event.run
-        if (event.type === 'error') throw { message: event.message }
+        if (event.type === 'error') throw { message: event.message || event.error }
       }
       if (done) throw {}
     }
@@ -194,8 +204,14 @@ async function readRunStream(response: Response, onEvent: (event: StreamEvent) =
   }
 }
 
-async function runAccount(id: number, request: IQRunRequest, onEvent: (event: StreamEvent) => void, signal: AbortSignal) {
-  const send = (token: string | null) => fetch(buildApiUrl(path + '/run/account'), {
+async function streamRun(
+  target: IQTargetType,
+  id: number,
+  request: IQRunRequest,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal
+) {
+  const send = (token: string | null) => fetch(buildApiUrl(path + '/run/' + target), {
     method: 'POST',
     headers: {
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
@@ -205,7 +221,7 @@ async function runAccount(id: number, request: IQRunRequest, onEvent: (event: St
       [ADMIN_UI_REQUEST_HEADER]: '1'
     },
     signal,
-    body: JSON.stringify({ ...request, account_id: id })
+    body: JSON.stringify({ ...request, [`${target}_id`]: id })
   })
   const token = localStorage.getItem('auth_token')
   let response = await send(token)
@@ -246,20 +262,16 @@ export const iqTestsAPI = {
     await apiClient.delete(path + '/schedules/' + id)
   },
   async runSchedule(id: number) {
-    return (await apiClient.post<IQRun>(path + '/schedules/' + id + '/run', undefined, { timeout: 660_000 })).data
+    return (await apiClient.post<IQRun>(path + '/schedules/' + id + '/run')).data
   },
-  runAccount,
-  async runGroup(id: number, request: IQRunRequest, signal: AbortSignal) {
-    return (await apiClient.post<IQRun>(path + '/run/group', { ...request, group_id: id }, {
-      signal,
-      timeout: 660_000
-    })).data
+  runAccount(id: number, request: IQRunRequest, onEvent: (event: StreamEvent) => void, signal: AbortSignal) {
+    return streamRun('account', id, request, onEvent, signal)
+  },
+  runGroup(id: number, request: IQRunRequest, onEvent: (event: StreamEvent) => void, signal: AbortSignal) {
+    return streamRun('group', id, request, onEvent, signal)
   },
   async runGroupBatch(id: number, request: IQGroupBatchRequest, signal: AbortSignal) {
-    return (await apiClient.post<IQGroupBatchResult>(path + '/run/group-batch', { ...request, group_id: id }, {
-      signal,
-      timeout: 1_860_000
-    })).data
+    return (await apiClient.post<IQGroupBatchResult>(path + '/run/group-batch', { ...request, group_id: id }, { signal })).data
   },
   async getBatchRuns(batchID: string, signal?: AbortSignal) {
     const { data } = await apiClient.get<IQRun[] | null>(path + '/batches/' + encodeURIComponent(batchID), { signal })
@@ -269,8 +281,8 @@ export const iqTestsAPI = {
     const { data } = await apiClient.get<RunList>(path + '/runs', { params: filters, signal })
     return { ...data, items: data.items ?? [] }
   },
-  async getRun(id: number) {
-    return (await apiClient.get<IQRun>(path + '/runs/' + id)).data
+  async getRun(id: number, signal?: AbortSignal) {
+    return (await apiClient.get<IQRun>(path + '/runs/' + id, { signal })).data
   },
   async reviewRun(id: number, review: IQReview) {
     return (await apiClient.patch<IQRun>(path + '/runs/' + id + '/review', review)).data

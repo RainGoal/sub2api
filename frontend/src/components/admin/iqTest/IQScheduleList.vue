@@ -13,6 +13,12 @@
         </select>
       </label>
     </div>
+    <div v-if="started" class="space-y-1 rounded-lg bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-950/40 dark:text-primary-200" role="status">
+      <p>{{ t(started.status === 'running' ? 'admin.iqTests.scheduleStarted' : 'admin.iqTests.scheduleFinished', {
+        id: started.id, status: t('admin.iqTests.statuses.' + started.status)
+      }) }}</p>
+      <button type="button" class="font-medium underline" @click="emit('history', started.schedule_id)">{{ t('admin.iqTests.viewRecords') }}</button>
+    </div>
     <p v-if="error" class="break-words text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <p v-if="loading" class="text-sm text-gray-500 dark:text-gray-400" role="status">{{ t('common.loading') }}</p>
     <p v-else-if="!error && !schedules.length" class="py-6 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.iqTests.noSchedules') }}</p>
@@ -50,8 +56,8 @@
             <td class="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{{ dateLabel(schedule.next_run_at) }}</td>
             <td class="px-3 py-2">
               <div class="flex flex-wrap gap-2">
-                <button type="button" class="btn btn-secondary btn-sm" :disabled="busy !== undefined" @click="run(schedule.id)">
-                  {{ t(running === schedule.id ? 'admin.iqTests.statuses.running' : 'admin.iqTests.runNow') }}
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="busy !== undefined || activeRuns.has(schedule.id)" @click="run(schedule.id)">
+                  {{ t(running === schedule.id || activeRuns.has(schedule.id) ? 'admin.iqTests.statuses.running' : 'admin.iqTests.runNow') }}
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" @click="emit('history', schedule.id)">{{ t('admin.iqTests.viewHistory') }}</button>
                 <button type="button" class="btn btn-secondary btn-sm" :disabled="busy !== undefined" @click="editor = { source: schedule }">{{ t('common.edit') }}</button>
@@ -70,10 +76,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import { iqTestsAPI, type IQPrompt, type IQSchedule, type IQScheduleInput } from '@/api/admin/iqTests'
+import { iqTestsAPI, type IQPrompt, type IQRun, type IQSchedule, type IQScheduleInput } from '@/api/admin/iqTests'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useAppStore } from '@/stores/app'
 import type { AdminGroup } from '@/types'
@@ -97,6 +104,11 @@ const editor = ref<{ source?: IQSchedule }>()
 const pendingDelete = ref<number>()
 const busy = ref<number>()
 const running = ref<number>()
+const started = ref<IQRun & { schedule_id: number }>()
+const activeRuns = ref(new Map<number, number>())
+const pollController = new AbortController()
+let polling = false
+const { pause: stopPolling, resume: startPolling } = useIntervalFn(pollScheduleRuns, 4000, { immediate: false })
 let loadVersion = 0
 
 watch(() => props.initialGroupId, id => { groupId.value = id })
@@ -108,6 +120,34 @@ onMounted(async () => {
     groupsError.value = message(err, 'admin.iqTests.loadError')
   }
 })
+onBeforeUnmount(() => {
+  stopPolling()
+  pollController.abort()
+})
+
+async function pollScheduleRuns() {
+  if (polling) return
+  polling = true
+  try {
+    const visited = await Promise.allSettled(Array.from(activeRuns.value, async ([scheduleId, runId]) => {
+      const run = await iqTestsAPI.getRun(runId, pollController.signal).catch((err: unknown) => {
+        if (err && typeof err === 'object' && 'status' in err && err.status === 404) return undefined
+        throw err
+      })
+      if (pollController.signal.aborted || run?.status === 'running') return false
+      if (started.value?.id === runId) {
+        started.value = run ? { ...run, schedule_id: scheduleId } : undefined
+      }
+      activeRuns.value.delete(scheduleId)
+      return true
+    }))
+    if (pollController.signal.aborted) return
+    if (!activeRuns.value.size) stopPolling()
+    if (visited.some(entry => entry.status === 'fulfilled' && entry.value)) await load()
+  } finally {
+    polling = false
+  }
+}
 
 function message(err: unknown, fallback: string) {
   return err && typeof err === 'object' && 'status' in err && err.status === 403
@@ -166,13 +206,20 @@ async function toggle(schedule: IQSchedule, event: Event) {
 }
 
 async function run(id: number) {
-  if (busy.value !== undefined) return
+  if (busy.value !== undefined || activeRuns.value.has(id)) return
   busy.value = running.value = id
   actionError.value = ''
   try {
-    await iqTestsAPI.runSchedule(id)
-    app.showSuccess(t('admin.iqTests.scheduleRunComplete'))
-    await load()
+    const run = await iqTestsAPI.runSchedule(id)
+    if (pollController.signal.aborted) return
+    started.value = { ...run, schedule_id: id }
+    if (run.status === 'running') {
+      const first = activeRuns.value.size === 0
+      activeRuns.value.set(id, run.id)
+      if (first) startPolling()
+    } else {
+      void load()
+    }
   } catch (err) {
     actionError.value = message(err, 'admin.iqTests.runError')
   } finally {

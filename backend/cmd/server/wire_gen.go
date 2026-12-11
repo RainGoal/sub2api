@@ -406,7 +406,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	channelMonitorRunner := service.ProvideChannelMonitorRunner(channelMonitorService, settingService, channelMonitorQuotaFetcher)
 	channelMonitorV2Aggregator := service.ProvideChannelMonitorV2Aggregator(channelMonitorV2Repository, db, settingService)
 	userPlatformQuotaUsageFlusher := service.ProvideUserPlatformQuotaUsageFlusher(configConfig, billingCache, serviceUserPlatformQuotaRepository, timingWheelService)
-	v := provideCleanup(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, seedanceVideoRecoveryService, scheduledTestRunnerService, iqTestSchedulerService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, modelPlazaMonitorService, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, upstreamBalanceService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, mainRequestAuditRuntime, openAIQuotaAutoResetService, promptService, pluginManager, salesService)
+	v := provideCleanup(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, seedanceVideoRecoveryService, scheduledTestRunnerService, iqTestSchedulerService, iqTestService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, modelPlazaMonitorService, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, upstreamBalanceService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, mainRequestAuditRuntime, openAIQuotaAutoResetService, promptService, pluginManager, salesService)
 	application := &Application{
 		Server:        httpServer,
 		PromptAudit:   promptService,
@@ -485,6 +485,7 @@ func provideCleanup(
 	seedanceVideoRecovery *service.SeedanceVideoRecoveryService,
 	scheduledTestRunner *service.ScheduledTestRunnerService,
 	iqTestScheduler *service.IQTestSchedulerService,
+	iqTests *service.IQTestService,
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
@@ -745,7 +746,10 @@ func provideCleanup(
 				}
 				return nil
 			}},
-			{"IQTestSchedulerService", func() error {
+			{"IQTestServices", func() error {
+				if iqTests != nil {
+					iqTests.Stop()
+				}
 				if iqTestScheduler != nil {
 					iqTestScheduler.Stop()
 				}

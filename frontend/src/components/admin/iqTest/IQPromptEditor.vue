@@ -43,7 +43,7 @@
         </label>
         <label>
           <span class="input-label">{{ t('admin.iqTests.timeout') }}</span>
-          <input v-model.number="draft.timeout_seconds" type="number" min="1" max="300" class="input" required />
+          <input v-model.number="draft.timeout_seconds" type="number" min="1" max="600" class="input" required />
         </label>
         <label>
           <span class="input-label">{{ t('admin.iqTests.temperature') }}</span>
@@ -98,7 +98,7 @@ const draft = reactive<IQPromptInput>({
   render_mode: source?.render_mode ?? 'text',
   system_prompt: source?.system_prompt ?? '',
   user_prompt: source?.user_prompt ?? '',
-  max_tokens: source?.max_tokens ?? 8192,
+  max_tokens: source?.max_tokens ?? 16384,
   temperature: source?.temperature,
   reasoning_effort: source?.reasoning_effort ?? '',
   timeout_seconds: source?.timeout_seconds ?? 120,

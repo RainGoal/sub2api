@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { iqTestsAPI } from '../iqTests'
 
-describe('account IQ test stream', () => {
+describe('IQ test streams', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     localStorage.clear()
@@ -39,5 +39,30 @@ describe('account IQ test stream', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('event: error\ndata: ' + JSON.stringify({ run, message: 'timed out' }) + '\n\n')))
     const result = await iqTestsAPI.runAccount(5, { model_id: 'm', prompt_id: 2 }, vi.fn(), new AbortController().signal)
     expect(result).toEqual(run)
+  })
+
+  it('streams group attempts and ignores heartbeat comments', async () => {
+    const run = { id: 44, status: 'success', response_text: 'Recovered' }
+    const frames = [
+      'event: start\ndata: {"run_id":44}',
+      ': keepalive',
+      'event: retry\ndata: {"run_id":44}',
+      'event: thinking\ndata: {"text":"Retry reasoning"}',
+      'event: complete\ndata: ' + JSON.stringify({ run }),
+      ''
+    ].join('\n\n')
+    const fetch = vi.fn().mockResolvedValue(new Response(frames))
+    vi.stubGlobal('fetch', fetch)
+    const events = vi.fn()
+    const signal = new AbortController().signal
+    const result = await iqTestsAPI.runGroup(7, { model_id: 'm', prompt_id: 2 }, events, signal)
+    expect(result).toEqual(run)
+    expect(events.mock.calls.map(([event]) => event.type)).toEqual(['start', 'retry', 'thinking', 'complete'])
+    expect(events).toHaveBeenCalledWith({ type: 'retry', run_id: 44 })
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/admin/iq-tests/run/group'), expect.objectContaining({
+      body: '{"model_id":"m","prompt_id":2,"group_id":7}',
+      headers: expect.objectContaining({ Accept: 'text/event-stream' }),
+      signal
+    }))
   })
 })

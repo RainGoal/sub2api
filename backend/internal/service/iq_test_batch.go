@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,25 +57,41 @@ func (s *IQTestService) RunGroupBatch(ctx context.Context, input IQTestBatchRequ
 	if !s.tryIQSlot() {
 		return nil, errIQBusy
 	}
-	defer s.releaseIQSlot()
+	started := false
+	defer func() {
+		if !started {
+			s.releaseIQSlot()
+		}
+	}()
+	ctx, cancel := s.iqRunSetupContext(ctx)
+	defer cancel()
 	accounts, model, err := s.iqBatchAccounts(ctx, input)
 	if err != nil {
 		return nil, err
 	}
-	result := &IQTestBatchResult{BatchID: uuid.NewString(), Runs: make([]domain.IQTestRun, 0, len(accounts))}
-	var saveErrors []error
-	for _, account := range accounts {
-		run, err := s.runIQCandidates(ctx, &domain.IQTestRun{
-			BatchID: &result.BatchID, RequestedModel: input.ModelID, GroupID: &input.GroupID,
+	batchID := uuid.NewString()
+	runs := make([]domain.IQTestRun, len(accounts))
+	for i, account := range accounts {
+		run := &runs[i]
+		*run = domain.IQTestRun{
+			BatchID: &batchID, RequestedModel: input.ModelID, GroupID: &input.GroupID,
 			TriggerSource: domain.IQTestTriggerManualBatch, TargetType: domain.IQTestTargetAccount,
-		}, []*Account{account}, model, prompt, nil, nil)
-		if err != nil {
-			saveErrors = append(saveErrors, err)
-			continue
 		}
-		result.Runs = append(result.Runs, *run)
+		if err := prepareIQRunRecord(run, account, prompt); err != nil {
+			return nil, err
+		}
 	}
-	return result, errors.Join(saveErrors...)
+	if err := s.CreateBatchRuns(ctx, runs); err != nil {
+		return nil, err
+	}
+	started = true
+	go func() {
+		defer s.releaseIQSlot()
+		for i, run := range runs {
+			_, _ = s.executeAndSaveIQRun(s.baseCtx, &run, accounts[i:i+1], model, prompt, nil)
+		}
+	}()
+	return &IQTestBatchResult{BatchID: batchID, Runs: runs}, nil
 }
 
 func (s *IQTestService) iqBatchAccounts(ctx context.Context, input IQTestBatchRequest) ([]*Account, string, error) {

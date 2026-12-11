@@ -75,7 +75,12 @@
                 <td class="px-3 py-2">{{ targetLabel(run) }}</td>
                 <td class="max-w-48 break-all px-3 py-2">{{ run.requested_model }}</td>
                 <td class="max-w-44 break-words px-3 py-2">{{ run.prompt_snapshot?.name || prompts.find(prompt => prompt.id === run.prompt_id)?.name || '–' }}</td>
-                <td class="px-3 py-2">{{ t('admin.iqTests.statuses.' + run.status) }}</td>
+                <td class="px-3 py-2">
+                  <span class="inline-flex items-center gap-1.5" :class="{ 'text-primary-700 dark:text-primary-300': run.status === 'running' }">
+                    <span v-if="run.status === 'running'" class="h-2 w-2 animate-pulse rounded-full bg-current" aria-hidden="true"></span>
+                    {{ t('admin.iqTests.statuses.' + run.status) }}
+                  </span>
+                </td>
                 <td class="px-3 py-2">
                   {{ run.admin_verdict ? t('admin.iqTests.verdicts.' + run.admin_verdict) : '–' }}
                   <span v-if="run.is_public" class="block text-xs text-primary-700 dark:text-primary-300">{{ t('admin.iqTests.publicRun') }}</span>
@@ -167,6 +172,7 @@
 </template>
 
 <script setup lang="ts">
+import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -191,7 +197,7 @@ const scheduleGroupId = computed(() => {
   return Number.isSafeInteger(groupID) && groupID > 0 ? groupID : undefined
 })
 watch(() => [route.query.tab, route.query.group_id], ([tab]) => {
-  if (tab === 'schedules') selectedTab.value = 'schedules'
+  selectedTab.value = tab === 'schedules' ? 'schedules' : 'records'
 })
 const draft = reactive<IQRunFilters>({})
 let filters: IQRunFilters = {}
@@ -217,14 +223,34 @@ const settingsLoading = ref(false)
 const runsError = ref('')
 const promptsError = ref('')
 const settingsError = ref('')
+const visibility = useDocumentVisibility()
 let runRequest: AbortController | undefined
 let deleting = false
+const { pause: stopRefresh, resume: startRefresh } = useIntervalFn(() => {
+  if (!runRequest) void loadRuns(page.value, true)
+}, 4000, { immediate: false })
 
 onMounted(() => {
-  void loadRuns()
+  if (selectedTab.value === 'records') void loadRuns()
   void loadPrompts()
 })
-onBeforeUnmount(() => runRequest?.abort())
+onBeforeUnmount(() => {
+  stopRefresh()
+  runRequest?.abort()
+})
+watch(selectedTab, tab => {
+  if (tab === 'records') {
+    if (!runRequest) void loadRuns(page.value)
+    return
+  }
+  runRequest?.abort()
+  runRequest = undefined
+  loadingRuns.value = false
+})
+watch(() => selectedTab.value === 'records' && visibility.value !== 'hidden' && runs.value.some(run => run.status === 'running'), active => {
+  if (active) startRefresh()
+  else stopRefresh()
+})
 
 function message(err: unknown, key: string) {
   if (err && typeof err === 'object' && 'status' in err && err.status === 403) return t('admin.iqTests.forbidden')
@@ -237,25 +263,35 @@ function targetLabel(run: IQRun) {
     : run.account_name || t('admin.iqTests.accountTarget', { id: run.account_id ?? '–' })
 }
 
-async function loadRuns(requestedPage = 1) {
+async function loadRuns(requestedPage = 1, background = false) {
   runRequest?.abort()
   const controller = new AbortController()
   runRequest = controller
-  loadingRuns.value = true
-  runsError.value = ''
+  if (!background) {
+    loadingRuns.value = true
+    runsError.value = ''
+  }
   try {
     const data = await iqTestsAPI.listRuns({ ...filters, page: requestedPage, page_size: pageSize }, controller.signal)
     if (controller.signal.aborted) return
     runs.value = data.items
+    if (detail.value?.status === 'running') {
+      const updated = data.items.find(run => run.id === detail.value?.id)
+      if (updated && updated.status !== 'running') detail.value = updated
+    }
+    runsError.value = ''
     page.value = data.page || requestedPage
     total.value = data.total
     if (!data.items.length && requestedPage > 1 && data.total > 0) {
-      await loadRuns(Math.ceil(data.total / pageSize))
+      await loadRuns(Math.ceil(data.total / pageSize), background)
     }
   } catch (err) {
-    if (!controller.signal.aborted) runsError.value = message(err, 'admin.iqTests.loadError')
+    if (!background && !controller.signal.aborted) runsError.value = message(err, 'admin.iqTests.loadError')
   } finally {
-    if (!controller.signal.aborted) loadingRuns.value = false
+    if (runRequest === controller) {
+      runRequest = undefined
+      loadingRuns.value = false
+    }
   }
 }
 

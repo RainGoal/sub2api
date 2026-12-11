@@ -1,13 +1,13 @@
 package admin
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -134,13 +134,28 @@ func (h *IQTestHandler) RunGroup(c *gin.Context) {
 	if !bindIQTestJSON(c, &input) {
 		return
 	}
-	run, err := h.tests.RunGroup(c.Request.Context(), input)
+	ctx := c.Request.Context()
+	task, err := h.tests.RunGroup(ctx, input)
+	if err != nil {
+		iqTestError(c, err)
+		return
+	}
+	if strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/event-stream") {
+		writeIQTestStream(c, task)
+		return
+	}
+	run, err := task.Wait(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		iqTestError(c, err)
 		return
 	}
 	response.Success(c, run)
 }
+
+const iqTestHeartbeatInterval = 15 * time.Second
 
 type iqTestStreamData struct {
 	Text    string            `json:"text,omitempty"`
@@ -154,50 +169,73 @@ func (h *IQTestHandler) RunAccount(c *gin.Context) {
 	if !bindIQTestJSON(c, &input) {
 		return
 	}
-	ctx, cancel := context.WithCancel(c.Request.Context())
-	defer cancel()
-	started := false
-	write := func(event string, data iqTestStreamData) {
+	task, err := h.tests.RunAccount(c.Request.Context(), input)
+	if err != nil {
+		iqTestError(c, err)
+		return
+	}
+	writeIQTestStream(c, task)
+}
+
+func writeIQTestStream(c *gin.Context, task *service.IQTestRunTask) {
+	ctx := c.Request.Context()
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	write := func(event string, data iqTestStreamData) bool {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		encoded, err := json.Marshal(data)
 		if err != nil {
-			cancel()
-			return
+			return false
 		}
 		if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, encoded); err != nil {
-			cancel()
-			return
+			return false
 		}
 		c.Writer.Flush()
+		return true
 	}
-	run, err := h.tests.RunAccount(ctx, input, func() {
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("X-Accel-Buffering", "no")
-		started = true
-		write("start", iqTestStreamData{})
-	}, func(event service.TestEvent) {
-		if event.Type == "content" || event.Type == "thinking" {
-			write(event.Type, iqTestStreamData{Text: event.Text})
-		}
-	})
-	if err != nil {
-		if started {
-			write("error", iqTestStreamData{Message: "Benchmark result could not be saved"})
-		} else {
-			iqTestError(c, err)
-		}
+	if !write("start", iqTestStreamData{RunID: task.Initial.ID, Run: &task.Initial}) {
 		return
 	}
-	data := iqTestStreamData{Run: run, RunID: run.ID}
-	if run.Status != domain.IQTestStatusSuccess {
-		data.Message = run.ErrorMessage
-		write("error", data)
-		return
+	ticker := time.NewTicker(iqTestHeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := fmt.Fprint(c.Writer, ": keepalive\n\n"); err != nil {
+				return
+			}
+			c.Writer.Flush()
+		case event, ok := <-task.Events:
+			if !ok {
+				run, err := task.Wait(ctx)
+				data := iqTestStreamData{RunID: task.Initial.ID, Run: run}
+				if err != nil {
+					data.Message = "Benchmark result could not be saved"
+					write("error", data)
+				} else if run.Status != domain.IQTestStatusSuccess {
+					data.Message = run.ErrorMessage
+					write("error", data)
+				} else {
+					write("complete", data)
+				}
+				return
+			}
+			switch event.Type {
+			case "retry", "thinking", "content":
+				if !write(event.Type, iqTestStreamData{RunID: task.Initial.ID, Text: event.Text}) {
+					return
+				}
+			}
+		}
 	}
-	write("complete", data)
 }
 
 func (h *IQTestHandler) ListRuns(c *gin.Context) {

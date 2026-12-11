@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -52,6 +53,15 @@ func (r *iqScheduleTestRepo) GetPrompt(context.Context, int64) (*domain.IQTestPr
 func (r *iqScheduleTestRepo) CreateRun(_ context.Context, run *domain.IQTestRun) error {
 	run.ID = int64(len(r.runs) + 1)
 	r.runs = append(r.runs, *run)
+	return nil
+}
+
+func (r *iqScheduleTestRepo) CreateBatchRuns(ctx context.Context, runs []domain.IQTestRun) error {
+	for i := range runs {
+		if err := r.CreateRun(ctx, &runs[i]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -146,6 +156,7 @@ func makeIQScheduleTestService() (*IQTestService, *iqScheduleTestRepo, *iqSchedu
 
 func TestIQScheduleValidation(t *testing.T) {
 	svc, repo, _ := makeIQScheduleTestService()
+	defer svc.Stop()
 	ctx := context.Background()
 	for _, expression := range []string{"* * * * *", "0,10 9 * * *", "0,55 0,23 * * *", "0 9 31 2 *", "0 0 9 * * *", "TZ=UTC 0 9 * * *"} {
 		plan := repo.plan
@@ -173,6 +184,7 @@ func TestIQScheduleValidation(t *testing.T) {
 
 func TestIQSchedulerDueExecution(t *testing.T) {
 	svc, repo, settings := makeIQScheduleTestService()
+	defer svc.Stop()
 	scheduler := &IQTestSchedulerService{tests: svc}
 	ctx := context.Background()
 	now := time.Now()
@@ -189,10 +201,11 @@ func TestIQSchedulerDueExecution(t *testing.T) {
 	repo.plan.NextRunAt = new(now.Add(-time.Minute))
 
 	var accounts []int64
+	var duplicateErrors []error
 	svc.executor = iqTestExecutionFunc(func(id int64) (IQTestExecution, error) {
 		accounts = append(accounts, id)
 		_, err := svc.RunScheduleNow(ctx, 10)
-		require.ErrorIs(t, err, errIQScheduleRunning)
+		duplicateErrors = append(duplicateErrors, err)
 		if id == 1 {
 			return IQTestExecution{}, errors.New("upstream failed")
 		}
@@ -200,6 +213,9 @@ func TestIQSchedulerDueExecution(t *testing.T) {
 	})
 	scheduler.scan(ctx, now)
 	require.Equal(t, []int64{1, 2}, accounts)
+	for _, err := range duplicateErrors {
+		require.ErrorIs(t, err, errIQScheduleRunning)
+	}
 	require.Len(t, repo.runs, 1)
 	require.Equal(t, domain.IQTestTriggerScheduled, repo.runs[0].TriggerSource)
 	require.EqualValues(t, 10, *repo.runs[0].ScheduleID)
@@ -225,27 +241,74 @@ func TestIQScheduleManualPublicationGates(t *testing.T) {
 		{name: "failed result", allow: true, publish: true, failed: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			svc, repo, _ := makeIQScheduleTestService()
-			repo.plan.Enabled, repo.plan.PublishToPublic = false, test.publish
-			repo.prompt.AllowPublic, repo.publicDenied = test.allow, test.revoked
-			if test.failed {
-				svc.executor = iqTestExecutionFunc(func(int64) (IQTestExecution, error) {
-					return IQTestExecution{}, context.DeadlineExceeded
-				})
-			}
-			run, err := svc.RunScheduleNow(context.Background(), repo.plan.ID)
-			require.NoError(t, err)
-			require.False(t, run.IsPublic)
-			require.Equal(t, test.reviews, repo.reviews)
-			require.Nil(t, repo.plan.NextRunAt)
-			require.Equal(t, run.Status, repo.plan.LastStatus)
-			require.Equal(t, repo.plan.ID, repo.prunedID)
+			synctest.Test(t, func(t *testing.T) {
+				svc, repo, _ := makeIQScheduleTestService()
+				defer svc.Stop()
+				repo.plan.Enabled, repo.plan.PublishToPublic = false, test.publish
+				repo.prompt.AllowPublic, repo.publicDenied = test.allow, test.revoked
+				if test.failed {
+					svc.executor = iqTestExecutionFunc(func(int64) (IQTestExecution, error) {
+						return IQTestExecution{}, context.DeadlineExceeded
+					})
+				}
+				run, err := svc.RunScheduleNow(t.Context(), repo.plan.ID)
+				require.NoError(t, err)
+				require.Equal(t, domain.IQTestStatusRunning, run.Status)
+				synctest.Wait()
+				require.Len(t, repo.runs, 1)
+				require.False(t, repo.runs[0].IsPublic)
+				require.Equal(t, test.reviews, repo.reviews)
+				require.Nil(t, repo.plan.NextRunAt)
+				require.Equal(t, repo.runs[0].Status, repo.plan.LastStatus)
+				require.Equal(t, repo.plan.ID, repo.prunedID)
+			})
 		})
 	}
 }
 
+func TestIQScheduleNowPersistsAfterRequestEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, repo, _ := makeIQScheduleTestService()
+		defer svc.Stop()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		upstream := make(chan struct{})
+		svc.executor = iqAsyncTestExecutor(func(ctx context.Context, _ int64, _ func(TestEvent)) (IQTestExecution, error) {
+			return IQTestExecution{ResponseText: "scheduled answer"}, awaitIQTestRelease(ctx, upstream)
+		})
+		planID := repo.plan.ID
+		run, err := svc.RunScheduleNow(ctx, planID)
+		require.NoError(t, err)
+		require.Positive(t, run.ID)
+		require.Equal(t, domain.IQTestStatusRunning, run.Status)
+		require.Equal(t, domain.IQTestTriggerScheduled, run.TriggerSource)
+		require.Equal(t, planID, *run.ScheduleID)
+		require.Len(t, repo.runs, 1)
+		require.Equal(t, *run, repo.runs[0])
+		cancel()
+		synctest.Wait()
+		_, err = svc.RunScheduleNow(t.Context(), planID)
+		require.ErrorIs(t, err, errIQScheduleRunning)
+		require.Equal(t, domain.IQTestStatusRunning, repo.runs[0].Status)
+		require.Nil(t, repo.plan.LastRunAt)
+		close(upstream)
+		synctest.Wait()
+		require.Equal(t, domain.IQTestStatusSuccess, repo.runs[0].Status)
+		require.Equal(t, "scheduled answer", repo.runs[0].ResponseText)
+		require.True(t, repo.runs[0].IsPublic)
+		require.Equal(t, repo.plan.MaxResults, repo.keep)
+		require.Equal(t, planID, repo.prunedID)
+		require.NotNil(t, repo.plan.LastRunAt)
+		require.Equal(t, domain.IQTestStatusSuccess, repo.plan.LastStatus)
+		_, stillRunning := svc.runningSchedules.Load(planID)
+		require.False(t, stillRunning)
+		require.Empty(t, svc.slots)
+	})
+}
+
 func TestIQGroupBatchIsolation(t *testing.T) {
 	svc, repo, settings := makeIQScheduleTestService()
+	defer svc.Stop()
 	ctx := context.Background()
 	input := IQTestBatchRequest{IQTestRequest: IQTestRequest{GroupID: 12, ModelID: repo.plan.ModelID, PromptID: 1}}
 	for _, ids := range [][]int64{{1}, {1, 2, 3, 4, 5, 6, 7}, {1, 1}, {1, 42}} {
@@ -259,36 +322,79 @@ func TestIQGroupBatchIsolation(t *testing.T) {
 	_, err := svc.RunGroupBatch(ctx, input)
 	require.Equal(t, "IQ_TEST_DISABLED", infraerrors.Reason(err))
 	settings.enabled = true
-	require.True(t, svc.tryIQSlot())
-	require.True(t, svc.tryIQSlot())
-	_, err = svc.RunGroupBatch(ctx, input)
-	require.ErrorIs(t, err, errIQBusy)
-	svc.releaseIQSlot()
-	svc.releaseIQSlot()
-
-	var attempts []int64
-	svc.executor = iqTestExecutionFunc(func(id int64) (IQTestExecution, error) {
-		attempts = append(attempts, id)
-		if id == 1 {
-			return IQTestExecution{}, errors.New("upstream failed")
+	func() {
+		require.Equal(t, 4, cap(svc.slots))
+		for range cap(svc.slots) {
+			require.True(t, svc.tryIQSlot())
+			defer svc.releaseIQSlot()
 		}
-		return IQTestExecution{ResponseText: "OK"}, nil
+		_, err = svc.RunGroupBatch(ctx, input)
+		require.ErrorIs(t, err, errIQBusy)
+	}()
+}
+
+func TestIQGroupBatchPersistsEachAccountAfterRequestEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, repo, _ := makeIQScheduleTestService()
+		defer svc.Stop()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first, second := make(chan struct{}), make(chan struct{})
+		var attempts []int64
+		svc.executor = iqAsyncTestExecutor(func(ctx context.Context, id int64, _ func(TestEvent)) (IQTestExecution, error) {
+			attempts = append(attempts, id)
+			if id == 1 {
+				if err := awaitIQTestRelease(ctx, first); err != nil {
+					return IQTestExecution{}, err
+				}
+				return IQTestExecution{}, errors.New("upstream failed")
+			}
+			if err := awaitIQTestRelease(ctx, second); err != nil {
+				return IQTestExecution{}, err
+			}
+			return IQTestExecution{ResponseText: "OK"}, nil
+		})
+		input := IQTestBatchRequest{IQTestRequest: IQTestRequest{GroupID: repo.plan.GroupID, ModelID: repo.plan.ModelID, PromptID: 1}, TopN: 2}
+		result, err := svc.RunGroupBatch(ctx, input)
+		require.NoError(t, err)
+		require.NotEmpty(t, result.BatchID)
+		require.Len(t, result.Runs, 2)
+		for i, run := range result.Runs {
+			require.Positive(t, run.ID)
+			require.Equal(t, domain.IQTestStatusRunning, run.Status)
+			require.Equal(t, domain.IQTestTriggerManualBatch, run.TriggerSource)
+			require.Equal(t, domain.IQTestTargetAccount, run.TargetType)
+			require.Equal(t, input.GroupID, *run.GroupID)
+			require.EqualValues(t, i+1, *run.AccountID)
+			require.Equal(t, result.BatchID, *run.BatchID)
+			require.NotEmpty(t, run.PromptSnapshot)
+			require.False(t, run.IsPublic)
+			require.Nil(t, run.ScheduleID)
+		}
+		records, err := svc.GetBatchRuns(t.Context(), result.BatchID)
+		require.NoError(t, err)
+		require.Equal(t, result.Runs, records)
+
+		cancel()
+		synctest.Wait()
+		require.Equal(t, []int64{1}, attempts)
+		require.Len(t, svc.slots, 1)
+		close(first)
+		synctest.Wait()
+		require.Equal(t, []int64{1, 2}, attempts)
+		records, err = svc.GetBatchRuns(t.Context(), result.BatchID)
+		require.NoError(t, err)
+		require.Equal(t, domain.IQTestStatusFailed, records[0].Status)
+		require.Equal(t, "upstream failed", records[0].ErrorMessage)
+		require.Equal(t, domain.IQTestStatusRunning, records[1].Status)
+		require.Len(t, svc.slots, 1)
+		close(second)
+		synctest.Wait()
+		records, err = svc.GetBatchRuns(t.Context(), result.BatchID)
+		require.NoError(t, err)
+		require.Equal(t, domain.IQTestStatusSuccess, records[1].Status)
+		require.Equal(t, "OK", records[1].ResponseText)
+		require.Equal(t, domain.IQTestStatusRunning, result.Runs[1].Status)
+		require.Empty(t, svc.slots)
 	})
-	result, err := svc.RunGroupBatch(ctx, input)
-	require.NoError(t, err)
-	require.Equal(t, []int64{1, 2}, attempts)
-	require.Len(t, result.Runs, 2)
-	require.Equal(t, domain.IQTestStatusFailed, result.Runs[0].Status)
-	require.Equal(t, domain.IQTestStatusSuccess, result.Runs[1].Status)
-	for _, run := range result.Runs {
-		require.Equal(t, domain.IQTestTriggerManualBatch, run.TriggerSource)
-		require.Equal(t, domain.IQTestTargetAccount, run.TargetType)
-		require.Equal(t, input.GroupID, *run.GroupID)
-		require.Equal(t, result.BatchID, *run.BatchID)
-		require.False(t, run.IsPublic)
-		require.Nil(t, run.ScheduleID)
-	}
-	records, err := svc.GetBatchRuns(ctx, result.BatchID)
-	require.NoError(t, err)
-	require.Equal(t, result.Runs, records)
 }

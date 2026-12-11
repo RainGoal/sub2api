@@ -52,13 +52,25 @@
             </select>
           </label>
         </template>
-        <label class="block max-w-xs">
-          <span class="input-label">{{ t('admin.iqTests.reasoningEffort') }}</span>
-          <select v-model="reasoningEffort" name="reasoning_effort" class="input" :disabled="running">
-            <option value="">{{ t('admin.iqTests.promptDefault') }}</option>
-            <option v-for="effort in runReasoningEfforts" :key="effort" :value="effort">{{ t('admin.iqTests.efforts.' + effort) }}</option>
-          </select>
-        </label>
+        <div class="grid gap-3 sm:grid-cols-3">
+          <label>
+            <span class="input-label">{{ t('admin.iqTests.reasoningEffort') }}</span>
+            <select v-model="reasoningEffort" name="reasoning_effort" class="input" :disabled="running">
+              <option value="">{{ t('admin.iqTests.promptDefault') }}</option>
+              <option v-for="effort in runReasoningEfforts" :key="effort" :value="effort">{{ t('admin.iqTests.efforts.' + effort) }}</option>
+            </select>
+          </label>
+          <label>
+            <span class="input-label">{{ t('admin.iqTests.maxTokens') }}</span>
+            <input v-model.number="maxTokens" name="max_tokens" type="number" min="1" max="32768" class="input"
+              :placeholder="t('admin.iqTests.promptDefault')" :disabled="running" />
+          </label>
+          <label>
+            <span class="input-label">{{ t('admin.iqTests.timeout') }}</span>
+            <input v-model.number="timeoutSeconds" name="timeout_seconds" type="number" min="1" max="600" class="input"
+              :placeholder="t('admin.iqTests.promptDefault')" :disabled="running" />
+          </label>
+        </div>
         <fieldset v-if="isBatch" class="space-y-3" :disabled="running">
           <label class="block max-w-xs">
             <span class="input-label">{{ t('admin.iqTests.batchSelection') }}</span>
@@ -79,8 +91,15 @@
           {{ t(running ? 'admin.iqTests.statuses.running' : 'admin.iqTests.run') }}
         </button>
       </form>
-      <section v-if="running && target.type === 'account'" class="space-y-2" aria-live="polite">
+      <div v-if="backgroundRunId || backgroundBatchId" class="space-y-1 rounded-lg bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-950/40 dark:text-primary-200" role="status">
+        <p v-if="streamDisconnected">{{ t('admin.iqTests.liveDisconnected', { id: backgroundRunId }) }}</p>
+        <p v-else>{{ backgroundBatchId ? t('admin.iqTests.backgroundBatch', { id: backgroundBatchId }) : t('admin.iqTests.backgroundRun', { id: backgroundRunId }) }}</p>
+        <RouterLink :to="{ name: 'AdminIQTests' }"
+          class="font-medium underline" @click="emit('close')">{{ t('admin.iqTests.viewRecords') }}</RouterLink>
+      </div>
+      <section v-if="running && !isBatch" class="space-y-2">
         <h4 class="text-sm font-semibold">{{ t('admin.iqTests.liveOutput') }}</h4>
+        <p v-if="retrying" class="text-sm text-amber-700 dark:text-amber-400" role="status">{{ t('admin.iqTests.retrying') }}</p>
         <pre v-if="streamedText" class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">{{ streamedText }}</pre>
         <details v-if="thinkingText" class="text-sm">
           <summary>{{ t('admin.iqTests.thinking') }}</summary>
@@ -96,7 +115,11 @@
         <div class="grid gap-3 sm:grid-cols-2" :class="{ 'xl:grid-cols-3': batchRuns.length >= 3 }">
           <article v-for="item in batchRuns" :key="item.run.id" class="min-w-0 space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
             <h5 class="break-words text-sm font-semibold">{{ item.accountLabel }}</h5>
-            <IQRunResult :run="item.run" />
+            <p v-if="item.run.status === 'running'" class="flex items-center gap-2 text-sm text-primary-700 dark:text-primary-300" role="status">
+              <span class="h-2 w-2 animate-pulse rounded-full bg-current" aria-hidden="true"></span>
+              {{ t('admin.iqTests.statuses.running') }}
+            </p>
+            <IQRunResult v-else :run="item.run" />
           </article>
         </div>
       </section>
@@ -118,6 +141,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntervalFn } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -155,8 +179,14 @@ const customPrompt = ref('')
 const renderMode = ref<IQRenderMode>('text')
 const runReasoningEfforts = reasoningEfforts.filter(effort => effort !== 'minimal')
 const reasoningEffort = ref<IQReasoningEffort | ''>('')
+const maxTokens = ref<number | ''>('')
+const timeoutSeconds = ref<number | ''>('')
 const streamedText = ref('')
 const thinkingText = ref('')
+const retrying = ref(false)
+const streamDisconnected = ref(false)
+const backgroundRunId = ref<number>()
+const backgroundBatchId = ref('')
 const groupRunModes = ['single', 'batch'] as const
 const groupMode = ref<typeof groupRunModes[number]>('single')
 const isBatch = computed(() => props.groupModes && props.target.type === 'group' && groupMode.value === 'batch')
@@ -165,9 +195,16 @@ const topN = ref(3)
 const batchAccounts = ref<{ id: number; name: string }[]>([])
 const batchReady = computed(() => !isBatch.value || batchSelection.value === 'automatic' ||
   (batchAccounts.value.length >= 2 && batchAccounts.value.length <= 6))
-const batchRuns = ref<{ run: IQRun; accountLabel: string }[]>([])
+const batchResults = ref<IQRun[]>([])
+const batchRuns = computed(() => batchResults.value.map(run => ({
+  run,
+  accountLabel: run.account_name || batchAccounts.value.find(account => account.id === run.account_id)?.name ||
+    t('admin.iqTests.accountTarget', { id: run.account_id ?? '–' })
+})))
 let generation = 0
 let runController: AbortController | undefined
+let pollingBatch = false
+const { pause: stopBatchPolling, resume: startBatchPolling } = useIntervalFn(pollBatch, 2500, { immediate: false })
 
 function message(err: unknown, key: string) {
   if (err && typeof err === 'object' && 'status' in err && err.status === 403) {
@@ -178,8 +215,7 @@ function message(err: unknown, key: string) {
 
 watch(() => [props.show, props.target.id, props.target.type] as const, async ([show, id, type]) => {
   const requestGeneration = ++generation
-  runController?.abort()
-  running.value = false
+  stopWatchingRun()
   openingRun.value = false
   if (!show) return
   loaded.value = false
@@ -193,7 +229,7 @@ watch(() => [props.show, props.target.id, props.target.type] as const, async ([s
   batchSelection.value = 'automatic'
   topN.value = 3
   batchAccounts.value = []
-  batchRuns.value = []
+  batchResults.value = []
   prompts.value = []
   models.value = []
   manualGroupModel.value = false
@@ -202,6 +238,8 @@ watch(() => [props.show, props.target.id, props.target.type] as const, async ([s
   customPrompt.value = ''
   renderMode.value = 'text'
   reasoningEffort.value = ''
+  maxTokens.value = ''
+  timeoutSeconds.value = ''
 
   try {
     const settings = await iqTestsAPI.getSettings()
@@ -236,8 +274,41 @@ watch(() => [props.show, props.target.id, props.target.type] as const, async ([s
 
 onBeforeUnmount(() => {
   generation++
-  runController?.abort()
+  stopWatchingRun()
 })
+
+function stopWatchingRun() {
+  stopBatchPolling()
+  runController?.abort()
+  runController = undefined
+  pollingBatch = false
+  running.value = false
+  backgroundRunId.value = undefined
+  backgroundBatchId.value = ''
+  streamDisconnected.value = false
+}
+
+async function pollBatch() {
+  const controller = runController
+  if (!controller || pollingBatch || !backgroundBatchId.value) return
+  pollingBatch = true
+  try {
+    const runs = await iqTestsAPI.getBatchRuns(backgroundBatchId.value, controller.signal)
+    if (controller.signal.aborted) return
+    batchResults.value = runs
+    error.value = ''
+    if (runs.every(run => run.status !== 'running')) stopWatchingRun()
+  } catch (err) {
+    if (controller.signal.aborted) return
+    error.value = message(err, 'admin.iqTests.loadError')
+    if (err && typeof err === 'object' && 'status' in err && err.status === 404) {
+      batchResults.value = []
+      stopWatchingRun()
+    }
+  } finally {
+    if (!controller.signal.aborted) pollingBatch = false
+  }
+}
 
 async function loadRecent(requestGeneration: number, id: number) {
   recentError.value = ''
@@ -268,6 +339,8 @@ async function run() {
   if (!enabled.value || running.value || openingRun.value || !modelId.value || !batchReady.value) return
   const request: IQRunRequest = { model_id: modelId.value }
   if (reasoningEffort.value) request.reasoning_effort = reasoningEffort.value
+  if (maxTokens.value !== '') request.max_tokens = maxTokens.value
+  if (timeoutSeconds.value !== '') request.timeout_seconds = timeoutSeconds.value
   if (promptId.value !== '') request.prompt_id = promptId.value
   else {
     request.custom_prompt = customPrompt.value.trim()
@@ -278,42 +351,61 @@ async function run() {
   const requestGeneration = generation
   const { id, type } = props.target
   const controller = new AbortController()
+  backgroundRunId.value = undefined
+  streamDisconnected.value = false
   runController = controller
   running.value = true
   result.value = undefined
   error.value = ''
   streamedText.value = ''
   thinkingText.value = ''
+  retrying.value = false
   try {
     if (isBatch.value) {
       const batchRequest: IQGroupBatchRequest = batchSelection.value === 'automatic'
         ? { ...request, top_n: topN.value }
         : { ...request, account_ids: batchAccounts.value.map(account => account.id) }
-      batchRuns.value = []
+      batchResults.value = []
       const batch = await iqTestsAPI.runGroupBatch(id, batchRequest, controller.signal)
-      if (requestGeneration === generation) {
-        batchRuns.value = batch.runs.map(run => ({
-          run,
-          accountLabel: run.account_name || batchAccounts.value.find(account => account.id === run.account_id)?.name ||
-            t('admin.iqTests.accountTarget', { id: run.account_id ?? '–' })
-        }))
+      if (requestGeneration !== generation) return
+      batchResults.value = batch.runs
+      if (batch.runs.some(run => run.status === 'running')) {
+        backgroundBatchId.value = batch.batch_id
+        startBatchPolling()
       }
       return
     }
-    const completed = type === 'account'
-      ? await iqTestsAPI.runAccount(id, request, (event) => {
-        if (requestGeneration !== generation) return
+    const stream = type === 'account' ? iqTestsAPI.runAccount : iqTestsAPI.runGroup
+    const completed = await stream(id, request, event => {
+      if (requestGeneration !== generation) return
+      if (event.type === 'start') backgroundRunId.value = event.run_id ?? event.run?.id
+      if (event.type === 'error' && !event.run) backgroundRunId.value = undefined
+      if (event.type === 'retry') {
+        streamedText.value = ''
+        thinkingText.value = ''
+        retrying.value = true
+      }
+      if (event.type === 'content' || event.type === 'thinking') {
+        retrying.value = false
         if (event.type === 'content') streamedText.value = (streamedText.value + (event.text ?? '')).slice(0, 256 * 1024)
-        if (event.type === 'thinking') thinkingText.value = (thinkingText.value + (event.text ?? '')).slice(0, 256 * 1024)
-      }, controller.signal)
-      : await iqTestsAPI.runGroup(id, request, controller.signal)
+        else thinkingText.value = (thinkingText.value + (event.text ?? '')).slice(0, 256 * 1024)
+      }
+    }, controller.signal)
     if (requestGeneration !== generation) return
     result.value = completed
     if (type === 'account') await loadRecent(requestGeneration, id)
   } catch (err) {
-    if (!controller.signal.aborted && requestGeneration === generation) error.value = message(err, 'admin.iqTests.runError')
+    if (controller.signal.aborted || requestGeneration !== generation) return
+    if (backgroundRunId.value) {
+      streamDisconnected.value = true
+      return
+    }
+    error.value = message(err, 'admin.iqTests.runError')
   } finally {
-    if (requestGeneration === generation) running.value = false
+    if (requestGeneration === generation && !backgroundBatchId.value) {
+      if (result.value || !backgroundRunId.value) stopWatchingRun()
+      else running.value = false
+    }
   }
 }
 </script>

@@ -128,6 +128,7 @@ data: {"type":"response.completed"}
 		{"Codex OAuth custom", AccountTypeOAuth, "gpt-5.6", "gpt-5.6-sol", "benchmark system prompt", "xhigh"},
 		{"Codex OAuth default", AccountTypeOAuth, "gpt-5.5", "gpt-5.5", "", ""},
 		{"Responses API key custom", AccountTypeAPIKey, "gpt-5.5", "gpt-5.5", "benchmark system prompt", "high"},
+		{"Responses API key ultra", AccountTypeAPIKey, "gpt-5.5", "gpt-5.5", "benchmark system prompt", "ultra"},
 		{"Responses API key default", AccountTypeAPIKey, "gpt-5.5", "gpt-5.5", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,6 +208,19 @@ data: {"type":"response.completed"}
 			require.False(t, legacy.Get("temperature").Exists())
 		})
 	}
+}
+
+func TestIQExecutorUltraOptionsForChatAndBedrock(t *testing.T) {
+	execution := &iqExecution{options: AccountTestOptions{ReasoningEffort: "ultra", MaxTokens: 16384}}
+	chat := map[string]any{}
+	applyIQChatOptions(chat, execution)
+	require.Equal(t, "ultra", chat["reasoning_effort"])
+	require.Equal(t, 16384, chat["max_tokens"])
+
+	bedrock := map[string]any{}
+	applyIQAnthropicOptions(bedrock, "question", execution.options, true)
+	require.Equal(t, map[string]any{"type": "enabled", "budget_tokens": 8192}, bedrock["thinking"])
+	require.Equal(t, 16384, bedrock["max_tokens"])
 }
 
 func TestIQExecutorCaptureLimitAndIncompleteStream(t *testing.T) {

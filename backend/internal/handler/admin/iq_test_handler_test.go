@@ -107,7 +107,7 @@ func TestIQTestHandlerRejectsInvalidRunOverrides(t *testing.T) {
 	for path, target := range map[string]string{
 		"/run/account": `"account_id":1`, "/run/group": `"group_id":1`, "/run/group-batch": `"group_id":1,"top_n":2`,
 	} {
-		for _, override := range []string{`"reasoning_effort":"extreme"`, `"max_tokens":0`, `"max_tokens":32769`} {
+		for _, override := range []string{`"reasoning_effort":"extreme"`, `"max_tokens":0`, `"max_tokens":32769`, `"timeout_seconds":0`, `"timeout_seconds":601`} {
 			body := `{` + target + `,"model_id":"model","prompt_id":2,` + override + `}`
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))

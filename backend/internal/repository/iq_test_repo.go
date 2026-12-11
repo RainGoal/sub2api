@@ -100,7 +100,29 @@ func scanIQTestRun(row iqTestScanner) (domain.IQTestRun, error) {
 }
 
 func (r *IQTestRepository) CreateRun(ctx context.Context, run *domain.IQTestRun) error {
-	err := r.db.QueryRowContext(ctx, `INSERT INTO iq_test_runs
+	return createIQTestRun(ctx, r.db, run)
+}
+
+func (r *IQTestRepository) CreateBatchRuns(ctx context.Context, runs []domain.IQTestRun) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for i := range runs {
+		if err := createIQTestRun(ctx, tx, &runs[i]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type iqTestRunInserter interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func createIQTestRun(ctx context.Context, db iqTestRunInserter, run *domain.IQTestRun) error {
+	err := db.QueryRowContext(ctx, `INSERT INTO iq_test_runs
 		(batch_id,trigger_source,schedule_id,prompt_id,prompt_snapshot,target_type,group_id,account_id,requested_model)
 		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
 		RETURNING id,status,started_at,created_at`,

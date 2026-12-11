@@ -15,7 +15,7 @@
         {{ t('admin.iqTests.downloadHTML') }}
       </button>
     </div>
-    <div v-if="svgSource && !showSource" class="iq-canvas flex h-64 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white p-3 dark:border-dark-600" :class="{ 'iq-checkerboard': checkerboard }">
+    <div v-if="svgSource && !showSource" class="iq-canvas flex aspect-[16/10] min-h-[260px] max-h-[440px] w-full items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white p-3 dark:border-dark-600" :class="{ 'iq-checkerboard': checkerboard }">
       <img :src="svgSource" :alt="t('admin.iqTests.svgAlt')" class="h-full w-full object-contain" />
     </div>
     <iframe
@@ -25,7 +25,7 @@
       sandbox=""
       referrerpolicy="no-referrer"
       loading="lazy"
-      class="iq-canvas block h-64 w-full rounded-lg border border-gray-200 bg-white dark:border-dark-600"
+      class="iq-canvas block aspect-[16/10] min-h-[260px] max-h-[440px] w-full rounded-lg border border-gray-200 bg-white dark:border-dark-600"
       :class="{ 'iq-checkerboard': checkerboard }"
     />
     <div v-else-if="!showSource && markdownHtml" class="markdown-body max-h-96 overflow-auto break-words rounded-lg bg-gray-50 p-3 dark:bg-dark-800" v-html="markdownHtml"></div>

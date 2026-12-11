@@ -197,18 +197,38 @@ func (s *IQTestService) RunScheduleNow(ctx context.Context, id int64) (*domain.I
 	if err := s.checkIQTestEnabled(ctx); err != nil {
 		return nil, err
 	}
-	return s.runIQSchedule(ctx, id, nil)
+	task, err := s.startIQSchedule(ctx, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &task.Initial, nil
 }
 
 func (s *IQTestService) runIQSchedule(ctx context.Context, id int64, dueAt *time.Time) (*domain.IQTestRun, error) {
+	task, err := s.startIQSchedule(ctx, id, dueAt)
+	if err != nil || task == nil {
+		return nil, err
+	}
+	return task.Wait(ctx)
+}
+
+func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *time.Time) (*IQTestRunTask, error) {
 	if _, loaded := s.runningSchedules.LoadOrStore(id, struct{}{}); loaded {
 		return nil, errIQScheduleRunning
 	}
-	defer s.runningSchedules.Delete(id)
 	if !s.tryIQSlot() {
+		s.runningSchedules.Delete(id)
 		return nil, errIQBusy
 	}
-	defer s.releaseIQSlot()
+	accepted := false
+	defer func() {
+		if !accepted {
+			s.runningSchedules.Delete(id)
+			s.releaseIQSlot()
+		}
+	}()
+	ctx, cancel := s.iqRunSetupContext(ctx)
+	defer cancel()
 
 	plan, err := s.GetSchedule(ctx, id)
 	if err != nil {
@@ -221,7 +241,47 @@ func (s *IQTestService) runIQSchedule(ctx context.Context, id int64, dueAt *time
 		return nil, err
 	}
 	started := time.Now()
-	run, runErr := s.executeIQSchedule(ctx, plan)
+	scheduled := dueAt != nil
+	fail := func(err error) (*IQTestRunTask, error) {
+		if scheduled && ctx.Err() == nil {
+			return nil, errors.Join(err, s.finishIQSchedule(ctx, plan, started, true, nil))
+		}
+		return nil, err
+	}
+	prompt, err := s.prepareIQPrompt(ctx, IQTestRequest{PromptID: plan.PromptID, ModelID: plan.ModelID})
+	if err != nil {
+		return fail(err)
+	}
+	candidates, model, err := s.gateway.iqTestCandidates(ctx, plan.GroupID, plan.ModelID, s.settings.GetAccountSchedulingThresholds(ctx))
+	if err != nil {
+		return fail(err)
+	}
+	run := &domain.IQTestRun{
+		RequestedModel: plan.ModelID, TargetType: domain.IQTestTargetGroup, TriggerSource: domain.IQTestTriggerScheduled,
+		GroupID: &plan.GroupID, ScheduleID: &plan.ID,
+	}
+	if err := prepareIQRunRecord(run, candidates[0], prompt); err != nil {
+		return fail(err)
+	}
+	if err := s.CreateRun(ctx, run); err != nil {
+		return fail(err)
+	}
+	accepted = true
+	return s.startIQRunTask(*run, func(ctx context.Context, _ func(TestEvent)) (*domain.IQTestRun, error) {
+		defer s.runningSchedules.Delete(id)
+		result, runErr := s.executeAndSaveIQRun(ctx, run, candidates, model, prompt, nil)
+		if runErr == nil && result.Status == domain.IQTestStatusSuccess && plan.PublishToPublic && prompt.AllowPublic {
+			result, runErr = s.publishIQScheduleRun(ctx, result)
+		}
+		err := errors.Join(runErr, s.finishIQSchedule(ctx, plan, started, scheduled, result))
+		if err != nil && !scheduled {
+			logger.LegacyPrintf("service.iq_test_scheduler", "Run IQ benchmark schedule %d: %v", plan.ID, err)
+		}
+		return result, err
+	}), nil
+}
+
+func (s *IQTestService) finishIQSchedule(ctx context.Context, plan *domain.IQTestSchedule, started time.Time, scheduled bool, run *domain.IQTestRun) error {
 	status := domain.IQTestStatusFailed
 	if run != nil {
 		status = run.Status
@@ -234,7 +294,7 @@ func (s *IQTestService) runIQSchedule(ctx context.Context, id int64, dueAt *time
 		cronErr = err
 		if err == nil {
 			after := time.Now()
-			if dueAt != nil {
+			if scheduled {
 				// Skip missed occurrences and keep the minimum gap at runtime.
 				after = maxIQScheduleTime(after, started.Truncate(time.Minute).Add(iqScheduleMinInterval-time.Nanosecond))
 			}
@@ -245,7 +305,7 @@ func (s *IQTestService) runIQSchedule(ctx context.Context, id int64, dueAt *time
 	defer cancel()
 	pruneErr := s.PruneScheduleRuns(saveCtx, plan.ID, plan.MaxResults)
 	updateErr := s.UpdateScheduleAfterRun(saveCtx, plan.ID, started, next, status)
-	return run, errors.Join(runErr, cronErr, pruneErr, updateErr)
+	return errors.Join(cronErr, pruneErr, updateErr)
 }
 
 func maxIQScheduleTime(a, b time.Time) time.Time {
@@ -255,22 +315,7 @@ func maxIQScheduleTime(a, b time.Time) time.Time {
 	return a
 }
 
-func (s *IQTestService) executeIQSchedule(ctx context.Context, plan *domain.IQTestSchedule) (*domain.IQTestRun, error) {
-	prompt, err := s.prepareIQPrompt(ctx, IQTestRequest{PromptID: plan.PromptID, ModelID: plan.ModelID})
-	if err != nil {
-		return nil, err
-	}
-	candidates, model, err := s.gateway.iqTestCandidates(ctx, plan.GroupID, plan.ModelID, s.settings.GetAccountSchedulingThresholds(ctx))
-	if err != nil {
-		return nil, err
-	}
-	run, err := s.runIQCandidates(ctx, &domain.IQTestRun{
-		RequestedModel: plan.ModelID, TargetType: domain.IQTestTargetGroup, TriggerSource: domain.IQTestTriggerScheduled,
-		GroupID: &plan.GroupID, ScheduleID: &plan.ID,
-	}, candidates, model, prompt, nil, nil)
-	if err != nil || run.Status != domain.IQTestStatusSuccess || !plan.PublishToPublic || !prompt.AllowPublic {
-		return run, err
-	}
+func (s *IQTestService) publishIQScheduleRun(ctx context.Context, run *domain.IQTestRun) (*domain.IQTestRun, error) {
 	public := true
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -332,7 +377,7 @@ func (s *IQTestSchedulerService) scan(ctx context.Context, now time.Time) {
 	}
 	// One scheduled worker leaves room for other IQ operations.
 	for _, plan := range plans {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || s.tests.baseCtx.Err() != nil {
 			return
 		}
 		_, err := s.tests.runIQSchedule(ctx, plan.ID, &now)

@@ -29,6 +29,42 @@ func TestIQTestHTMLExtraction(t *testing.T) {
 	}
 }
 
+func TestIQTestHTMLFallsBackToSVG(t *testing.T) {
+	const svg = `<svg viewBox="0 0 100 100"><svg><circle r="20"/></svg><script>shouldNotExecute()</script></svg>`
+	for name, input := range map[string]string{
+		"fenced":   "解题过程\n```svg\n" + svg + "\n```\nDone.",
+		"fragment": "Intro " + svg + " Done.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			artifact, mime, valid := iqTestValidateOutput(&domain.IQTestPrompt{RenderMode: "html"}, input)
+			require.True(t, valid)
+			require.Equal(t, "text/html", mime)
+			require.Contains(t, artifact, `<body><svg viewBox="0 0 100 100"><svg><circle r="20"></circle></svg></svg></body>`)
+			require.Contains(t, artifact, "place-items:center")
+			require.Contains(t, artifact, "script-src &#39;none&#39;")
+			for _, removed := range []string{"解题过程", "Intro", "Done.", "<script", "shouldNotExecute"} {
+				require.NotContains(t, artifact, removed)
+			}
+		})
+	}
+}
+
+func TestIQTestHTMLSanitizesSVGStyles(t *testing.T) {
+	got, err := sanitizeIQTestHTML(`<svg viewBox="0 0 100 100">
+		<style><![CDATA[.wheel { filter: url('#shadow'); fill: url("#grad"); }]]></style>
+		<style>.external { fill: url("https://example.invalid/grad"); }</style>
+		<style>.split { fill: u<!-- split -->rl('https://example.invalid/grad'); }</style>
+		<style>.active {}<script>shouldNotExecute()</script></style>
+		<circle class="wheel" r="20"/>
+		</svg>`)
+	require.NoError(t, err)
+	require.Contains(t, got, `<style>.wheel { filter: url(&#39;#shadow&#39;); fill: url(&#34;#grad&#34;); }</style>`)
+	require.Contains(t, got, `<circle class="wheel" r="20">`)
+	for _, removed := range []string{"example.invalid", ".external", ".split", "<script", "shouldNotExecute"} {
+		require.NotContains(t, got, removed)
+	}
+}
+
 func TestIQTestHTMLSanitization(t *testing.T) {
 	input := `<!doctype html><html><head>
 		<meta http-equiv="refresh" content="0; url=https://example.invalid/">
@@ -77,6 +113,8 @@ func TestIQTestHTMLPreservesLocalStylesAndDropsExternalStyles(t *testing.T) {
 		"@import 'https://example.invalid/style.css';",
 		".wheel { fill: url(//example.invalid/paint); }",
 		".wheel { fill: url(data:image/png;base64,AA); }",
+		`.wheel { filter: url('#shadow"); }`,
+		`.wheel { filter: url("#broken id"); }`,
 		".wheel { width: expression(value); }",
 		".wheel { background: url(javascript:ignored); }",
 		".wheel { background: image-set('https://example.invalid/paint' 1x); }",
@@ -88,7 +126,7 @@ func TestIQTestHTMLPreservesLocalStylesAndDropsExternalStyles(t *testing.T) {
 		require.Contains(t, got, "<main>Keep</main>")
 	}
 
-	const safe = ".wheel { animation: spin 1s linear; filter: url(#shadow) } @keyframes spin { to { transform: rotate(360deg) } }"
+	const safe = `.wheel { animation: spin 1s linear; filter: url('#shadow'); fill: url("#grad"); clip-path: url(#clip) } @keyframes spin { to { transform: rotate(360deg) } }`
 	got, err := sanitizeIQTestHTML("<style>" + safe + "</style><main style=\"background: url(https://example.invalid/paint)\">Keep</main>")
 	require.NoError(t, err)
 	require.Contains(t, got, safe)

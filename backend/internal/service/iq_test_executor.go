@@ -58,7 +58,7 @@ func createAnthropicAccountTestPayload(c *gin.Context, modelID string, isOAuth b
 }
 
 var (
-	iqExecutionSlots  = make(chan struct{}, 2)
+	iqExecutionSlots  = make(chan struct{}, 4)
 	errIQCaptureLimit = errors.New("benchmark response exceeds capture limit")
 )
 
@@ -93,7 +93,7 @@ func (s *AccountTestService) RunIQTest(ctx context.Context, accountID int64, mod
 	if opts.Timeout <= 0 {
 		opts.Timeout = 120 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.WithValue(ctx, iqRequestContextKey{}, true), opts.Timeout)
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, iqRequestContextKey{}, true), min(opts.Timeout, iqTestMaxTimeout*time.Second))
 	defer cancel()
 	select {
 	case iqExecutionSlots <- struct{}{}:
@@ -248,7 +248,7 @@ func applyIQAnthropicOptions(payload map[string]any, prompt string, opts Account
 	if opts.ReasoningEffort != "" {
 		delete(payload, "temperature")
 		if bedrock {
-			budget := map[string]int{"low": 1024, "medium": 2048, "high": 4096, "max": 8192, "xhigh": 8192}[opts.ReasoningEffort]
+			budget := map[string]int{"low": 1024, "medium": 2048, "high": 4096, "max": 8192, "xhigh": 8192, "ultra": 8192}[opts.ReasoningEffort]
 			maxTokens, _ := payload["max_tokens"].(int)
 			if budget >= 1024 && maxTokens > 1024 {
 				payload["thinking"] = map[string]any{"type": "enabled", "budget_tokens": min(budget, maxTokens-1)}

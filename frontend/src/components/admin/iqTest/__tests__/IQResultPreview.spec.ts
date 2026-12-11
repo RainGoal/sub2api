@@ -52,6 +52,7 @@ describe('IQ result preview', () => {
     expect(iframe.attributes('sandbox')).not.toContain('allow-same-origin')
     expect(iframe.attributes('referrerpolicy')).toBe('no-referrer')
     expect(iframe.attributes('loading')).toBe('lazy')
+    expect(iframe.classes()).toEqual(expect.arrayContaining(['aspect-[16/10]', 'min-h-[260px]', 'max-h-[440px]', 'w-full']))
     expect(wrapper.find('canvas').exists()).toBe(false)
 
     await button('Checkerboard canvas').trigger('click')

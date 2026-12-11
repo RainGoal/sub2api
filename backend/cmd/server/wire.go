@@ -125,6 +125,7 @@ func provideCleanup(
 	seedanceVideoRecovery *service.SeedanceVideoRecoveryService,
 	scheduledTestRunner *service.ScheduledTestRunnerService,
 	iqTestScheduler *service.IQTestSchedulerService,
+	iqTests *service.IQTestService,
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
@@ -386,7 +387,10 @@ func provideCleanup(
 				}
 				return nil
 			}},
-			{"IQTestSchedulerService", func() error {
+			{"IQTestServices", func() error {
+				if iqTests != nil {
+					iqTests.Stop()
+				}
 				if iqTestScheduler != nil {
 					iqTestScheduler.Stop()
 				}

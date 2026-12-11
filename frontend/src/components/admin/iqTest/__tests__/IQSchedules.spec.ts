@@ -1,8 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminAPI } from '@/api/admin'
-import { iqTestsAPI, type IQPrompt, type IQSchedule } from '@/api/admin/iqTests'
+import { iqTestsAPI, type IQPrompt, type IQRun, type IQSchedule } from '@/api/admin/iqTests'
 import messages from '@/i18n/locales/en/admin/iqTests'
 import IQScheduleEditor from '../IQScheduleEditor.vue'
 import IQScheduleList from '../IQScheduleList.vue'
@@ -12,7 +12,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: { groups: { getAllIncludingInactive: vi.fn(), getModelAllowlistCandidates: vi.fn() } }
 }))
 vi.mock('@/api/admin/iqTests', () => ({
-  iqTestsAPI: { listSchedules: vi.fn(), saveSchedule: vi.fn(), deleteSchedule: vi.fn(), runSchedule: vi.fn() }
+  iqTestsAPI: { listSchedules: vi.fn(), saveSchedule: vi.fn(), deleteSchedule: vi.fn(), runSchedule: vi.fn(), getRun: vi.fn() }
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn() }) }))
 
@@ -27,6 +27,10 @@ const schedule: IQSchedule = {
   id: 19, name: 'Daily sample', group_id: 7, prompt_id: 1, model_id: 'example',
   cron_expression: '0 9 * * *', enabled: true, publish_to_public: true, max_results: 30,
   last_status: 'success', last_run_at: '2026-11-03T09:00:00Z', next_run_at: '2026-11-04T09:00:00Z'
+}
+const running: IQRun = {
+  id: 25, schedule_id: 19, target_type: 'group', group_id: 7, requested_model: 'example',
+  status: 'running', is_public: false, started_at: '2026-11-03T10:00:00Z'
 }
 
 function global() {
@@ -46,6 +50,8 @@ function global() {
 }
 
 describe('IQ schedule management', () => {
+  afterEach(() => vi.useRealTimers())
+
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(adminAPI.groups.getAllIncludingInactive).mockResolvedValue([group])
@@ -53,6 +59,8 @@ describe('IQ schedule management', () => {
     vi.mocked(iqTestsAPI.listSchedules).mockResolvedValue([schedule])
     vi.mocked(iqTestsAPI.saveSchedule).mockResolvedValue(schedule)
     vi.mocked(iqTestsAPI.deleteSchedule).mockResolvedValue()
+    vi.mocked(iqTestsAPI.runSchedule).mockResolvedValue(running)
+    vi.mocked(iqTestsAPI.getRun).mockResolvedValue(running)
   })
 
   it('prefilters schedules by group and emits the plan ID for record history', async () => {
@@ -68,23 +76,43 @@ describe('IQ schedule management', () => {
     expect(iqTestsAPI.listSchedules).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('toggles, runs and deletes a schedule through the respective APIs', async () => {
+  it('toggles and deletes a schedule through the respective APIs', async () => {
     const wrapper = mount(IQScheduleList, { props: { prompts }, global: global() })
     await flushPromises()
     await wrapper.get('[role="switch"]').setValue(false)
     await flushPromises()
     expect(iqTestsAPI.saveSchedule).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }), 19)
+    await wrapper.findAll('tbody button')[3].trigger('click')
+    await wrapper.get('[data-confirm]').trigger('click')
+    await flushPromises()
+    expect(iqTestsAPI.deleteSchedule).toHaveBeenCalledTimes(1)
+    expect(iqTestsAPI.deleteSchedule).toHaveBeenCalledWith(19)
+  })
+
+  it('shows immediate background feedback, polls the run, and links to its schedule history', async () => {
+    vi.useFakeTimers()
+    vi.mocked(iqTestsAPI.getRun).mockResolvedValueOnce(running).mockResolvedValueOnce({ ...running, status: 'success' })
+    const wrapper = mount(IQScheduleList, { props: { prompts }, global: global() })
+    await flushPromises()
     const run = wrapper.findAll('tbody button')[0]
     await run.trigger('click')
     await run.trigger('click')
     expect(iqTestsAPI.runSchedule).toHaveBeenCalledTimes(1)
     expect(iqTestsAPI.runSchedule).toHaveBeenCalledWith(19)
     await flushPromises()
-    await wrapper.findAll('tbody button')[3].trigger('click')
-    await wrapper.get('[data-confirm]').trigger('click')
-    await flushPromises()
-    expect(iqTestsAPI.deleteSchedule).toHaveBeenCalledTimes(1)
-    expect(iqTestsAPI.deleteSchedule).toHaveBeenCalledWith(19)
+    expect(wrapper.get('[role="status"]').text()).toContain('Scheduled check #25 is running in the background.')
+    await wrapper.get('[role="status"] button').trigger('click')
+    expect(wrapper.emitted('history')).toEqual([[19]])
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(iqTestsAPI.getRun).toHaveBeenCalledTimes(1)
+    expect(iqTestsAPI.getRun).toHaveBeenCalledWith(25, expect.any(AbortSignal))
+    expect(wrapper.get('[role="status"]').text()).toContain('running in the background')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(wrapper.get('[role="status"]').text()).toContain('Scheduled check #25 finished (Success).')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(iqTestsAPI.getRun).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
   })
 
   it('applies the Cron preset and clears auto-publication when the prompt changes', async () => {

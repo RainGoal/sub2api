@@ -64,21 +64,45 @@ func sanitizeIQTestHTML(output string) (string, error) {
 func iqHTMLCandidate(output string) string {
 	output = strings.TrimSpace(output)
 	// Prefer an explicit HTML fence, including when a full document occurs earlier.
+	if fenced, ok := iqHTMLFence(output, "```html"); ok {
+		return fenced
+	}
+	document, svg := iqHTMLMarkup(output)
+	if document != "" {
+		return document
+	}
+	if strings.HasPrefix(output, "<") {
+		return output
+	}
+	if fenced, ok := iqHTMLFence(output, "```svg"); ok {
+		if _, fragment := iqHTMLMarkup(fenced); fragment != "" {
+			svg = fragment
+		}
+	}
+	if svg == "" {
+		return ""
+	}
+	return `<!DOCTYPE html><html><head><style>body{margin:0;display:grid;place-items:center;min-height:100vh}body>svg{display:block;max-width:100%;height:auto}</style></head><body>` + svg + `</body></html>`
+}
+
+func iqHTMLFence(output, opening string) (string, bool) {
 	var offset, fenceStart int
 	fenceStart = -1
 	for line := range strings.SplitAfterSeq(output, "\n") {
 		switch marker := strings.TrimSpace(line); {
 		case fenceStart >= 0 && marker == "```":
-			return strings.TrimSpace(output[fenceStart:offset])
-		case strings.EqualFold(marker, "```html"):
+			return strings.TrimSpace(output[fenceStart:offset]), true
+		case strings.EqualFold(marker, opening):
 			fenceStart = offset + len(line)
 		}
 		offset += len(line)
 	}
+	return "", false
+}
 
+func iqHTMLMarkup(output string) (document, svg string) {
 	z := html.NewTokenizer(strings.NewReader(output))
-	var start, position int
-	start = -1
+	start, svgStart, svgDepth, position := -1, -1, 0, 0
 	for {
 		kind := z.Next()
 		if kind == html.ErrorToken {
@@ -90,21 +114,31 @@ func iqHTMLCandidate(output string) string {
 		}
 		if kind == html.StartTagToken || kind == html.EndTagToken {
 			name, _ := z.TagName()
-			if string(name) == "html" {
+			switch string(name) {
+			case "html":
 				if kind == html.StartTagToken && start < 0 {
 					start = position
 				}
 				if kind == html.EndTagToken && start >= 0 {
-					return output[start:end]
+					return output[start:end], svg
+				}
+			case "svg":
+				if svg == "" && kind == html.StartTagToken {
+					if svgDepth == 0 {
+						svgStart = position
+					}
+					svgDepth++
+				} else if svg == "" && svgDepth > 0 {
+					svgDepth--
+					if svgDepth == 0 {
+						svg = output[svgStart:end]
+					}
 				}
 			}
 		}
 		position = end
 	}
-	if strings.HasPrefix(output, "<") {
-		return output
-	}
-	return ""
+	return "", svg
 }
 
 func iqCleanHTML(parent *html.Node, depth int, visual *bool, refs *iqSVGReferences, refParent *iqSVGReferenceNode) bool {
@@ -178,12 +212,16 @@ func iqCleanHTMLAttrs(node *html.Node) []html.Attribute {
 // resource. The preview's CSP also applies when the artifact is downloaded.
 func iqHTMLSafeCSS(value string) bool {
 	css := strings.ToLower(iqHTMLCSSComment.ReplaceAllString(value, ""))
-	if strings.ContainsAny(css, "\\\x00") || iqHTMLUnsafeCSS.MatchString(css) {
+	if strings.Contains(value, "<") || strings.ContainsAny(css, "\\\x00") || iqHTMLUnsafeCSS.MatchString(css) {
 		return false
 	}
 	for _, match := range iqHTMLCSSURL.FindAllStringIndex(css, -1) {
 		target, _, closed := strings.Cut(css[match[1]:], ")")
-		if !closed || !iqSVGLocalHref.MatchString(strings.TrimSpace(target)) {
+		target = strings.TrimSpace(target)
+		if len(target) >= 2 && (target[0] == '\'' || target[0] == '"') && target[len(target)-1] == target[0] {
+			target = target[1 : len(target)-1]
+		}
+		if !closed || !iqSVGLocalHref.MatchString(target) {
 			return false
 		}
 	}
@@ -196,6 +234,22 @@ func iqHTMLInlineImage(value string) bool {
 }
 
 func iqCleanHTMLSVG(node *html.Node) ([]xml.Attr, bool) {
+	if node.DataAtom == atom.Style {
+		node.Attr = nil
+		// Foreign content can split a stylesheet into several text nodes.
+		var css strings.Builder
+		for node.FirstChild != nil {
+			child := node.FirstChild
+			if child.Type == html.TextNode {
+				_, _ = css.WriteString(child.Data)
+			}
+			node.RemoveChild(child)
+		}
+		if css.Len() > 0 && iqHTMLSafeCSS(css.String()) {
+			node.AppendChild(&html.Node{Type: html.TextNode, Data: css.String()})
+		}
+		return nil, true
+	}
 	// The x/net/html foreign element adjustment table leaves this tag lowercase.
 	if node.Data == "fedropshadow" {
 		node.Data = "feDropShadow"

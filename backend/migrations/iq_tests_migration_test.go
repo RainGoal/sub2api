@@ -55,3 +55,12 @@ func TestIQTestPromptDefaultsMigration(t *testing.T) {
 	require.Contains(t, sql, "alter table iq_test_prompts alter column max_tokens set default 8192;")
 	require.Contains(t, sql, "update iq_test_prompts set max_tokens = 8192 where slug in ('pelican_bicycle_svg', 'pelican_bicycle_html') and is_builtin = true and max_tokens = 4096 and reasoning_effort is null and updated_at = created_at;")
 }
+
+func TestIQTestDefaultLimitsMigration(t *testing.T) {
+	raw, err := FS.ReadFile("268_iq_test_default_limits.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Equal(t, "alter table iq_test_prompts alter column max_tokens set default 16384; "+
+		"update iq_test_prompts set max_tokens = greatest(max_tokens, 16384), timeout_seconds = greatest(timeout_seconds, 240) "+
+		"where slug in ('pelican_bicycle_svg', 'pelican_bicycle_html') and is_builtin = true and updated_at = created_at;", sql)
+}
