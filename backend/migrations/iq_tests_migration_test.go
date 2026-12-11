@@ -47,3 +47,11 @@ func TestIQTestHTMLRenderModeMigration(t *testing.T) {
 	require.Contains(t, sql, "'pelican_bicycle_html', 'animated pelican riding a bicycle', 'self-contained html and svg animation.', 'svg', 'html'")
 	require.Contains(t, sql, "true, true, 11) on conflict (slug) do nothing")
 }
+
+func TestIQTestPromptDefaultsMigration(t *testing.T) {
+	raw, err := FS.ReadFile("267_iq_test_prompt_defaults.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Contains(t, sql, "alter table iq_test_prompts alter column max_tokens set default 8192;")
+	require.Contains(t, sql, "update iq_test_prompts set max_tokens = 8192 where slug in ('pelican_bicycle_svg', 'pelican_bicycle_html') and is_builtin = true and max_tokens = 4096 and reasoning_effort is null and updated_at = created_at;")
+}

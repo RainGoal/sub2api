@@ -96,3 +96,23 @@ func TestIQTestHandlerSettingsAndFailClosedRun(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.Code)
 	require.Equal(t, "false", repo.values[service.SettingKeyIQTestPublicRequireAuth])
 }
+
+func TestIQTestHandlerRejectsInvalidRunOverrides(t *testing.T) {
+	settings := service.NewSettingService(&iqHandlerSettings{values: map[string]string{service.SettingKeyIQTestEnabled: "true"}}, nil)
+	handler := NewIQTestHandler(service.NewIQTestService(nil, nil, nil, settings, nil, nil), settings)
+	router := gin.New()
+	router.POST("/run/account", handler.RunAccount)
+	router.POST("/run/group", handler.RunGroup)
+	router.POST("/run/group-batch", handler.RunGroupBatch)
+	for path, target := range map[string]string{
+		"/run/account": `"account_id":1`, "/run/group": `"group_id":1`, "/run/group-batch": `"group_id":1,"top_n":2`,
+	} {
+		for _, override := range []string{`"reasoning_effort":"extreme"`, `"max_tokens":0`, `"max_tokens":32769`} {
+			body := `{` + target + `,"model_id":"model","prompt_id":2,` + override + `}`
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "IQ_TEST_INVALID_INPUT")
+		}
+	}
+}

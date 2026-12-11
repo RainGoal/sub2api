@@ -636,7 +636,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	c.Writer.Flush()
 
 	// Create Claude Code style payload (same for all account types)
-	payload, err := createAnthropicAccountTestPayload(c, testModelID)
+	payload, err := createAnthropicAccountTestPayload(c, testModelID, account.IsOAuth())
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
@@ -731,7 +731,7 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	payload, err := createAnthropicAccountTestPayload(c, testModelID)
+	payload, err := createAnthropicAccountTestPayload(c, testModelID, false)
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
@@ -1001,11 +1001,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth)
 	if execution := accountIQExecution(c); execution != nil {
-		applyIQResponsesOptions(payload, execution)
-		if isOAuth {
-			delete(payload, "max_output_tokens")
-			delete(payload, "temperature")
-		}
+		applyIQOpenAIResponsesOptions(payload, upstreamTestModelID, isOAuth, execution)
 	}
 	payloadBytes, _ := json.Marshal(payload)
 

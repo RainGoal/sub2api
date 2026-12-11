@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import IQTestRunner from '../IQTestRunner.vue'
 import GroupIQTestModal from '../GroupIQTestModal.vue'
-import { iqTestsAPI, type IQRun } from '@/api/admin/iqTests'
+import { iqTestsAPI, type IQPrompt, type IQRun } from '@/api/admin/iqTests'
 import { adminAPI } from '@/api/admin'
 import messages from '@/i18n/locales/en/admin/iqTests'
 import type { AccountListItem, AdminGroup } from '@/types'
@@ -74,36 +74,57 @@ describe('IQ test runner', () => {
     const wrapper = runner('account')
     await flushPromises()
     await wrapper.get('textarea').setValue('Summarize this text')
+    await wrapper.get('select[name="reasoning_effort"]').setValue('high')
     await wrapper.get('form').trigger('submit')
     await wrapper.get('form').trigger('submit')
     expect(iqTestsAPI.runAccount).toHaveBeenCalledTimes(1)
+    expect(iqTestsAPI.runAccount).toHaveBeenCalledWith(23, {
+      model_id: 'model-a', custom_prompt: 'Summarize this text', render_mode: 'text', reasoning_effort: 'high'
+    }, expect.any(Function), expect.any(AbortSignal))
+    expect(wrapper.get<HTMLSelectElement>('select[name="reasoning_effort"]').element.disabled).toBe(true)
     expect(wrapper.get('pre').text()).toBe('<script>chunk</script>')
     expect(wrapper.find('script').exists()).toBe(false)
-    complete(result)
+    complete({ ...result, prompt_snapshot: { reasoning_effort: 'high' } })
     await flushPromises()
     expect(wrapper.text()).toContain('#15')
     expect(wrapper.text()).toContain('Final output')
+    expect(wrapper.text()).toContain('Reasoning effort: High')
     expect(iqTestsAPI.listRuns).toHaveBeenCalledTimes(2)
   })
 
   it('loads group models and sends the group target through the captured endpoint', async () => {
+    const prompt: IQPrompt = {
+      id: 31, is_builtin: true, name: 'Draw a bicycle', description: '', category: 'svg', render_mode: 'svg',
+      system_prompt: '', user_prompt: 'Draw a bicycle', max_tokens: 8192, reasoning_effort: 'low',
+      timeout_seconds: 120, validation_rules: {}, allow_public: false, enabled: true, sort_order: 0
+    }
+    vi.mocked(iqTestsAPI.listPrompts).mockResolvedValue([prompt])
     vi.mocked(iqTestsAPI.runGroup).mockResolvedValue({ ...result, target_type: 'group', group_id: 23 })
     const wrapper = runner('group')
     await flushPromises()
-    await wrapper.get('textarea').setValue('Draw a bicycle')
-    await wrapper.findAll('select')[2].setValue('svg')
+    const effort = wrapper.get<HTMLSelectElement>('select[name="reasoning_effort"]')
+    expect(effort.element.value).toBe('')
+    expect(Array.from(effort.element.options, option => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+    await effort.setValue('xhigh')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(iqTestsAPI.runGroup).toHaveBeenCalledWith(23, {
-      model_id: 'model-a', custom_prompt: 'Draw a bicycle', render_mode: 'svg'
+    expect(iqTestsAPI.runGroup).toHaveBeenNthCalledWith(1, 23, {
+      model_id: 'model-a', prompt_id: 31, reasoning_effort: 'xhigh'
     }, expect.any(AbortSignal))
     expect(iqTestsAPI.runAccount).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('#15')
+
+    vi.mocked(iqTestsAPI.runGroup).mockResolvedValue({ ...result, target_type: 'group', prompt_snapshot: { reasoning_effort: 'low' } })
+    await effort.setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(iqTestsAPI.runGroup).toHaveBeenNthCalledWith(2, 23, { model_id: 'model-a', prompt_id: 31 }, expect.any(AbortSignal))
+    expect(wrapper.text()).toContain('Reasoning effort: Low')
   })
 
   it('runs a top-N batch once and shows each account result alongside the others', async () => {
     const runs = [
-      { ...result, account_id: 101 },
+      { ...result, account_id: 101, prompt_snapshot: { reasoning_effort: 'max' } },
       { ...result, id: 16, account_id: 102, status: 'failed' as const, error_message: 'Upstream timeout', response_text: '' }
     ]
     let resolveBatch: (value: { batch_id: string; runs: IQRun[] }) => void = () => undefined
@@ -112,12 +133,13 @@ describe('IQ test runner', () => {
     await flushPromises()
     await wrapper.get('button[aria-pressed="false"]').trigger('click')
     await wrapper.get('textarea').setValue('Solve this exercise')
+    await wrapper.get('select[name="reasoning_effort"]').setValue('max')
     await wrapper.findAll('fieldset select')[1].setValue('2')
     await wrapper.get('form').trigger('submit')
     await wrapper.get('form').trigger('submit')
     expect(iqTestsAPI.runGroupBatch).toHaveBeenCalledTimes(1)
     expect(iqTestsAPI.runGroupBatch).toHaveBeenCalledWith(23, {
-      model_id: 'model-a', custom_prompt: 'Solve this exercise', render_mode: 'text', top_n: 2
+      model_id: 'model-a', custom_prompt: 'Solve this exercise', render_mode: 'text', reasoning_effort: 'max', top_n: 2
     }, expect.any(AbortSignal))
     expect(iqTestsAPI.runGroup).not.toHaveBeenCalled()
     resolveBatch({ batch_id: 'example', runs })
@@ -125,8 +147,10 @@ describe('IQ test runner', () => {
     const articles = wrapper.findAll('article')
     expect(articles[0].text()).toContain('Account #101')
     expect(articles[0].text()).toContain('Final output')
+    expect(articles[0].text()).toContain('Reasoning effort: Maximum')
     expect(articles[1].text()).toContain('Account #102')
     expect(articles[1].text()).toContain('Upstream timeout')
+    expect(articles[1].text()).not.toContain('Reasoning effort')
     expect(JSON.parse(wrapper.get('a[data-to]').attributes('data-to')!)).toEqual({
       name: 'AdminIQTests', query: { tab: 'schedules', group_id: '23' }
     })

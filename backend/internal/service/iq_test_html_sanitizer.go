@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/xml"
 	"errors"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -13,6 +14,9 @@ const iqHTMLSizeLimit = 256 << 10
 const iqHTMLCSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 var errIQHTML = errors.New("invalid or oversized HTML")
+var iqHTMLCSSComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var iqHTMLUnsafeCSS = regexp.MustCompile(`@import\b|(?:\bexpression|\bsrc|\b(?:-webkit-)?image-set|\bimage)\s*\(|(?:\bbehavior|-moz-binding|\bjavascript)\s*:`)
+var iqHTMLCSSURL = regexp.MustCompile(`\burl\s*\(`)
 
 const iqHTMLElements = " title style div span p br hr h1 h2 h3 h4 h5 h6 main section article header footer aside nav figure figcaption details summary ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col pre code blockquote strong em b i u small sub sup mark s kbd samp var time img canvas a "
 const iqHTMLVisualElements = " div span p hr h1 h2 h3 h4 h5 h6 main section article header footer aside nav figure details summary ul ol li dl dt dd table tr td th pre blockquote img canvas "
@@ -31,7 +35,9 @@ func sanitizeIQTestHTML(output string) (string, error) {
 		return "", errIQHTML
 	}
 	var visual bool
-	if !iqCleanHTML(doc, 0, &visual) || !visual {
+	refs := iqSVGReferences{ids: make(map[string]*iqSVGReferenceNode)}
+	refRoot := refs.add(nil, "", nil)
+	if !iqCleanHTML(doc, 0, &visual, &refs, refRoot) || !visual || !refs.withinBudget(refRoot) {
 		return "", errIQHTML
 	}
 	for root := doc.FirstChild; root != nil; root = root.NextSibling {
@@ -101,7 +107,7 @@ func iqHTMLCandidate(output string) string {
 	return ""
 }
 
-func iqCleanHTML(parent *html.Node, depth int, visual *bool) bool {
+func iqCleanHTML(parent *html.Node, depth int, visual *bool, refs *iqSVGReferences, refParent *iqSVGReferenceNode) bool {
 	if depth > 80 {
 		return false
 	}
@@ -109,14 +115,21 @@ func iqCleanHTML(parent *html.Node, depth int, visual *bool) bool {
 		next := node.NextSibling
 		switch {
 		case node.Type == html.TextNode:
+			if parent.DataAtom == atom.Style && !iqHTMLSafeCSS(node.Data) {
+				parent.RemoveChild(node)
+			} else {
+				refParent.size += len(node.Data)
+			}
 		case node.Type != html.ElementNode:
 			parent.RemoveChild(node)
 		case node.Namespace == "svg" && (node.Data == "svg" || parent.Namespace == "svg"):
-			if !iqCleanHTMLSVG(node) {
+			attrs, ok := iqCleanHTMLSVG(node)
+			if !ok || node.Data == "use" && refs.uses >= iqSVGUseLimit {
 				parent.RemoveChild(node)
 			} else {
 				*visual = true
-				if !iqCleanHTML(node, depth+1, visual) {
+				refNode := refs.add(refParent, node.Data, attrs)
+				if !iqCleanHTML(node, depth+1, visual, refs, refNode) {
 					return false
 				}
 			}
@@ -126,7 +139,15 @@ func iqCleanHTML(parent *html.Node, depth int, visual *bool) bool {
 		default:
 			node.Attr = iqCleanHTMLAttrs(node)
 			*visual = *visual || strings.Contains(iqHTMLVisualElements, " "+node.Data+" ")
-			if !iqCleanHTML(node, depth+1, visual) {
+			// ID resolution is document-wide, including across SVG roots.
+			var ids []xml.Attr
+			for _, attr := range node.Attr {
+				if attr.Key == "id" {
+					ids = append(ids, xml.Attr{Name: xml.Name{Local: attr.Key}, Value: attr.Val})
+				}
+			}
+			refNode := refs.add(refParent, "", ids)
+			if !iqCleanHTML(node, depth+1, visual, refs, refNode) {
 				return false
 			}
 		}
@@ -141,6 +162,9 @@ func iqCleanHTMLAttrs(node *html.Node) []html.Attribute {
 		if attr.Namespace != "" {
 			continue
 		}
+		if attr.Key == "style" && !iqHTMLSafeCSS(attr.Val) {
+			continue
+		}
 		if strings.Contains(iqHTMLAttributes, " "+attr.Key+" ") ||
 			strings.HasPrefix(attr.Key, "aria-") ||
 			(node.Data == "img" && attr.Key == "src" && iqHTMLInlineImage(attr.Val)) {
@@ -150,32 +174,50 @@ func iqCleanHTMLAttrs(node *html.Node) []html.Attribute {
 	return safe
 }
 
+// Keep layout CSS and keyframes while dropping inline CSS that can load a
+// resource. The preview's CSP also applies when the artifact is downloaded.
+func iqHTMLSafeCSS(value string) bool {
+	css := strings.ToLower(iqHTMLCSSComment.ReplaceAllString(value, ""))
+	if strings.ContainsAny(css, "\\\x00") || iqHTMLUnsafeCSS.MatchString(css) {
+		return false
+	}
+	for _, match := range iqHTMLCSSURL.FindAllStringIndex(css, -1) {
+		target, _, closed := strings.Cut(css[match[1]:], ")")
+		if !closed || !iqSVGLocalHref.MatchString(strings.TrimSpace(target)) {
+			return false
+		}
+	}
+	return true
+}
+
 func iqHTMLInlineImage(value string) bool {
 	media, _, ok := strings.Cut(strings.ToLower(value), ";base64,")
 	return ok && strings.HasPrefix(media, "data:") && strings.Contains(iqHTMLImagePrefixes, " "+strings.TrimPrefix(media, "data:")+" ")
 }
 
-func iqCleanHTMLSVG(node *html.Node) bool {
+func iqCleanHTMLSVG(node *html.Node) ([]xml.Attr, bool) {
+	// The x/net/html foreign element adjustment table leaves this tag lowercase.
+	if node.Data == "fedropshadow" {
+		node.Data = "feDropShadow"
+	}
 	if !iqSVGAllowedElement(xml.Name{Space: iqSVGNamespace, Local: node.Data}) {
-		return false
+		return nil, false
 	}
 	attrs := make([]xml.Attr, 0, len(node.Attr))
 	for _, attr := range node.Attr {
 		namespace := attr.Namespace
 		if namespace == "xlink" {
-			namespace = "http://www.w3.org/1999/xlink"
+			namespace = iqSVGXLinkNamespace
 		}
 		attrs = append(attrs, xml.Attr{Name: xml.Name{Space: namespace, Local: attr.Key}, Value: attr.Val})
 	}
-	target, valid := iqSVGAnimationTarget(node.Data, attrs)
+	safe, valid := iqSVGCleanAttributes(node.Data, attrs)
 	if !valid {
-		return false
+		return nil, false
 	}
 	node.Attr = node.Attr[:0]
-	for _, attr := range attrs {
-		if iqSVGAllowedAttribute(attr) || iqSVGAllowedAnimationAttribute(node.Data, target, attr) {
-			node.Attr = append(node.Attr, html.Attribute{Key: attr.Name.Local, Val: attr.Value})
-		}
+	for _, attr := range safe {
+		node.Attr = append(node.Attr, html.Attribute{Key: attr.Name.Local, Val: attr.Value})
 	}
-	return true
+	return safe, true
 }

@@ -17,9 +17,10 @@ func TestIQTestSVG(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, got, `fill="url(#g)"`)
 	require.Contains(t, got, "&lt;path&gt;")
-	for _, fragment := range []string{"onload", "discard", "example.invalid", "foreignObject", "style=", "data:text/html"} {
+	for _, fragment := range []string{"onload", "discard", "example.invalid", "foreignObject", "data:text/html"} {
 		require.NotContains(t, got, fragment)
 	}
+	require.Contains(t, got, `style="display: none"`)
 	for _, invalid := range []string{`<svg><g></svg>`, `<svg><!DOCTYPE svg></svg>`, `<svg xmlns="urn:unknown"></svg>`, "<svg>" + strings.Repeat("x", iqSVGSizeLimit) + "</svg>"} {
 		_, err := sanitizeIQTestSVG(invalid)
 		require.Error(t, err)

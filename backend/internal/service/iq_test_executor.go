@@ -19,6 +19,9 @@ const (
 	accountTestTextPromptKey  = "account_test_text_prompt"
 	iqCaptureLimit            = 256 << 10
 	iqWireLimit               = 8 << 20
+
+	iqCompleteOutputInstructions = "This task expects a direct, text-only response without tools. Provide the complete, polished final artifact or answer in the requested format. Include all necessary detail and code without truncation, omissions, or placeholders. For this task, completeness takes precedence over any default guidance to be concise or avoid long code listings."
+	iqDefaultInstructions        = "You are a helpful assistant. Follow the requested output format and provide a complete, high-quality answer. Include all required detail and code without omissions or placeholders."
 )
 
 type iqRequestContextKey struct{}
@@ -29,13 +32,29 @@ func accountTestTextOptions(c *gin.Context) (string, AccountTestOptions) {
 	return c.GetString(accountTestTextPromptKey), options
 }
 
-func createAnthropicAccountTestPayload(c *gin.Context, modelID string) (map[string]any, error) {
+func createAnthropicAccountTestPayload(c *gin.Context, modelID string, isOAuth bool) (map[string]any, error) {
 	payload, err := createTestPayload(modelID)
-	if err == nil {
-		prompt, opts := accountTestTextOptions(c)
-		applyIQAnthropicOptions(payload, prompt, opts, false)
+	if err != nil {
+		return nil, err
 	}
-	return payload, err
+	system, _ := payload["system"].([]map[string]any)
+	prompt, opts := accountTestTextOptions(c)
+	applyIQAnthropicOptions(payload, prompt, opts, false)
+	if accountIQExecution(c) == nil {
+		return payload, nil
+	}
+
+	if isOAuth {
+		// Keep the Claude Code identity in the first system block.
+		instructions := iqCompleteOutputInstructions
+		if opts.SystemPrompt != "" {
+			instructions += "\n\n" + opts.SystemPrompt
+		}
+		payload["system"] = append(system, map[string]any{"type": "text", "text": instructions})
+	} else if opts.SystemPrompt == "" {
+		payload["system"] = iqDefaultInstructions
+	}
+	return payload, nil
 }
 
 var (
@@ -257,8 +276,35 @@ func applyIQResponsesOptions(payload map[string]any, x *iqExecution) {
 		payload["temperature"] = *opts.Temperature
 	}
 	if opts.ReasoningEffort != "" {
-		payload["reasoning"] = map[string]any{"effort": opts.ReasoningEffort}
+		payload["reasoning"] = map[string]any{"effort": opts.ReasoningEffort, "summary": "auto"}
 	}
+}
+
+func applyIQOpenAIResponsesOptions(payload map[string]any, model string, isOAuth bool, x *iqExecution) {
+	applyIQResponsesOptions(payload, x)
+	if !isOAuth {
+		if x.options.SystemPrompt == "" {
+			payload["instructions"] = iqDefaultInstructions
+		}
+		return
+	}
+
+	payload["instructions"] = defaultCodexSynthInstructions(model)
+	instructions := iqCompleteOutputInstructions
+	if x.options.SystemPrompt != "" {
+		instructions += "\n\n" + x.options.SystemPrompt
+	}
+	// The Codex Responses format accepts developer messages in input.
+	developer := map[string]any{
+		"type": "message", "role": "developer",
+		"content": []map[string]any{{"type": "input_text", "text": instructions}},
+	}
+	input, _ := payload["input"].([]map[string]any)
+	payload["input"] = append([]map[string]any{developer}, input...)
+	// The Codex OAuth endpoint rejects these parameter names.
+	delete(payload, "max_output_tokens")
+	delete(payload, "temperature")
+	ensureCodexReasoningInclude(payload)
 }
 
 func applyIQChatOptions(payload map[string]any, x *iqExecution) {

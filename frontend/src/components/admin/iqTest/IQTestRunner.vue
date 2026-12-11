@@ -52,6 +52,13 @@
             </select>
           </label>
         </template>
+        <label class="block max-w-xs">
+          <span class="input-label">{{ t('admin.iqTests.reasoningEffort') }}</span>
+          <select v-model="reasoningEffort" name="reasoning_effort" class="input" :disabled="running">
+            <option value="">{{ t('admin.iqTests.promptDefault') }}</option>
+            <option v-for="effort in runReasoningEfforts" :key="effort" :value="effort">{{ t('admin.iqTests.efforts.' + effort) }}</option>
+          </select>
+        </label>
         <fieldset v-if="isBatch" class="space-y-3" :disabled="running">
           <label class="block max-w-xs">
             <span class="input-label">{{ t('admin.iqTests.batchSelection') }}</span>
@@ -114,7 +121,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import { iqTestsAPI, renderModes, type IQGroupBatchRequest, type IQPrompt, type IQRenderMode, type IQRun, type IQRunRequest, type IQTargetType } from '@/api/admin/iqTests'
+import { iqTestsAPI, reasoningEfforts, renderModes, type IQGroupBatchRequest, type IQPrompt, type IQReasoningEffort, type IQRenderMode, type IQRun, type IQRunRequest, type IQTargetType } from '@/api/admin/iqTests'
 import type { GroupPlatform } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -146,6 +153,8 @@ const modelId = ref('')
 const promptId = ref<number | ''>('')
 const customPrompt = ref('')
 const renderMode = ref<IQRenderMode>('text')
+const runReasoningEfforts = reasoningEfforts.filter(effort => effort !== 'minimal')
+const reasoningEffort = ref<IQReasoningEffort | ''>('')
 const streamedText = ref('')
 const thinkingText = ref('')
 const groupRunModes = ['single', 'batch'] as const
@@ -192,6 +201,7 @@ watch(() => [props.show, props.target.id, props.target.type] as const, async ([s
   promptId.value = ''
   customPrompt.value = ''
   renderMode.value = 'text'
+  reasoningEffort.value = ''
 
   try {
     const settings = await iqTestsAPI.getSettings()
@@ -257,6 +267,7 @@ async function openRun(id: number) {
 async function run() {
   if (!enabled.value || running.value || openingRun.value || !modelId.value || !batchReady.value) return
   const request: IQRunRequest = { model_id: modelId.value }
+  if (reasoningEffort.value) request.reasoning_effort = reasoningEffort.value
   if (promptId.value !== '') request.prompt_id = promptId.value
   else {
     request.custom_prompt = customPrompt.value.trim()

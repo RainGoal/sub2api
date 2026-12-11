@@ -5,6 +5,9 @@
       <span>{{ run.requested_model }}</span>
       <span :class="run.status === 'success' ? 'text-emerald-700 dark:text-emerald-400' : run.status === 'running' ? 'text-gray-500 dark:text-gray-400' : 'text-red-700 dark:text-red-400'">{{ t('admin.iqTests.statuses.' + run.status) }}</span>
       <span v-if="run.admin_verdict" class="text-primary-700 dark:text-primary-300">{{ t('admin.iqTests.verdicts.' + run.admin_verdict) }}</span>
+      <span v-if="reasoningEffort" class="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-200">
+        {{ t('admin.iqTests.reasoningEffortLabel', { effort: reasoningEffort }) }}
+      </span>
     </div>
     <dl class="grid grid-cols-2 divide-x divide-gray-200 rounded-lg border border-gray-200 text-sm sm:grid-cols-4 dark:divide-dark-600 dark:border-dark-600">
       <div v-for="metric in metrics" :key="metric.label" class="min-w-0 px-3 py-2">
@@ -28,7 +31,13 @@ import IQResultPreview from './IQResultPreview.vue'
 import type { IQRun } from '@/api/admin/iqTests'
 
 const props = defineProps<{ run: IQRun }>()
-const { t, n } = useI18n()
+const { t, n, te } = useI18n()
+const reasoningEffort = computed(() => {
+  const effort = props.run.prompt_snapshot?.reasoning_effort
+  if (!effort) return ''
+  const key = 'admin.iqTests.efforts.' + effort
+  return te(key) ? t(key) : effort
+})
 const dash = '\u2013'
 const ms = (value?: number | null) => value == null ? dash : t('admin.iqTests.milliseconds', { value: n(value) })
 const metrics = computed(() => [

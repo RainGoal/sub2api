@@ -71,3 +71,26 @@ func TestIQTestHTMLRejectsInvalidOutput(t *testing.T) {
 		require.False(t, valid)
 	}
 }
+
+func TestIQTestHTMLPreservesLocalStylesAndDropsExternalStyles(t *testing.T) {
+	for _, css := range []string{
+		"@import 'https://example.invalid/style.css';",
+		".wheel { fill: url(//example.invalid/paint); }",
+		".wheel { fill: url(data:image/png;base64,AA); }",
+		".wheel { width: expression(value); }",
+		".wheel { background: url(javascript:ignored); }",
+		".wheel { background: image-set('https://example.invalid/paint' 1x); }",
+		".wheel { background: \\75rl(https://example.invalid/paint); }",
+	} {
+		got, err := sanitizeIQTestHTML("<style>" + css + "</style><main>Keep</main>")
+		require.NoError(t, err)
+		require.NotContains(t, got, css)
+		require.Contains(t, got, "<main>Keep</main>")
+	}
+
+	const safe = ".wheel { animation: spin 1s linear; filter: url(#shadow) } @keyframes spin { to { transform: rotate(360deg) } }"
+	got, err := sanitizeIQTestHTML("<style>" + safe + "</style><main style=\"background: url(https://example.invalid/paint)\">Keep</main>")
+	require.NoError(t, err)
+	require.Contains(t, got, safe)
+	require.NotContains(t, got, "example.invalid")
+}

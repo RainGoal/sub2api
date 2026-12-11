@@ -109,6 +109,8 @@ export default {
     "timeout": "超时（秒）",
     "temperature": "温度",
     "reasoningEffort": "推理强度",
+    "reasoningEffortLabel": "推理强度：{effort}",
+    "promptDefault": "跟随题库默认",
     "providerDefault": "上游默认",
     "efforts": { "minimal": "极低", "low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "最高" },
     "sortOrder": "排序",

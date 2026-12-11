@@ -109,6 +109,8 @@ export default {
     "timeout": "Timeout (seconds)",
     "temperature": "Temperature",
     "reasoningEffort": "Reasoning effort",
+    "reasoningEffortLabel": "Reasoning effort: {effort}",
+    "promptDefault": "Use prompt default",
     "providerDefault": "Provider default",
     "efforts": { "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Maximum" },
     "sortOrder": "Sort order",

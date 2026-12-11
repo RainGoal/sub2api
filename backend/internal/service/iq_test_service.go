@@ -23,6 +23,8 @@ const (
 	SettingKeyIQTestEnabled           = "iq_test_enabled"
 	SettingKeyIQTestPublicEnabled     = "iq_test_public_enabled"
 	SettingKeyIQTestPublicRequireAuth = "iq_test_public_require_auth"
+	iqTestDefaultMaxTokens            = 8192
+	iqTestMaxTokens                   = 32768
 )
 
 type IQTestSettings struct {
@@ -96,6 +98,7 @@ var iqTestSlug = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,99}$")
 var iqTestRenderModes = []string{"svg", "html", "markdown", "text", "json"}
 var iqTestVerdicts = []string{"", "excellent", "normal", "degraded", "abnormal"}
 var iqTestRunStatuses = []string{"", "running", "success", "failed", "timeout"}
+var iqTestReasoningEfforts = []string{"", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 type iqValidationRules struct {
 	ExactText    *string  `json:"exact_text"`
@@ -122,14 +125,14 @@ func normalizeIQTestPrompt(p *domain.IQTestPrompt) error {
 		return iqTestBadRequest("Invalid category or render mode")
 	}
 	if p.MaxTokens == 0 {
-		p.MaxTokens = 4096
+		p.MaxTokens = iqTestDefaultMaxTokens
 	}
 	if p.TimeoutSeconds == 0 {
 		p.TimeoutSeconds = 120
 	}
-	if p.MaxTokens < 1 || p.MaxTokens > 32768 || p.TimeoutSeconds < 1 || p.TimeoutSeconds > 300 ||
+	if p.MaxTokens < 1 || p.MaxTokens > iqTestMaxTokens || p.TimeoutSeconds < 1 || p.TimeoutSeconds > 300 ||
 		(p.Temperature != nil && (*p.Temperature < 0 || *p.Temperature > 2)) ||
-		!slices.Contains([]string{"", "minimal", "low", "medium", "high", "xhigh", "max"}, p.ReasoningEffort) {
+		!slices.Contains(iqTestReasoningEfforts, p.ReasoningEffort) {
 		return iqTestBadRequest("Invalid execution options")
 	}
 	if len(p.ValidationRules) == 0 {
@@ -177,12 +180,14 @@ func (s *IQTestService) ListRuns(ctx context.Context, filter domain.IQTestRunFil
 }
 
 type IQTestRequest struct {
-	AccountID    int64  `json:"account_id"`
-	GroupID      int64  `json:"group_id"`
-	ModelID      string `json:"model_id"`
-	PromptID     int64  `json:"prompt_id"`
-	CustomPrompt string `json:"custom_prompt"`
-	RenderMode   string `json:"render_mode"`
+	AccountID       int64   `json:"account_id"`
+	GroupID         int64   `json:"group_id"`
+	ModelID         string  `json:"model_id"`
+	PromptID        int64   `json:"prompt_id"`
+	CustomPrompt    string  `json:"custom_prompt"`
+	RenderMode      string  `json:"render_mode"`
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+	MaxTokens       *int    `json:"max_tokens,omitempty"`
 }
 
 func (s *IQTestService) RunAccount(ctx context.Context, input IQTestRequest, start func(), emit func(TestEvent)) (*domain.IQTestRun, error) {
@@ -222,18 +227,30 @@ func (s *IQTestService) prepareIQPrompt(ctx context.Context, input IQTestRequest
 	if input.ModelID == "" || len(input.ModelID) > 240 || input.PromptID < 0 || (input.PromptID > 0) == hasCustom {
 		return nil, iqTestBadRequest("A model and one prompt source are required")
 	}
+	if input.ReasoningEffort != nil && !slices.Contains(iqTestReasoningEfforts, *input.ReasoningEffort) ||
+		input.MaxTokens != nil && (*input.MaxTokens < 1 || *input.MaxTokens > iqTestMaxTokens) {
+		return nil, iqTestBadRequest("Invalid execution options")
+	}
+	prompt := domain.IQTestPrompt{Name: "Custom prompt", Category: "custom", RenderMode: input.RenderMode, UserPrompt: input.CustomPrompt}
 	if input.PromptID > 0 {
-		prompt, err := s.GetPrompt(ctx, input.PromptID)
+		stored, err := s.GetPrompt(ctx, input.PromptID)
 		if err != nil {
 			return nil, err
 		}
-		if !prompt.Enabled {
+		if !stored.Enabled {
 			return nil, iqTestBadRequest("The selected prompt is disabled")
 		}
-		return prompt, nil
+		prompt = *stored
+	} else if err := normalizeIQTestPrompt(&prompt); err != nil {
+		return nil, err
 	}
-	prompt := &domain.IQTestPrompt{Name: "Custom prompt", Category: "custom", RenderMode: input.RenderMode, UserPrompt: input.CustomPrompt}
-	return prompt, normalizeIQTestPrompt(prompt)
+	if input.ReasoningEffort != nil {
+		prompt.ReasoningEffort = *input.ReasoningEffort
+	}
+	if input.MaxTokens != nil {
+		prompt.MaxTokens = *input.MaxTokens
+	}
+	return &prompt, nil
 }
 
 func (s *IQTestService) run(ctx context.Context, input IQTestRequest, start func(), emit func(TestEvent)) (*domain.IQTestRun, error) {

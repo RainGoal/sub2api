@@ -8,11 +8,13 @@ export const renderModes = ['svg', 'html', 'markdown', 'text', 'json'] as const
 export const categories = ['svg', 'reasoning', 'coding', 'instruction', 'custom'] as const
 export const verdicts = ['excellent', 'normal', 'degraded', 'abnormal'] as const
 export const statuses = ['running', 'success', 'failed', 'timeout'] as const
+export const reasoningEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export type IQRenderMode = typeof renderModes[number]
 export type IQVerdict = typeof verdicts[number]
 export type IQStatus = typeof statuses[number]
 export type IQTargetType = 'account' | 'group'
+export type IQReasoningEffort = typeof reasoningEfforts[number]
 
 export interface IQSettings {
   iq_test_enabled: boolean
@@ -50,7 +52,7 @@ export interface IQRun {
   trigger_source?: 'manual_account' | 'manual_group' | 'manual_batch' | 'scheduled'
   target_type: IQTargetType
   prompt_id?: number | null
-  prompt_snapshot?: { name?: string; render_mode?: IQRenderMode; allow_public?: boolean }
+  prompt_snapshot?: { name?: string; render_mode?: IQRenderMode; allow_public?: boolean; reasoning_effort?: string | null }
   group_id?: number | null
   account_id?: number | null
   account_name?: string
@@ -84,6 +86,8 @@ export interface IQRunRequest {
   prompt_id?: number
   custom_prompt?: string
   render_mode?: IQRenderMode
+  reasoning_effort?: IQReasoningEffort | ''
+  max_tokens?: number
 }
 
 export interface IQRunFilters {

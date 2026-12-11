@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -63,6 +65,45 @@ func TestIQExecutorCapturesAnthropicDeltasAndPreservesLegacyPayload(t *testing.T
 	require.Equal(t, 1.0, legacy.Get("temperature").Float())
 }
 
+func TestIQExecutorAnthropicInstructions(t *testing.T) {
+	const reply = `data: {"type":"content_block_delta","delta":{"text":"answer"}}
+
+data: {"type":"message_stop"}
+
+`
+	for _, tc := range []struct {
+		name, accountType, system string
+	}{
+		{"OAuth default", AccountTypeOAuth, ""},
+		{"OAuth custom", AccountTypeOAuth, "benchmark system prompt"},
+		{"API key default", AccountTypeAPIKey, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, upstream := newIQExecutorTestService(newJSONResponse(http.StatusOK, reply))
+			repo.accountsByID[8].Type = tc.accountType
+			repo.accountsByID[8].Credentials["access_token"] = "test-token"
+			_, err := svc.RunIQTest(context.Background(), 8, "claude-sonnet-4-6", "benchmark question", AccountTestOptions{SystemPrompt: tc.system}, nil)
+			require.NoError(t, err)
+			require.Len(t, upstream.requests, 1)
+			request := upstream.requests[0]
+			body, err := io.ReadAll(request.Body)
+			require.NoError(t, err)
+			system := gjson.GetBytes(body, "system")
+			if tc.accountType == AccountTypeOAuth {
+				require.Equal(t, "Bearer test-token", request.Header.Get("Authorization"))
+				require.Equal(t, claudeCodeSystemPrompt, system.Get("0.text").String())
+				expected := iqCompleteOutputInstructions
+				if tc.system != "" {
+					expected += "\n\n" + tc.system
+				}
+				require.Equal(t, expected, system.Get("1.text").String())
+			} else {
+				require.Equal(t, iqDefaultInstructions, system.String())
+			}
+		})
+	}
+}
+
 func TestIQExecutorDoesNotPersistForbiddenAccountState(t *testing.T) {
 	svc, repo, _ := newIQExecutorTestService(newJSONResponse(http.StatusForbidden, "forbidden"), newJSONResponse(http.StatusForbidden, "forbidden"))
 	_, err := svc.RunIQTest(context.Background(), 8, "claude-sonnet-4-6", "question", AccountTestOptions{}, nil)
@@ -71,6 +112,101 @@ func TestIQExecutorDoesNotPersistForbiddenAccountState(t *testing.T) {
 	c, _ := newTestContext()
 	require.Error(t, svc.TestAccountConnection(c, 8, "claude-sonnet-4-6", "", AccountTestModeDefault))
 	require.EqualValues(t, 8, repo.setErrorID)
+}
+
+func TestIQExecutorOpenAIResponsesPayload(t *testing.T) {
+	const reply = `data: {"type":"response.reasoning_summary_text.delta","delta":"thought"}
+
+data: {"type":"response.output_text.delta","delta":"answer"}
+
+data: {"type":"response.completed"}
+
+`
+	for _, tc := range []struct {
+		name, accountType, model, resolvedModel, system, effort string
+	}{
+		{"Codex OAuth custom", AccountTypeOAuth, "gpt-5.6", "gpt-5.6-sol", "benchmark system prompt", "xhigh"},
+		{"Codex OAuth default", AccountTypeOAuth, "gpt-5.5", "gpt-5.5", "", ""},
+		{"Responses API key custom", AccountTypeAPIKey, "gpt-5.5", "gpt-5.5", "benchmark system prompt", "high"},
+		{"Responses API key default", AccountTypeAPIKey, "gpt-5.5", "gpt-5.5", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, upstream := newIQExecutorTestService(newJSONResponse(http.StatusOK, reply), newJSONResponse(http.StatusOK, reply))
+			repo.accountsByID[8] = &Account{
+				ID: 8, Platform: PlatformOpenAI, Type: tc.accountType,
+				Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token"},
+				Extra:       map[string]any{openai_compat.ExtraKeyResponsesSupported: true},
+			}
+			zero := 0.0
+			result, err := svc.RunIQTest(context.Background(), 8, tc.model, "benchmark question", AccountTestOptions{
+				SystemPrompt: tc.system, MaxTokens: 8192, Temperature: &zero, ReasoningEffort: tc.effort,
+			}, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.resolvedModel, result.ResolvedModel)
+			require.Equal(t, "thought", result.ThinkingText)
+			require.Equal(t, "answer", result.ResponseText)
+			require.Len(t, upstream.requests, 1)
+			body, err := io.ReadAll(upstream.requests[0].Body)
+			require.NoError(t, err)
+			actual := gjson.ParseBytes(body)
+			require.Equal(t, tc.resolvedModel, actual.Get("model").String())
+			require.True(t, actual.Get("stream").Bool())
+			if tc.effort != "" {
+				require.Equal(t, tc.effort, actual.Get("reasoning.effort").String())
+				require.Equal(t, "auto", actual.Get("reasoning.summary").String())
+			} else {
+				require.False(t, actual.Get("reasoning").Exists())
+			}
+			if tc.accountType == AccountTypeOAuth {
+				require.Equal(t, strings.TrimSpace(openai.CodexBaseInstructionsForModel(tc.resolvedModel)), actual.Get("instructions").String())
+				require.Equal(t, "message", actual.Get("input.0.type").String())
+				require.Equal(t, "developer", actual.Get("input.0.role").String())
+				require.Equal(t, "input_text", actual.Get("input.0.content.0.type").String())
+				developerText := actual.Get("input.0.content.0.text").String()
+				require.Contains(t, developerText, iqCompleteOutputInstructions)
+				if tc.system != "" {
+					require.Contains(t, developerText, tc.system)
+				}
+				if tc.effort != "" {
+					require.Equal(t, "reasoning.encrypted_content", actual.Get("include.0").String())
+				} else {
+					require.False(t, actual.Get("include").Exists())
+				}
+				require.NotContains(t, actual.Get("instructions").String(), "benchmark system prompt")
+				require.Equal(t, "user", actual.Get("input.1.role").String())
+				require.Equal(t, "benchmark question", actual.Get("input.1.content.0.text").String())
+				require.Equal(t, "false", actual.Get("store").Raw)
+				require.False(t, actual.Get("max_output_tokens").Exists())
+				require.False(t, actual.Get("temperature").Exists())
+			} else {
+				expected := tc.system
+				if expected == "" {
+					expected = iqDefaultInstructions
+				}
+				require.Equal(t, expected, actual.Get("instructions").String())
+				require.Equal(t, "user", actual.Get("input.0.role").String())
+				require.Equal(t, "benchmark question", actual.Get("input.0.content.0.text").String())
+				require.False(t, actual.Get("include").Exists())
+				require.EqualValues(t, 8192, actual.Get("max_output_tokens").Int())
+				require.Equal(t, "0", actual.Get("temperature").Raw)
+			}
+
+			c, recorder := newTestContext()
+			require.NoError(t, svc.TestAccountConnection(c, 8, tc.model, "connection test", AccountTestModeDefault))
+			require.NotContains(t, recorder.Body.String(), "thought")
+			require.Len(t, upstream.requests, 2)
+			body, err = io.ReadAll(upstream.requests[1].Body)
+			require.NoError(t, err)
+			legacy := gjson.ParseBytes(body)
+			require.Equal(t, openai.DefaultInstructions, legacy.Get("instructions").String())
+			require.Equal(t, "hi", legacy.Get("input.0.content.0.text").String())
+			require.False(t, legacy.Get("input.1").Exists())
+			require.False(t, legacy.Get("reasoning").Exists())
+			require.False(t, legacy.Get("include").Exists())
+			require.False(t, legacy.Get("max_output_tokens").Exists())
+			require.False(t, legacy.Get("temperature").Exists())
+		})
+	}
 }
 
 func TestIQExecutorCaptureLimitAndIncompleteStream(t *testing.T) {

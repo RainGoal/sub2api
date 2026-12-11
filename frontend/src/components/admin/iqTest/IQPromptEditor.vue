@@ -53,7 +53,7 @@
           <span class="input-label">{{ t('admin.iqTests.reasoningEffort') }}</span>
           <select v-model="draft.reasoning_effort" class="input">
             <option value="">{{ t('admin.iqTests.providerDefault') }}</option>
-            <option v-for="effort in efforts" :key="effort" :value="effort">{{ t('admin.iqTests.efforts.' + effort) }}</option>
+            <option v-for="effort in reasoningEfforts" :key="effort" :value="effort">{{ t('admin.iqTests.efforts.' + effort) }}</option>
           </select>
         </label>
         <label>
@@ -82,7 +82,7 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { categories, iqTestsAPI, renderModes, type IQPrompt, type IQPromptInput } from '@/api/admin/iqTests'
+import { categories, iqTestsAPI, reasoningEfforts, renderModes, type IQPrompt, type IQPromptInput } from '@/api/admin/iqTests'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{ source?: IQPrompt; copy?: boolean }>()
@@ -98,7 +98,7 @@ const draft = reactive<IQPromptInput>({
   render_mode: source?.render_mode ?? 'text',
   system_prompt: source?.system_prompt ?? '',
   user_prompt: source?.user_prompt ?? '',
-  max_tokens: source?.max_tokens ?? 4096,
+  max_tokens: source?.max_tokens ?? 8192,
   temperature: source?.temperature,
   reasoning_effort: source?.reasoning_effort ?? '',
   timeout_seconds: source?.timeout_seconds ?? 120,
@@ -109,7 +109,6 @@ const draft = reactive<IQPromptInput>({
 })
 const temperature = ref<number | ''>(draft.temperature ?? '')
 const validationRules = ref(JSON.stringify(draft.validation_rules, null, 2))
-const efforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const saving = ref(false)
 const error = ref('')
 
