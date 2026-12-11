@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,41 +20,10 @@ import (
 )
 
 const (
-	SettingKeyIQTestEnabled           = "iq_test_enabled"
-	SettingKeyIQTestPublicEnabled     = "iq_test_public_enabled"
-	SettingKeyIQTestPublicRequireAuth = "iq_test_public_require_auth"
-	iqTestDefaultMaxTokens            = 16384
-	iqTestMaxTokens                   = 32768
-	iqTestMaxTimeout                  = 600
+	iqTestDefaultMaxTokens = 16384
+	iqTestMaxTokens        = 32768
+	iqTestMaxTimeout       = 600
 )
-
-type IQTestSettings struct {
-	Enabled           bool `json:"iq_test_enabled"`
-	PublicEnabled     bool `json:"iq_test_public_enabled"`
-	PublicRequireAuth bool `json:"iq_test_public_require_auth"`
-}
-
-func (s *SettingService) GetIQTestSettings(ctx context.Context) (IQTestSettings, error) {
-	values, err := s.settingRepo.GetMultiple(ctx, []string{
-		SettingKeyIQTestEnabled, SettingKeyIQTestPublicEnabled, SettingKeyIQTestPublicRequireAuth,
-	})
-	if err != nil {
-		return IQTestSettings{PublicRequireAuth: true}, err
-	}
-	return IQTestSettings{
-		Enabled:           values[SettingKeyIQTestEnabled] == "true",
-		PublicEnabled:     values[SettingKeyIQTestPublicEnabled] == "true",
-		PublicRequireAuth: values[SettingKeyIQTestPublicRequireAuth] != "false",
-	}, nil
-}
-
-func (s *SettingService) UpdateIQTestSettings(ctx context.Context, settings IQTestSettings) error {
-	return s.settingRepo.SetMultiple(ctx, map[string]string{
-		SettingKeyIQTestEnabled:           strconv.FormatBool(settings.Enabled),
-		SettingKeyIQTestPublicEnabled:     strconv.FormatBool(settings.PublicEnabled),
-		SettingKeyIQTestPublicRequireAuth: strconv.FormatBool(settings.PublicRequireAuth),
-	})
-}
 
 type IQTestRepository interface {
 	IQTestScheduleRepository
@@ -68,6 +36,11 @@ type IQTestRepository interface {
 	CreateRun(context.Context, *domain.IQTestRun) error
 	CreateBatchRuns(context.Context, []domain.IQTestRun) error
 	FinishRun(context.Context, *domain.IQTestRun) error
+	QueueJudge(context.Context, int64) (*domain.IQTestRun, error)
+	StartJudge(context.Context, int64) error
+	FinishJudge(context.Context, *domain.IQTestRun) error
+	ListBaselineScores(context.Context, *domain.IQTestRun) ([]float64, error)
+	ListOverviewRuns(context.Context) ([]domain.IQTestOverviewRun, error)
 	ListRuns(context.Context, domain.IQTestRunFilter) ([]domain.IQTestRun, int64, error)
 	GetRun(context.Context, int64) (*domain.IQTestRun, error)
 	ReviewRun(context.Context, int64, domain.IQTestReview) (*domain.IQTestRun, error)
@@ -85,6 +58,7 @@ type IQTestService struct {
 	settings         *SettingService
 	executor         iqTestExecutor
 	slots            chan struct{}
+	judgeSlots       chan struct{}
 	baseCtx          context.Context
 	cancel           context.CancelFunc
 	lifecycleMu      sync.Mutex
@@ -97,7 +71,8 @@ func NewIQTestService(repo IQTestRepository, accounts AccountRepository, gateway
 	ctx, cancel := context.WithCancel(context.Background())
 	return &IQTestService{
 		IQTestRepository: repo, accounts: accounts, gateway: gateway, settings: settings, executor: executor,
-		slots: make(chan struct{}, 4), baseCtx: ctx, cancel: cancel, scheduleLocation: iqScheduleLocation(cfg),
+		slots: make(chan struct{}, 4), judgeSlots: make(chan struct{}, 2),
+		baseCtx: ctx, cancel: cancel, scheduleLocation: iqScheduleLocation(cfg),
 	}
 }
 
@@ -110,11 +85,6 @@ var iqTestRenderModes = []string{"svg", "html", "markdown", "text", "json"}
 var iqTestVerdicts = []string{"", "excellent", "normal", "degraded", "abnormal"}
 var iqTestRunStatuses = []string{"", "running", "success", "failed", "timeout"}
 var iqTestReasoningEfforts = []string{"", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
-
-type iqValidationRules struct {
-	ExactText    *string  `json:"exact_text"`
-	RequiredKeys []string `json:"required_keys"`
-}
 
 func normalizeIQTestPrompt(p *domain.IQTestPrompt) error {
 	p.Name = strings.TrimSpace(p.Name)
@@ -149,11 +119,11 @@ func normalizeIQTestPrompt(p *domain.IQTestPrompt) error {
 	if len(p.ValidationRules) == 0 {
 		p.ValidationRules = json.RawMessage("{}")
 	}
-	var rules iqValidationRules
-	if len(p.ValidationRules) > 8192 || !strings.HasPrefix(strings.TrimSpace(string(p.ValidationRules)), "{") || json.Unmarshal(p.ValidationRules, &rules) != nil {
-		return iqTestBadRequest("Validation rules must be a JSON object")
+	if !validIQScore(p.PassScore) || !validIQScore(p.ExcellentScore) || len(p.JudgeRubric) > 16384 {
+		return iqTestBadRequest("Invalid rubric or benchmark score thresholds")
 	}
-	return nil
+	_, err := parseIQValidationRules(p.ValidationRules)
+	return err
 }
 
 func (s *IQTestService) CreatePrompt(ctx context.Context, p *domain.IQTestPrompt) error {
@@ -183,7 +153,8 @@ func (s *IQTestService) ReviewRun(ctx context.Context, id int64, review domain.I
 }
 
 func (s *IQTestService) ListRuns(ctx context.Context, filter domain.IQTestRunFilter) ([]domain.IQTestRun, int64, error) {
-	if !slices.Contains(iqTestRunStatuses, filter.Status) || !slices.Contains(iqTestVerdicts, filter.AdminVerdict) || len(filter.Model) > 240 ||
+	if !slices.Contains(iqTestRunStatuses, filter.Status) || !slices.Contains(iqTestVerdicts, filter.AdminVerdict) ||
+		!slices.Contains(iqTestVerdicts, filter.AutoVerdict) || len(filter.Model) > 240 ||
 		filter.BatchID != "" && !validIQBatchID(filter.BatchID) {
 		return nil, 0, iqTestBadRequest("Invalid benchmark filter")
 	}
@@ -244,7 +215,10 @@ func (s *IQTestService) prepareIQPrompt(ctx context.Context, input IQTestRequest
 		input.TimeoutSeconds != nil && (*input.TimeoutSeconds < 1 || *input.TimeoutSeconds > iqTestMaxTimeout) {
 		return nil, iqTestBadRequest("Invalid execution options")
 	}
-	prompt := domain.IQTestPrompt{Name: "Custom prompt", Category: "custom", RenderMode: input.RenderMode, UserPrompt: input.CustomPrompt}
+	prompt := domain.IQTestPrompt{
+		Name: "Custom prompt", Category: "custom", RenderMode: input.RenderMode, UserPrompt: input.CustomPrompt,
+		PassScore: IQTestDefaultPassScore, ExcellentScore: IQTestDefaultExcellentScore,
+	}
 	if input.PromptID > 0 {
 		stored, err := s.GetPrompt(ctx, input.PromptID)
 		if err != nil {
@@ -357,11 +331,24 @@ func prepareIQRunRecord(run *domain.IQTestRun, account *Account, prompt *domain.
 
 func (s *IQTestService) executeAndSaveIQRun(ctx context.Context, run *domain.IQTestRun, candidates []*Account, model string, prompt *domain.IQTestPrompt, emit func(TestEvent)) (*domain.IQTestRun, error) {
 	s.executeRun(ctx, run, candidates, model, prompt, emit)
+	evaluateIQRunRules(run, prompt)
+	baselineCtx, cancelBaseline := context.WithTimeout(ctx, 2*time.Second)
+	s.applyIQBaseline(baselineCtx, run, prompt)
+	cancelBaseline()
+	settingsCtx, cancelSettings := context.WithTimeout(ctx, 2*time.Second)
+	judgeSettings, shouldJudge := s.autoJudgeSettings(settingsCtx, run, prompt)
+	cancelSettings()
+	if shouldJudge {
+		run.JudgeStatus = domain.IQTestJudgePending
+	}
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelSave()
 	if err := s.FinishRun(saveCtx, run); err != nil {
 		logger.LegacyPrintf("service.iq_test", "Save IQ benchmark run %d: %v", run.ID, err)
 		return nil, fmt.Errorf("save benchmark result: %w", err)
+	}
+	if shouldJudge {
+		s.startIQJudge(run, prompt, judgeSettings)
 	}
 	return run, nil
 }
@@ -428,7 +415,7 @@ func (s *IQTestService) executeRun(ctx context.Context, run *domain.IQTestRun, c
 func iqTestValidateOutput(prompt *domain.IQTestPrompt, output string) (artifact, mime string, valid bool) {
 	trimmed := strings.TrimSpace(output)
 	valid = trimmed != ""
-	var rules iqValidationRules
+	var rules iqFormatRules
 	if len(prompt.ValidationRules) > 0 && json.Unmarshal(prompt.ValidationRules, &rules) != nil {
 		return "", "", false
 	}

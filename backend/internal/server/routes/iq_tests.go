@@ -36,8 +36,10 @@ func registerIQTestRoutes(router *gin.RouterGroup, h *admin.IQTestHandler) {
 	iq.PUT("/schedules/:id", h.UpdateSchedule)
 	iq.DELETE("/schedules/:id", h.DeleteSchedule)
 	iq.POST("/schedules/:id/run", h.RunScheduleNow)
+	iq.GET("/overview", h.GetOverview)
 	iq.GET("/runs", h.ListRuns)
 	iq.GET("/runs/:id", h.GetRun)
+	iq.POST("/runs/:id/rejudge", h.RejudgeRun)
 	iq.PATCH("/runs/:id/review", h.ReviewRun)
 	iq.DELETE("/runs/:id", h.DeleteRun)
 }

@@ -70,6 +70,10 @@ func (r *iqScheduleTestRepo) FinishRun(_ context.Context, run *domain.IQTestRun)
 	return nil
 }
 
+func (*iqScheduleTestRepo) ListBaselineScores(context.Context, *domain.IQTestRun) ([]float64, error) {
+	return nil, nil
+}
+
 func (r *iqScheduleTestRepo) ReviewRun(_ context.Context, id int64, review domain.IQTestReview) (*domain.IQTestRun, error) {
 	r.reviews++
 	if r.publicDenied {

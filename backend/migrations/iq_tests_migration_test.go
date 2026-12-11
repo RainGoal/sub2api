@@ -64,3 +64,40 @@ func TestIQTestDefaultLimitsMigration(t *testing.T) {
 		"update iq_test_prompts set max_tokens = greatest(max_tokens, 16384), timeout_seconds = greatest(timeout_seconds, 240) "+
 		"where slug in ('pelican_bicycle_svg', 'pelican_bicycle_html') and is_builtin = true and updated_at = created_at;", sql)
 }
+
+func TestIQTestAutoEvaluationMigration(t *testing.T) {
+	raw, err := FS.ReadFile("269_iq_test_auto_evaluation.sql")
+	require.NoError(t, err)
+	sql := strings.Join(strings.Fields(strings.ToLower(string(raw))), " ")
+	require.Equal(t, 14, strings.Count(sql, "add column if not exists"))
+	require.Equal(t, 2, strings.Count(sql, "create index if not exists"))
+	for _, fragment := range []string{
+		"alter table iq_test_prompts add column if not exists judge_enabled boolean not null default false",
+		"judge_rubric text not null default ''",
+		"pass_score double precision not null default 60 check (pass_score between 0 and 100)",
+		"excellent_score double precision not null default 85 check (excellent_score between 0 and 100)",
+		"alter table iq_test_runs add column if not exists rule_score double precision check (rule_score between 0 and 100)",
+		"rule_details jsonb not null default '[]'::jsonb check (jsonb_typeof(rule_details) = 'array')",
+		"auto_score double precision check (auto_score between 0 and 100)",
+		"auto_verdict varchar(16) check (auto_verdict in ('excellent', 'normal', 'degraded', 'abnormal'))",
+		"judge_status varchar(16) not null default 'skipped' check (judge_status in ('skipped', 'pending', 'running', 'completed', 'failed'))",
+		"judge_dimensions jsonb not null default '{}'::jsonb check (jsonb_typeof(judge_dimensions) = 'object')",
+		"judge_error text not null default ''",
+		"baseline_score double precision check (baseline_score between 0 and 100)",
+		"baseline_delta double precision",
+		"degradation_reason text not null default ''",
+		"idx_iq_test_runs_baseline on iq_test_runs (group_id, requested_model, prompt_id, finished_at desc) where target_type = 'group' and status = 'success' and auto_score is not null",
+		"idx_iq_test_runs_auto_verdict on iq_test_runs (auto_verdict, created_at desc) where auto_verdict is not null",
+		`('logic_sequence_json', '{"expected_json_fields":{"code":"042"}}'::jsonb, '')`,
+		`('instruction_exact_json', '{"expected_json_fields":{"check.sum":30}}'::jsonb, '')`,
+		`('pelican_bicycle_svg', '{"min_svg_primitives":15,"require_viewbox":true}'::jsonb, 'score four dimensions`,
+		`('pelican_bicycle_html', '{"min_svg_primitives":15,"require_viewbox":true,"require_animation":true}'::jsonb, 'score four dimensions`,
+		"where p.slug = d.slug and p.is_builtin = true and p.updated_at = p.created_at",
+		"set validation_rules = d.validation_rules || p.validation_rules, judge_rubric = coalesce(nullif(p.judge_rubric, ''), d.rubric)",
+	} {
+		require.Contains(t, sql, fragment)
+	}
+	for _, forbidden := range []string{"add column if not exists judge_score", "add column if not exists judge_summary", "add column if not exists judge_model", "judge_enabled = true", "usage_logs"} {
+		require.NotContains(t, sql, forbidden)
+	}
+}

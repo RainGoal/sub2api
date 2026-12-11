@@ -29,6 +29,8 @@ func iqTestError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, domain.ErrIQTestNotFound):
 		response.NotFound(c, err.Error())
+	case errors.Is(err, domain.ErrIQTestNotSuccessful):
+		response.BadRequest(c, err.Error())
 	case errors.Is(err, domain.ErrIQTestConflict), errors.Is(err, domain.ErrIQTestNotPublishable):
 		response.Error(c, http.StatusConflict, err.Error())
 	default:
@@ -63,15 +65,41 @@ func (h *IQTestHandler) GetSettings(c *gin.Context) {
 
 func (h *IQTestHandler) UpdateSettings(c *gin.Context) {
 	var input struct {
-		Enabled           *bool `json:"iq_test_enabled" binding:"required"`
-		PublicEnabled     *bool `json:"iq_test_public_enabled" binding:"required"`
-		PublicRequireAuth *bool `json:"iq_test_public_require_auth" binding:"required"`
+		Enabled              *bool   `json:"iq_test_enabled" binding:"required"`
+		PublicEnabled        *bool   `json:"iq_test_public_enabled" binding:"required"`
+		PublicRequireAuth    *bool   `json:"iq_test_public_require_auth" binding:"required"`
+		JudgeEnabled         *bool   `json:"iq_test_judge_enabled"`
+		JudgeAccountID       *int64  `json:"iq_test_judge_account_id"`
+		JudgeModelID         *string `json:"iq_test_judge_model_id"`
+		JudgeTimeoutSeconds  *int    `json:"iq_test_judge_timeout_seconds"`
+		JudgeReasoningEffort *string `json:"iq_test_judge_reasoning_effort"`
 	}
 	if !bindIQTestJSON(c, &input) {
 		return
 	}
-	flags := service.IQTestSettings{Enabled: *input.Enabled, PublicEnabled: *input.PublicEnabled, PublicRequireAuth: *input.PublicRequireAuth}
-	if !response.ErrorFrom(c, h.settings.UpdateIQTestSettings(c.Request.Context(), flags)) {
+	ctx := c.Request.Context()
+	flags, err := h.settings.GetIQTestSettings(ctx)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	flags.Enabled, flags.PublicEnabled, flags.PublicRequireAuth = *input.Enabled, *input.PublicEnabled, *input.PublicRequireAuth
+	if input.JudgeEnabled != nil {
+		flags.JudgeEnabled = *input.JudgeEnabled
+	}
+	if input.JudgeAccountID != nil {
+		flags.JudgeAccountID = *input.JudgeAccountID
+	}
+	if input.JudgeModelID != nil {
+		flags.JudgeModelID = *input.JudgeModelID
+	}
+	if input.JudgeTimeoutSeconds != nil {
+		flags.JudgeTimeoutSeconds = *input.JudgeTimeoutSeconds
+	}
+	if input.JudgeReasoningEffort != nil {
+		flags.JudgeReasoningEffort = *input.JudgeReasoningEffort
+	}
+	flags, err = h.tests.UpdateIQTestSettings(ctx, flags)
+	if !response.ErrorFrom(c, err) {
 		response.Success(c, flags)
 	}
 }
@@ -86,7 +114,7 @@ func (h *IQTestHandler) ListPrompts(c *gin.Context) {
 }
 
 func (h *IQTestHandler) CreatePrompt(c *gin.Context) {
-	var p domain.IQTestPrompt
+	p := domain.IQTestPrompt{PassScore: service.IQTestDefaultPassScore, ExcellentScore: service.IQTestDefaultExcellentScore}
 	if !bindIQTestJSON(c, &p) {
 		return
 	}
@@ -107,12 +135,41 @@ func (h *IQTestHandler) UpdatePrompt(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var p domain.IQTestPrompt
-	if !bindIQTestJSON(c, &p) {
+	var input struct {
+		domain.IQTestPrompt
+		JudgeEnabled   *bool    `json:"judge_enabled"`
+		JudgeRubric    *string  `json:"judge_rubric"`
+		PassScore      *float64 `json:"pass_score"`
+		ExcellentScore *float64 `json:"excellent_score"`
+	}
+	if !bindIQTestJSON(c, &input) {
 		return
 	}
+	ctx := c.Request.Context()
+	p := input.IQTestPrompt
 	p.ID = id
-	if err := h.tests.UpdatePrompt(c.Request.Context(), &p); err != nil {
+	if input.JudgeEnabled == nil || input.JudgeRubric == nil || input.PassScore == nil || input.ExcellentScore == nil {
+		current, err := h.tests.GetPrompt(ctx, id)
+		if err != nil {
+			iqTestError(c, err)
+			return
+		}
+		p.JudgeEnabled, p.JudgeRubric = current.JudgeEnabled, current.JudgeRubric
+		p.PassScore, p.ExcellentScore = current.PassScore, current.ExcellentScore
+	}
+	if input.JudgeEnabled != nil {
+		p.JudgeEnabled = *input.JudgeEnabled
+	}
+	if input.JudgeRubric != nil {
+		p.JudgeRubric = *input.JudgeRubric
+	}
+	if input.PassScore != nil {
+		p.PassScore = *input.PassScore
+	}
+	if input.ExcellentScore != nil {
+		p.ExcellentScore = *input.ExcellentScore
+	}
+	if err := h.tests.UpdatePrompt(ctx, &p); err != nil {
 		iqTestError(c, err)
 		return
 	}
@@ -240,7 +297,10 @@ func writeIQTestStream(c *gin.Context, task *service.IQTestRunTask) {
 
 func (h *IQTestHandler) ListRuns(c *gin.Context) {
 	page, size := response.ParsePagination(c)
-	filter := domain.IQTestRunFilter{Page: min(page, 1_000_000), PageSize: min(size, 100), Model: strings.TrimSpace(c.Query("model")), Status: c.Query("status"), AdminVerdict: c.Query("admin_verdict"), BatchID: strings.TrimSpace(c.Query("batch_id"))}
+	filter := domain.IQTestRunFilter{
+		Page: min(page, 1_000_000), PageSize: min(size, 100), Model: strings.TrimSpace(c.Query("model")),
+		Status: c.Query("status"), AdminVerdict: c.Query("admin_verdict"), AutoVerdict: c.Query("auto_verdict"), BatchID: strings.TrimSpace(c.Query("batch_id")),
+	}
 	for key, target := range map[string]*int64{"group_id": &filter.GroupID, "account_id": &filter.AccountID, "prompt_id": &filter.PromptID, "schedule_id": &filter.ScheduleID} {
 		if raw := c.Query(key); raw != "" {
 			id, err := strconv.ParseInt(raw, 10, 64)
@@ -268,6 +328,28 @@ func (h *IQTestHandler) GetRun(c *gin.Context) {
 		}
 		response.Success(c, run)
 	}
+}
+
+func (h *IQTestHandler) RejudgeRun(c *gin.Context) {
+	id, ok := iqTestID(c)
+	if !ok {
+		return
+	}
+	run, err := h.tests.RejudgeRun(c.Request.Context(), id)
+	if err != nil {
+		iqTestError(c, err)
+		return
+	}
+	response.Accepted(c, run)
+}
+
+func (h *IQTestHandler) GetOverview(c *gin.Context) {
+	items, err := h.tests.GetOverview(c.Request.Context())
+	if err != nil {
+		iqTestError(c, err)
+		return
+	}
+	response.Success(c, items)
 }
 
 func (h *IQTestHandler) ReviewRun(c *gin.Context) {

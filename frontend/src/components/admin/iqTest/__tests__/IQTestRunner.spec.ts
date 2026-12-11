@@ -99,7 +99,8 @@ describe('IQ test runner', () => {
     const prompt: IQPrompt = {
       id: 31, is_builtin: true, name: 'Draw a bicycle', description: '', category: 'svg', render_mode: 'svg',
       system_prompt: '', user_prompt: 'Draw a bicycle', max_tokens: 8192, reasoning_effort: 'low',
-      timeout_seconds: 120, validation_rules: {}, allow_public: false, enabled: true, sort_order: 0
+      timeout_seconds: 120, validation_rules: {}, allow_public: false, enabled: true, sort_order: 0,
+      judge_enabled: false, judge_rubric: '', pass_score: 60, excellent_score: 85
     }
     vi.mocked(iqTestsAPI.listPrompts).mockResolvedValue([prompt])
     const finalRun = { ...result, target_type: 'group', group_id: 23 } as const

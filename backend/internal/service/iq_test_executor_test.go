@@ -114,6 +114,23 @@ func TestIQExecutorDoesNotPersistForbiddenAccountState(t *testing.T) {
 	require.EqualValues(t, 8, repo.setErrorID)
 }
 
+func TestIQTestJudgeExecutorUsesIndependentSlotsAndKeepsAccountState(t *testing.T) {
+	for range cap(iqExecutionSlots) {
+		iqExecutionSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range cap(iqExecutionSlots) {
+			<-iqExecutionSlots
+		}
+	})
+	svc, repo, upstream := newIQExecutorTestService(newJSONResponse(http.StatusForbidden, "forbidden"))
+	judgeCtx := context.WithValue(t.Context(), iqJudgeRequestContextKey{}, true)
+	_, err := svc.RunIQTest(judgeCtx, 8, "claude-sonnet-4-6", "judge input", AccountTestOptions{Timeout: time.Second}, nil)
+	require.ErrorContains(t, err, "403")
+	require.Len(t, upstream.requests, 1)
+	require.Zero(t, repo.setErrorID)
+}
+
 func TestIQExecutorOpenAIResponsesPayload(t *testing.T) {
 	const reply = `data: {"type":"response.reasoning_summary_text.delta","delta":"thought"}
 

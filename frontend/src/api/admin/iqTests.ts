@@ -15,11 +15,32 @@ export type IQVerdict = typeof verdicts[number]
 export type IQStatus = typeof statuses[number]
 export type IQTargetType = 'account' | 'group'
 export type IQReasoningEffort = typeof reasoningEfforts[number]
+export type IQJudgeStatus = 'skipped' | 'pending' | 'running' | 'completed' | 'failed'
 
 export interface IQSettings {
   iq_test_enabled: boolean
   iq_test_public_enabled: boolean
   iq_test_public_require_auth: boolean
+  iq_test_judge_enabled: boolean
+  iq_test_judge_account_id: number
+  iq_test_judge_model_id: string
+  iq_test_judge_timeout_seconds: number
+  iq_test_judge_reasoning_effort: IQReasoningEffort | ''
+}
+
+export interface IQValidationRules extends Record<string, unknown> {
+  exact_text?: string
+  must_contain_all?: string[]
+  must_contain_any?: string[]
+  must_not_contain?: string[]
+  regex_match?: string
+  min_output_chars?: number
+  required_keys?: string[]
+  expected_json_fields?: Record<string, unknown>
+  require_viewbox?: boolean
+  min_svg_primitives?: number
+  require_animation?: boolean
+  min_artifact_bytes?: number
 }
 
 export interface IQPromptInput {
@@ -34,7 +55,11 @@ export interface IQPromptInput {
   temperature?: number | null
   reasoning_effort?: string | null
   timeout_seconds: number
-  validation_rules: Record<string, unknown>
+  validation_rules: IQValidationRules
+  judge_enabled: boolean
+  judge_rubric: string
+  pass_score: number
+  excellent_score: number
   allow_public: boolean
   enabled: boolean
   sort_order: number
@@ -59,6 +84,7 @@ export interface IQRun {
     reasoning_effort?: string | null
     max_tokens?: number
     timeout_seconds?: number
+    pass_score?: number
   }
   group_id?: number | null
   account_id?: number | null
@@ -77,6 +103,19 @@ export interface IQRun {
   error_message?: string
   admin_verdict?: IQVerdict | '' | null
   admin_note?: string
+  rule_score?: number | null
+  rule_details?: { rule: string; passed: boolean; detail: string }[]
+  auto_score?: number | null
+  auto_verdict?: IQVerdict | '' | null
+  judge_status?: IQJudgeStatus
+  judge_score?: number | null
+  judge_summary?: string | null
+  judge_model?: string | null
+  judge_dimensions?: Record<string, number>
+  judge_error?: string
+  baseline_score?: number | null
+  baseline_delta?: number | null
+  degradation_reason?: string
   is_public: boolean
   started_at: string
   finished_at?: string | null
@@ -107,8 +146,28 @@ export interface IQRunFilters {
   prompt_id?: number
   status?: IQStatus
   admin_verdict?: IQVerdict
+  auto_verdict?: IQVerdict
   page?: number
   page_size?: number
+}
+
+export interface IQGroupOverviewItem {
+  group_id: number
+  requested_model: string
+  prompt_id: number | null
+  prompt_name: string
+  latest_run_id: number
+  latest_score: number | null
+  effective_verdict: IQVerdict | '' | null
+  average_score: number | null
+  baseline_delta: number | null
+  scores: { score: number | null; finished_at: string }[]
+  consecutive_degraded: number
+  alert: boolean
+}
+
+export function iqJudgeIsActive(status?: IQJudgeStatus): boolean {
+  return status === 'pending' || status === 'running'
 }
 
 export interface IQScheduleInput {
@@ -283,6 +342,13 @@ export const iqTestsAPI = {
   },
   async getRun(id: number, signal?: AbortSignal) {
     return (await apiClient.get<IQRun>(path + '/runs/' + id, { signal })).data
+  },
+  async rejudgeRun(id: number) {
+    return (await apiClient.post<IQRun>(path + '/runs/' + id + '/rejudge')).data
+  },
+  async getOverview(signal?: AbortSignal) {
+    const { data } = await apiClient.get<IQGroupOverviewItem[] | null>(path + '/overview', { signal })
+    return data ?? []
   },
   async reviewRun(id: number, review: IQReview) {
     return (await apiClient.patch<IQRun>(path + '/runs/' + id + '/review', review)).data

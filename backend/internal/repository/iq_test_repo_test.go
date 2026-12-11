@@ -29,11 +29,11 @@ func TestIQTestRepositoryPromptConflicts(t *testing.T) {
 	ctx := context.Background()
 	slug := "existing"
 	mock.ExpectQuery("INSERT INTO iq_test_prompts").
-		WithArgs(slug, "Prompt", "", "custom", "text", "", "Hello", 4096, nil, "", 120, "{}", false, true, 0, nil).
+		WithArgs(slug, "Prompt", "", "custom", "text", "", "Hello", 4096, nil, "", 120, "{}", false, true, 0, nil, false, "", 60.0, 85.0).
 		WillReturnError(&pq.Error{Code: "23505"})
 	require.ErrorIs(t, repo.CreatePrompt(ctx, &domain.IQTestPrompt{
 		Slug: &slug, Name: "Prompt", Category: "custom", RenderMode: "text", UserPrompt: "Hello",
-		MaxTokens: 4096, TimeoutSeconds: 120, Enabled: true,
+		MaxTokens: 4096, TimeoutSeconds: 120, Enabled: true, PassScore: 60, ExcellentScore: 85,
 	}), domain.ErrIQTestConflict)
 
 	mock.ExpectExec(`DELETE FROM iq_test_prompts WHERE id=\$1`).
@@ -57,14 +57,19 @@ func TestIQTestRepositoryPersistsLifecycle(t *testing.T) {
 	require.NoError(t, repo.CreateRun(ctx, &run))
 	require.Equal(t, int64(7), run.ID)
 	require.Equal(t, "running", run.Status)
+	require.Equal(t, domain.IQTestJudgeSkipped, run.JudgeStatus)
 
 	run.Status = "success"
 	run.ResolvedModel = "actual"
 	run.ResponseText = "hello"
 	run.FormatValid = true
 	run.OutputChars = 5
+	run.RuleScore, run.AutoScore = new(80.0), new(80.0)
+	run.RuleDetails = []domain.IQTestRuleDetail{{Rule: "min_output_chars", Passed: true, Detail: "5"}}
+	run.AutoVerdict, run.JudgeStatus = "normal", domain.IQTestJudgePending
 	finish := mock.ExpectQuery(`UPDATE iq_test_runs SET.*WHERE id=\$1 AND status='running' AND \$4 IN`)
-	finish.WithArgs(run.ID, accountID, "actual", "success", "hello", "", "", "", true, nil, nil, 5, "", nil).
+	finish.WithArgs(run.ID, accountID, "actual", "success", "hello", "", "", "", true, nil, nil, 5, "", nil,
+		80.0, `[{"rule":"min_output_chars","passed":true,"detail":"5"}]`, 80.0, "normal", "pending", nil, nil, "").
 		WillReturnRows(sqlmock.NewRows([]string{"finished_at"}).AddRow(now))
 	require.NoError(t, repo.FinishRun(ctx, &run))
 	require.Equal(t, now, *run.FinishedAt)
@@ -77,13 +82,13 @@ func TestIQTestRepositoryPersistsLifecycle(t *testing.T) {
 func TestIQTestRepositoryFiltersAndPaginatesRuns(t *testing.T) {
 	repo, mock := newIQTestMockRepository(t)
 	filter := domain.IQTestRunFilter{GroupID: 1, AccountID: 2, PromptID: 3, Model: "m", Status: "success",
-		AdminVerdict: "normal", ScheduleID: 4, BatchID: "batch", Page: 2, PageSize: 10}
-	where := `FROM iq_test_runs WHERE TRUE AND group_id=\$1 AND account_id=\$2 AND prompt_id=\$3 AND requested_model=\$4 AND status=\$5 AND admin_verdict=\$6 AND schedule_id=\$7 AND batch_id=\$8`
+		AdminVerdict: "normal", AutoVerdict: "degraded", ScheduleID: 4, BatchID: "batch", Page: 2, PageSize: 10}
+	where := `FROM iq_test_runs WHERE TRUE AND group_id=\$1 AND account_id=\$2 AND prompt_id=\$3 AND requested_model=\$4 AND status=\$5 AND admin_verdict=\$6 AND auto_verdict=\$7 AND schedule_id=\$8 AND batch_id=\$9`
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT COUNT\(\*\) `+where).
-		WithArgs(1, 2, 3, "m", "success", "normal", 4, "batch").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
-	mock.ExpectQuery(`SELECT id,.*`+where+` ORDER BY created_at DESC,id DESC LIMIT \$9 OFFSET \$10`).
-		WithArgs(1, 2, 3, "m", "success", "normal", 4, "batch", 10, 10).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		WithArgs(1, 2, 3, "m", "success", "normal", "degraded", 4, "batch").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(4))
+	mock.ExpectQuery(`SELECT id,.*`+where+` ORDER BY created_at DESC,id DESC LIMIT \$10 OFFSET \$11`).
+		WithArgs(1, 2, 3, "m", "success", "normal", "degraded", 4, "batch", 10, 10).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectCommit()
 	runs, total, err := repo.ListRuns(context.Background(), filter)
 	require.NoError(t, err)
@@ -209,7 +214,7 @@ func TestIQTestRepositoryEnforcesPublicationAndProjectsPublicFields(t *testing.T
 	require.Len(t, runs, 1)
 	data, err := json.Marshal(runs[0])
 	require.NoError(t, err)
-	for _, field := range strings.Fields("account_id account_name error_message resolved_model thinking_text response_text admin_note prompt_snapshot") {
+	for _, field := range strings.Fields("judge_account_id account_id account_name error_message judge_error resolved_model thinking_text response_text admin_note prompt_snapshot") {
 		require.NotContains(t, string(data), `"`+field+`"`)
 	}
 	require.Contains(t, string(data), `"requested_model":"public-model"`)

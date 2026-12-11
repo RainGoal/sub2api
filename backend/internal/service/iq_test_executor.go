@@ -95,11 +95,14 @@ func (s *AccountTestService) RunIQTest(ctx context.Context, accountID int64, mod
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(ctx, iqRequestContextKey{}, true), min(opts.Timeout, iqTestMaxTimeout*time.Second))
 	defer cancel()
-	select {
-	case iqExecutionSlots <- struct{}{}:
-		defer func() { <-iqExecutionSlots }()
-	case <-ctx.Done():
-		return IQTestExecution{}, ctx.Err()
+	// Judge requests have already acquired a dedicated slot in IQTestService.
+	if judge, _ := ctx.Value(iqJudgeRequestContextKey{}).(bool); !judge {
+		select {
+		case iqExecutionSlots <- struct{}{}:
+			defer func() { <-iqExecutionSlots }()
+		case <-ctx.Done():
+			return IQTestExecution{}, ctx.Err()
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return IQTestExecution{}, err

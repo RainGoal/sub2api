@@ -24,6 +24,45 @@ type iqHandlerPhaseTwoRepo struct {
 	runFilter      domain.IQTestRunFilter
 }
 
+type iqHandlerJudgeRepo struct{ service.IQTestRepository }
+
+func (iqHandlerJudgeRepo) QueueJudge(_ context.Context, id int64) (*domain.IQTestRun, error) {
+	switch id {
+	case 1:
+		return &domain.IQTestRun{ID: id, Status: domain.IQTestStatusSuccess, JudgeStatus: domain.IQTestJudgePending}, nil
+	case 2:
+		return nil, domain.ErrIQTestConflict
+	case 3:
+		return nil, domain.ErrIQTestNotSuccessful
+	default:
+		return nil, domain.ErrIQTestNotFound
+	}
+}
+
+func (iqHandlerJudgeRepo) StartJudge(context.Context, int64) error { return domain.ErrIQTestConflict }
+
+func (iqHandlerJudgeRepo) FinishJudge(context.Context, *domain.IQTestRun) error { return nil }
+
+type iqHandlerJudgeAccounts struct{ service.AccountRepository }
+
+type iqHandlerPromptRepo struct {
+	service.IQTestRepository
+	prompt domain.IQTestPrompt
+}
+
+func (r *iqHandlerPromptRepo) GetPrompt(context.Context, int64) (*domain.IQTestPrompt, error) {
+	return &r.prompt, nil
+}
+
+func (r *iqHandlerPromptRepo) UpdatePrompt(_ context.Context, prompt *domain.IQTestPrompt) error {
+	r.prompt = *prompt
+	return nil
+}
+
+func (iqHandlerJudgeAccounts) ExistsByID(_ context.Context, id int64) (bool, error) {
+	return id == 7, nil
+}
+
 func (r *iqHandlerPhaseTwoRepo) ListSchedules(_ context.Context, filter domain.IQTestScheduleFilter) ([]domain.IQTestSchedule, error) {
 	r.scheduleFilter = filter
 	return []domain.IQTestSchedule{}, nil
@@ -34,6 +73,10 @@ func (r *iqHandlerPhaseTwoRepo) ListRuns(_ context.Context, filter domain.IQTest
 	return []domain.IQTestRun{}, 0, nil
 }
 
+func (*iqHandlerPhaseTwoRepo) ListOverviewRuns(context.Context) ([]domain.IQTestOverviewRun, error) {
+	return nil, nil
+}
+
 func TestIQTestHandlerPhaseTwoFiltersAndRetentionValidation(t *testing.T) {
 	repo := &iqHandlerPhaseTwoRepo{}
 	h := NewIQTestHandler(service.NewIQTestService(repo, nil, nil, nil, nil, nil), nil)
@@ -41,6 +84,7 @@ func TestIQTestHandlerPhaseTwoFiltersAndRetentionValidation(t *testing.T) {
 	router.GET("/schedules", h.ListSchedules)
 	router.POST("/schedules", h.CreateSchedule)
 	router.GET("/runs", h.ListRuns)
+	router.GET("/overview", h.GetOverview)
 	call := func(method, path, body string, status int) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -59,6 +103,11 @@ func TestIQTestHandlerPhaseTwoFiltersAndRetentionValidation(t *testing.T) {
 	require.Equal(t, int64(7), repo.runFilter.ScheduleID)
 	require.Equal(t, "batch-7", repo.runFilter.BatchID)
 	call(http.MethodGet, "/runs?schedule_id=invalid", "", http.StatusBadRequest)
+	call(http.MethodGet, "/runs?admin_verdict=normal&auto_verdict=degraded", "", http.StatusOK)
+	require.Equal(t, "normal", repo.runFilter.AdminVerdict)
+	require.Equal(t, "degraded", repo.runFilter.AutoVerdict)
+	call(http.MethodGet, "/runs?auto_verdict=unknown", "", http.StatusBadRequest)
+	call(http.MethodGet, "/overview", "", http.StatusOK)
 }
 
 func (s *iqHandlerSettings) GetMultiple(context.Context, []string) (map[string]string, error) {
@@ -95,6 +144,59 @@ func TestIQTestHandlerSettingsAndFailClosedRun(t *testing.T) {
 	r = call(http.MethodPut, "/settings", `{"iq_test_enabled":true,"iq_test_public_enabled":false,"iq_test_public_require_auth":false}`)
 	require.Equal(t, http.StatusOK, r.Code)
 	require.Equal(t, "false", repo.values[service.SettingKeyIQTestPublicRequireAuth])
+}
+
+func TestIQTestHandlerJudgeSettingsAndRejudgeResponses(t *testing.T) {
+	settings := service.NewSettingService(&iqHandlerSettings{}, nil)
+	svc := service.NewIQTestService(iqHandlerJudgeRepo{}, iqHandlerJudgeAccounts{}, nil, settings, nil, nil)
+	defer svc.Stop()
+	h := NewIQTestHandler(svc, settings)
+	router := gin.New()
+	router.PUT("/settings", h.UpdateSettings)
+	router.POST("/runs/:id/rejudge", h.RejudgeRun)
+	call := func(method, path, body string, status int) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	const prefix = `{"iq_test_enabled":true,"iq_test_public_enabled":false,"iq_test_public_require_auth":true`
+	call(http.MethodPost, "/runs/1/rejudge", "", http.StatusBadRequest)
+	call(http.MethodPut, "/settings", prefix+`,"iq_test_judge_enabled":true,"iq_test_judge_account_id":9,"iq_test_judge_model_id":"judge"}`, http.StatusBadRequest)
+	call(http.MethodPut, "/settings", prefix+`,"iq_test_judge_timeout_seconds":0}`, http.StatusBadRequest)
+	result := call(http.MethodPut, "/settings", prefix+`,"iq_test_judge_enabled":true,"iq_test_judge_account_id":7,"iq_test_judge_model_id":" judge "}`, http.StatusOK)
+	require.Contains(t, result, `"iq_test_judge_model_id":"judge"`)
+	require.Contains(t, result, `"iq_test_judge_timeout_seconds":60`)
+	result = call(http.MethodPut, "/settings", prefix+`}`, http.StatusOK)
+	require.Contains(t, result, `"iq_test_judge_enabled":true`)
+	require.Contains(t, call(http.MethodPost, "/runs/1/rejudge", "", http.StatusAccepted), `"judge_status":"pending"`)
+	call(http.MethodPost, "/runs/2/rejudge", "", http.StatusConflict)
+	call(http.MethodPost, "/runs/3/rejudge", "", http.StatusBadRequest)
+	call(http.MethodPost, "/runs/4/rejudge", "", http.StatusNotFound)
+}
+
+func TestIQTestHandlerPromptEditsPreserveOmittedJudgeFields(t *testing.T) {
+	repo := &iqHandlerPromptRepo{prompt: domain.IQTestPrompt{JudgeEnabled: true, JudgeRubric: "Original rubric", PassScore: 65, ExcellentScore: 90}}
+	svc := service.NewIQTestService(repo, nil, nil, nil, nil, nil)
+	defer svc.Stop()
+	router := gin.New()
+	router.PUT("/prompts/:id", NewIQTestHandler(svc, nil).UpdatePrompt)
+	const prefix = `{"name":"Updated name","user_prompt":"question","category":"custom","render_mode":"text"`
+	for _, fields := range []string{"", `,"judge_enabled":false,"pass_score":0`} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/prompts/1", strings.NewReader(prefix+fields+"}")))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, "Updated name", repo.prompt.Name)
+		require.Equal(t, "Original rubric", repo.prompt.JudgeRubric)
+		require.EqualValues(t, 90, repo.prompt.ExcellentScore)
+		if fields == "" {
+			require.True(t, repo.prompt.JudgeEnabled)
+			require.EqualValues(t, 65, repo.prompt.PassScore)
+		}
+	}
+	require.False(t, repo.prompt.JudgeEnabled)
+	require.Zero(t, repo.prompt.PassScore)
 }
 
 func TestIQTestHandlerRejectsInvalidRunOverrides(t *testing.T) {

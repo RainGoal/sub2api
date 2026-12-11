@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -18,7 +19,7 @@ func NewIQTestRepository(db *sql.DB) *IQTestRepository {
 
 const iqTestPromptColumns = `id,slug,name,description,category,render_mode,system_prompt,user_prompt,
 	max_tokens,temperature,COALESCE(reasoning_effort,''),timeout_seconds,validation_rules,is_builtin,
-	allow_public,enabled,sort_order,created_by,created_at,updated_at`
+	allow_public,enabled,sort_order,created_by,created_at,updated_at,judge_enabled,judge_rubric,pass_score,excellent_score`
 
 type iqTestScanner interface{ Scan(...any) error }
 
@@ -26,7 +27,8 @@ func scanIQTestPrompt(row iqTestScanner) (domain.IQTestPrompt, error) {
 	var p domain.IQTestPrompt
 	err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.Category, &p.RenderMode, &p.SystemPrompt,
 		&p.UserPrompt, &p.MaxTokens, &p.Temperature, &p.ReasoningEffort, &p.TimeoutSeconds, &p.ValidationRules,
-		&p.IsBuiltin, &p.AllowPublic, &p.Enabled, &p.SortOrder, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
+		&p.IsBuiltin, &p.AllowPublic, &p.Enabled, &p.SortOrder, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt,
+		&p.JudgeEnabled, &p.JudgeRubric, &p.PassScore, &p.ExcellentScore)
 	return p, iqTestRepoError(err)
 }
 
@@ -58,11 +60,12 @@ func (r *IQTestRepository) GetPrompt(ctx context.Context, id int64) (*domain.IQT
 func (r *IQTestRepository) CreatePrompt(ctx context.Context, p *domain.IQTestPrompt) error {
 	err := r.db.QueryRowContext(ctx, `INSERT INTO iq_test_prompts
 		(slug,name,description,category,render_mode,system_prompt,user_prompt,max_tokens,temperature,reasoning_effort,
-		 timeout_seconds,validation_rules,allow_public,enabled,sort_order,created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12::jsonb,$13,$14,$15,$16)
+		 timeout_seconds,validation_rules,allow_public,enabled,sort_order,created_by,judge_enabled,judge_rubric,pass_score,excellent_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20)
 		RETURNING id,is_builtin,created_at,updated_at`, p.Slug, p.Name, p.Description, p.Category, p.RenderMode,
 		p.SystemPrompt, p.UserPrompt, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.TimeoutSeconds,
-		iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder, p.CreatedBy).
+		iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder, p.CreatedBy,
+		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore).
 		Scan(&p.ID, &p.IsBuiltin, &p.CreatedAt, &p.UpdatedAt)
 	return iqTestRepoError(err)
 }
@@ -71,10 +74,12 @@ func (r *IQTestRepository) UpdatePrompt(ctx context.Context, p *domain.IQTestPro
 	err := r.db.QueryRowContext(ctx, `UPDATE iq_test_prompts SET
 		slug=$2,name=$3,description=$4,category=$5,render_mode=$6,system_prompt=$7,user_prompt=$8,max_tokens=$9,
 		temperature=$10,reasoning_effort=NULLIF($11,''),timeout_seconds=$12,validation_rules=$13::jsonb,
-		allow_public=$14,enabled=$15,sort_order=$16,updated_at=NOW()
+		allow_public=$14,enabled=$15,sort_order=$16,updated_at=NOW(),
+		judge_enabled=$17,judge_rubric=$18,pass_score=$19,excellent_score=$20
 		WHERE id=$1 RETURNING is_builtin,created_by,created_at,updated_at`, p.ID, p.Slug, p.Name, p.Description,
 		p.Category, p.RenderMode, p.SystemPrompt, p.UserPrompt, p.MaxTokens, p.Temperature, p.ReasoningEffort,
-		p.TimeoutSeconds, iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder).
+		p.TimeoutSeconds, iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder,
+		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore).
 		Scan(&p.IsBuiltin, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
 	return iqTestRepoError(err)
 }
@@ -87,16 +92,30 @@ func (r *IQTestRepository) DeletePrompt(ctx context.Context, id int64) error {
 const iqTestRunColumns = `id,batch_id,trigger_source,schedule_id,prompt_id,prompt_snapshot,target_type,group_id,
 	account_id,requested_model,resolved_model,status,response_text,thinking_text,extracted_artifact,artifact_mime,
 	format_valid,latency_ms,first_token_ms,output_chars,error_message,COALESCE(admin_verdict,''),admin_note,
-	judge_score,judge_summary,judge_model,is_public,started_at,finished_at,created_at`
+	judge_score,judge_summary,judge_model,is_public,started_at,finished_at,created_at,
+	rule_score,rule_details,auto_score,COALESCE(auto_verdict,''),judge_status,judge_dimensions,judge_error,
+	baseline_score,baseline_delta,degradation_reason`
 
 func scanIQTestRun(row iqTestScanner) (domain.IQTestRun, error) {
 	var run domain.IQTestRun
+	var ruleDetails, judgeDimensions []byte
 	err := row.Scan(&run.ID, &run.BatchID, &run.TriggerSource, &run.ScheduleID, &run.PromptID, &run.PromptSnapshot,
 		&run.TargetType, &run.GroupID, &run.AccountID, &run.RequestedModel, &run.ResolvedModel, &run.Status,
 		&run.ResponseText, &run.ThinkingText, &run.ExtractedArtifact, &run.ArtifactMIME, &run.FormatValid,
 		&run.LatencyMS, &run.FirstTokenMS, &run.OutputChars, &run.ErrorMessage, &run.AdminVerdict, &run.AdminNote,
-		&run.JudgeScore, &run.JudgeSummary, &run.JudgeModel, &run.IsPublic, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
-	return run, iqTestRepoError(err)
+		&run.JudgeScore, &run.JudgeSummary, &run.JudgeModel, &run.IsPublic, &run.StartedAt, &run.FinishedAt, &run.CreatedAt,
+		&run.RuleScore, &ruleDetails, &run.AutoScore, &run.AutoVerdict, &run.JudgeStatus, &judgeDimensions, &run.JudgeError,
+		&run.BaselineScore, &run.BaselineDelta, &run.DegradationReason)
+	if err != nil {
+		return run, iqTestRepoError(err)
+	}
+	if err := json.Unmarshal(ruleDetails, &run.RuleDetails); err != nil {
+		return run, fmt.Errorf("decode IQ benchmark rule details: %w", err)
+	}
+	if err := json.Unmarshal(judgeDimensions, &run.JudgeDimensions); err != nil {
+		return run, fmt.Errorf("decode IQ benchmark judge dimensions: %w", err)
+	}
+	return run, nil
 }
 
 func (r *IQTestRepository) CreateRun(ctx context.Context, run *domain.IQTestRun) error {
@@ -129,18 +148,29 @@ func createIQTestRun(ctx context.Context, db iqTestRunInserter, run *domain.IQTe
 		run.BatchID, run.TriggerSource, run.ScheduleID, run.PromptID, iqTestJSONObject(run.PromptSnapshot),
 		run.TargetType, run.GroupID, run.AccountID, run.RequestedModel).
 		Scan(&run.ID, &run.Status, &run.StartedAt, &run.CreatedAt)
+	if err == nil {
+		run.JudgeStatus = domain.IQTestJudgeSkipped
+		run.RuleDetails = []domain.IQTestRuleDetail{}
+		run.JudgeDimensions = map[string]float64{}
+	}
 	return iqTestRepoError(err)
 }
 
 func (r *IQTestRepository) FinishRun(ctx context.Context, run *domain.IQTestRun) error {
-	err := r.db.QueryRowContext(ctx, `UPDATE iq_test_runs SET
+	ruleDetails, err := iqTestRuleDetailsJSON(run.RuleDetails)
+	if err != nil {
+		return err
+	}
+	err = r.db.QueryRowContext(ctx, `UPDATE iq_test_runs SET
 		account_id=$2,resolved_model=$3,status=$4,response_text=$5,thinking_text=$6,extracted_artifact=$7,
 		artifact_mime=$8,format_valid=$9,latency_ms=$10,first_token_ms=$11,output_chars=$12,error_message=$13,
-		finished_at=COALESCE($14,NOW())
+		finished_at=COALESCE($14,NOW()),rule_score=$15,rule_details=$16::jsonb,auto_score=$17,auto_verdict=NULLIF($18,''),
+		judge_status=COALESCE(NULLIF($19,''),'skipped'),baseline_score=$20,baseline_delta=$21,degradation_reason=$22
 		WHERE id=$1 AND status='running' AND $4 IN ('success','failed','timeout') RETURNING finished_at`,
 		run.ID, run.AccountID, run.ResolvedModel, run.Status, run.ResponseText, run.ThinkingText,
 		run.ExtractedArtifact, run.ArtifactMIME, run.FormatValid, run.LatencyMS, run.FirstTokenMS,
-		run.OutputChars, run.ErrorMessage, run.FinishedAt).Scan(&run.FinishedAt)
+		run.OutputChars, run.ErrorMessage, run.FinishedAt, run.RuleScore, ruleDetails, run.AutoScore, run.AutoVerdict,
+		run.JudgeStatus, run.BaselineScore, run.BaselineDelta, run.DegradationReason).Scan(&run.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ErrIQTestConflict
 	}
@@ -184,6 +214,9 @@ func (r *IQTestRepository) ListRuns(ctx context.Context, f domain.IQTestRunFilte
 	}
 	if f.AdminVerdict != "" {
 		add("admin_verdict", f.AdminVerdict)
+	}
+	if f.AutoVerdict != "" {
+		add("auto_verdict", f.AutoVerdict)
 	}
 	if f.ScheduleID > 0 {
 		add("schedule_id", f.ScheduleID)
