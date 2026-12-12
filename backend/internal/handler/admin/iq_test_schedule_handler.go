@@ -11,14 +11,15 @@ import (
 )
 
 type iqTestScheduleInput struct {
-	Name            string `json:"name"`
-	GroupID         int64  `json:"group_id"`
-	PromptID        int64  `json:"prompt_id"`
-	ModelID         string `json:"model_id"`
-	CronExpression  string `json:"cron_expression"`
-	Enabled         *bool  `json:"enabled"`
-	PublishToPublic bool   `json:"publish_to_public"`
-	MaxResults      *int   `json:"max_results"`
+	Quarantine      *domain.IQQuarantinePolicy `json:"quarantine"`
+	Name            string                     `json:"name"`
+	GroupID         int64                      `json:"group_id"`
+	PromptID        int64                      `json:"prompt_id"`
+	ModelID         string                     `json:"model_id"`
+	CronExpression  string                     `json:"cron_expression"`
+	Enabled         *bool                      `json:"enabled"`
+	PublishToPublic bool                       `json:"publish_to_public"`
+	MaxResults      *int                       `json:"max_results"`
 }
 
 func bindIQTestSchedule(c *gin.Context) (*domain.IQTestSchedule, bool) {
@@ -27,7 +28,8 @@ func bindIQTestSchedule(c *gin.Context) (*domain.IQTestSchedule, bool) {
 		return nil, false
 	}
 	schedule := &domain.IQTestSchedule{
-		Name: input.Name, GroupID: input.GroupID, PromptID: input.PromptID, ModelID: input.ModelID,
+		Quarantine: input.Quarantine,
+		Name:       input.Name, GroupID: input.GroupID, PromptID: input.PromptID, ModelID: input.ModelID,
 		CronExpression: input.CronExpression, Enabled: input.Enabled == nil || *input.Enabled,
 		PublishToPublic: input.PublishToPublic, MaxResults: 30,
 	}

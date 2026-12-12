@@ -59,20 +59,22 @@ func iqTestID(c *gin.Context) (int64, bool) {
 func (h *IQTestHandler) GetSettings(c *gin.Context) {
 	flags, err := h.settings.GetIQTestSettings(c.Request.Context())
 	if !response.ErrorFrom(c, err) {
+		flags.Timezone = h.tests.IQTimezone()
 		response.Success(c, flags)
 	}
 }
 
 func (h *IQTestHandler) UpdateSettings(c *gin.Context) {
 	var input struct {
-		Enabled              *bool   `json:"iq_test_enabled" binding:"required"`
-		PublicEnabled        *bool   `json:"iq_test_public_enabled" binding:"required"`
-		PublicRequireAuth    *bool   `json:"iq_test_public_require_auth" binding:"required"`
-		JudgeEnabled         *bool   `json:"iq_test_judge_enabled"`
-		JudgeAccountID       *int64  `json:"iq_test_judge_account_id"`
-		JudgeModelID         *string `json:"iq_test_judge_model_id"`
-		JudgeTimeoutSeconds  *int    `json:"iq_test_judge_timeout_seconds"`
-		JudgeReasoningEffort *string `json:"iq_test_judge_reasoning_effort"`
+		Enabled              *bool     `json:"iq_test_enabled" binding:"required"`
+		PublicEnabled        *bool     `json:"iq_test_public_enabled" binding:"required"`
+		PublicRequireAuth    *bool     `json:"iq_test_public_require_auth" binding:"required"`
+		JudgeEnabled         *bool     `json:"iq_test_judge_enabled"`
+		JudgeAccountID       *int64    `json:"iq_test_judge_account_id"`
+		JudgeModelID         *string   `json:"iq_test_judge_model_id"`
+		JudgeTimeoutSeconds  *int      `json:"iq_test_judge_timeout_seconds"`
+		JudgeReasoningEffort *string   `json:"iq_test_judge_reasoning_effort"`
+		NotifyEmails         *[]string `json:"iq_test_notify_emails"`
 	}
 	if !bindIQTestJSON(c, &input) {
 		return
@@ -98,7 +100,11 @@ func (h *IQTestHandler) UpdateSettings(c *gin.Context) {
 	if input.JudgeReasoningEffort != nil {
 		flags.JudgeReasoningEffort = *input.JudgeReasoningEffort
 	}
+	if input.NotifyEmails != nil {
+		flags.NotifyEmails = *input.NotifyEmails
+	}
 	flags, err = h.tests.UpdateIQTestSettings(ctx, flags)
+	flags.Timezone = h.tests.IQTimezone()
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, flags)
 	}
@@ -301,7 +307,7 @@ func (h *IQTestHandler) ListRuns(c *gin.Context) {
 		Page: min(page, 1_000_000), PageSize: min(size, 100), Model: strings.TrimSpace(c.Query("model")),
 		Status: c.Query("status"), AdminVerdict: c.Query("admin_verdict"), AutoVerdict: c.Query("auto_verdict"), BatchID: strings.TrimSpace(c.Query("batch_id")),
 	}
-	for key, target := range map[string]*int64{"group_id": &filter.GroupID, "account_id": &filter.AccountID, "prompt_id": &filter.PromptID, "schedule_id": &filter.ScheduleID} {
+	for key, target := range map[string]*int64{"group_id": &filter.GroupID, "account_id": &filter.AccountID, "prompt_id": &filter.PromptID, "schedule_id": &filter.ScheduleID, "quarantine_id": &filter.QuarantineID} {
 		if raw := c.Query(key); raw != "" {
 			id, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || id <= 0 {

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { routeLocationKey, START_LOCATION_NORMALIZED } from 'vue-router'
 
 import AccountsView from '../AccountsView.vue'
+import { iqTestsAPI } from '@/api/admin/iqTests'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 
 const {
@@ -68,6 +69,7 @@ const DataTableStub = defineComponent({
     <div>
       <div v-for="row in data" :key="row.id" :data-account-name="row.name">
         <slot name="cell-groups" :row="row" />
+        <slot name="cell-status" :row="row" />
         <slot name="cell-actions" :row="row" />
       </div>
     </div>
@@ -103,6 +105,7 @@ function mountView(stubActionMenu = true, search?: string) {
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: { template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>' },
         DataTable: DataTableStub,
+        RouterLink: RouterLinkStub,
         AccountTableActions: { template: '<div><slot name="after" /></div>' },
         AccountTableFilters: true,
         AccountBulkActionsBar: true,
@@ -176,6 +179,24 @@ describe('admin AccountsView lite account list', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('links to quarantine history and releases IQ restrictions directly from the list', async () => {
+    const release = vi.spyOn(iqTestsAPI, 'overrideAccount').mockResolvedValue()
+    listAccounts.mockResolvedValueOnce({
+      items: [{ ...listRow, iq_quarantined: true, schedulable: false }], total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'AdminIQTests', query: { tab: 'quarantines', account_id: 42 }
+    })
+    const button = wrapper.findAll('button').find(node => node.text() === 'admin.iqTests.releaseOnly')!
+    await button.trigger('click')
+    await flushPromises()
+    expect(release).toHaveBeenCalledWith(42, 'release')
+    expect(wrapper.text()).not.toContain('admin.iqTests.releaseOnly')
+    wrapper.unmount()
   })
 
   it('keeps lite=1 on the initial list request', async () => {

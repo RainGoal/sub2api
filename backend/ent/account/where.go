@@ -150,6 +150,16 @@ func Schedulable(v bool) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldSchedulable, v))
 }
 
+// IqQuarantined applies equality check predicate on the "iq_quarantined" field. It's identical to IqQuarantinedEQ.
+func IqQuarantined(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldIqQuarantined, v))
+}
+
+// IqManualOverride applies equality check predicate on the "iq_manual_override" field. It's identical to IqManualOverrideEQ.
+func IqManualOverride(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldIqManualOverride, v))
+}
+
 // RateLimitedAt applies equality check predicate on the "rate_limited_at" field. It's identical to RateLimitedAtEQ.
 func RateLimitedAt(v time.Time) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldRateLimitedAt, v))
@@ -1103,6 +1113,26 @@ func SchedulableEQ(v bool) predicate.Account {
 // SchedulableNEQ applies the NEQ predicate on the "schedulable" field.
 func SchedulableNEQ(v bool) predicate.Account {
 	return predicate.Account(sql.FieldNEQ(FieldSchedulable, v))
+}
+
+// IqQuarantinedEQ applies the EQ predicate on the "iq_quarantined" field.
+func IqQuarantinedEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldIqQuarantined, v))
+}
+
+// IqQuarantinedNEQ applies the NEQ predicate on the "iq_quarantined" field.
+func IqQuarantinedNEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldNEQ(FieldIqQuarantined, v))
+}
+
+// IqManualOverrideEQ applies the EQ predicate on the "iq_manual_override" field.
+func IqManualOverrideEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldIqManualOverride, v))
+}
+
+// IqManualOverrideNEQ applies the NEQ predicate on the "iq_manual_override" field.
+func IqManualOverrideNEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldNEQ(FieldIqManualOverride, v))
 }
 
 // RateLimitedAtEQ applies the EQ predicate on the "rate_limited_at" field.

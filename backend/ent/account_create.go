@@ -279,6 +279,34 @@ func (_c *AccountCreate) SetNillableSchedulable(v *bool) *AccountCreate {
 	return _c
 }
 
+// SetIqQuarantined sets the "iq_quarantined" field.
+func (_c *AccountCreate) SetIqQuarantined(v bool) *AccountCreate {
+	_c.mutation.SetIqQuarantined(v)
+	return _c
+}
+
+// SetNillableIqQuarantined sets the "iq_quarantined" field if the given value is not nil.
+func (_c *AccountCreate) SetNillableIqQuarantined(v *bool) *AccountCreate {
+	if v != nil {
+		_c.SetIqQuarantined(*v)
+	}
+	return _c
+}
+
+// SetIqManualOverride sets the "iq_manual_override" field.
+func (_c *AccountCreate) SetIqManualOverride(v bool) *AccountCreate {
+	_c.mutation.SetIqManualOverride(v)
+	return _c
+}
+
+// SetNillableIqManualOverride sets the "iq_manual_override" field if the given value is not nil.
+func (_c *AccountCreate) SetNillableIqManualOverride(v *bool) *AccountCreate {
+	if v != nil {
+		_c.SetIqManualOverride(*v)
+	}
+	return _c
+}
+
 // SetRateLimitedAt sets the "rate_limited_at" field.
 func (_c *AccountCreate) SetRateLimitedAt(v time.Time) *AccountCreate {
 	_c.mutation.SetRateLimitedAt(v)
@@ -577,6 +605,14 @@ func (_c *AccountCreate) defaults() error {
 		v := account.DefaultSchedulable
 		_c.mutation.SetSchedulable(v)
 	}
+	if _, ok := _c.mutation.IqQuarantined(); !ok {
+		v := account.DefaultIqQuarantined
+		_c.mutation.SetIqQuarantined(v)
+	}
+	if _, ok := _c.mutation.IqManualOverride(); !ok {
+		v := account.DefaultIqManualOverride
+		_c.mutation.SetIqManualOverride(v)
+	}
 	if _, ok := _c.mutation.QuotaDimension(); !ok {
 		v := account.DefaultQuotaDimension
 		_c.mutation.SetQuotaDimension(v)
@@ -644,6 +680,12 @@ func (_c *AccountCreate) check() error {
 	}
 	if _, ok := _c.mutation.Schedulable(); !ok {
 		return &ValidationError{Name: "schedulable", err: errors.New(`ent: missing required field "Account.schedulable"`)}
+	}
+	if _, ok := _c.mutation.IqQuarantined(); !ok {
+		return &ValidationError{Name: "iq_quarantined", err: errors.New(`ent: missing required field "Account.iq_quarantined"`)}
+	}
+	if _, ok := _c.mutation.IqManualOverride(); !ok {
+		return &ValidationError{Name: "iq_manual_override", err: errors.New(`ent: missing required field "Account.iq_manual_override"`)}
 	}
 	if v, ok := _c.mutation.SessionWindowStatus(); ok {
 		if err := account.SessionWindowStatusValidator(v); err != nil {
@@ -764,6 +806,14 @@ func (_c *AccountCreate) createSpec() (*Account, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Schedulable(); ok {
 		_spec.SetField(account.FieldSchedulable, field.TypeBool, value)
 		_node.Schedulable = value
+	}
+	if value, ok := _c.mutation.IqQuarantined(); ok {
+		_spec.SetField(account.FieldIqQuarantined, field.TypeBool, value)
+		_node.IqQuarantined = value
+	}
+	if value, ok := _c.mutation.IqManualOverride(); ok {
+		_spec.SetField(account.FieldIqManualOverride, field.TypeBool, value)
+		_node.IqManualOverride = value
 	}
 	if value, ok := _c.mutation.RateLimitedAt(); ok {
 		_spec.SetField(account.FieldRateLimitedAt, field.TypeTime, value)
@@ -1444,6 +1494,12 @@ func (u *AccountUpsertOne) UpdateNewValues() *AccountUpsertOne {
 	u.create.conflict = append(u.create.conflict, sql.ResolveWith(func(s *sql.UpdateSet) {
 		if _, exists := u.create.mutation.CreatedAt(); exists {
 			s.SetIgnore(account.FieldCreatedAt)
+		}
+		if _, exists := u.create.mutation.IqQuarantined(); exists {
+			s.SetIgnore(account.FieldIqQuarantined)
+		}
+		if _, exists := u.create.mutation.IqManualOverride(); exists {
+			s.SetIgnore(account.FieldIqManualOverride)
 		}
 	}))
 	return u
@@ -2228,6 +2284,12 @@ func (u *AccountUpsertBulk) UpdateNewValues() *AccountUpsertBulk {
 		for _, b := range u.create.builders {
 			if _, exists := b.mutation.CreatedAt(); exists {
 				s.SetIgnore(account.FieldCreatedAt)
+			}
+			if _, exists := b.mutation.IqQuarantined(); exists {
+				s.SetIgnore(account.FieldIqQuarantined)
+			}
+			if _, exists := b.mutation.IqManualOverride(); exists {
+				s.SetIgnore(account.FieldIqManualOverride)
 			}
 		}
 	}))

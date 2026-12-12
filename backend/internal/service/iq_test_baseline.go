@@ -14,11 +14,13 @@ const (
 	iqDegradationDelta    = -20
 )
 
-func (s *IQTestService) applyIQBaseline(ctx context.Context, run *domain.IQTestRun, prompt *domain.IQTestPrompt) {
+func (s *IQTestService) applyIQBaseline(ctx context.Context, run *domain.IQTestRun, prompt *domain.IQTestPrompt) error {
+	var readErr error
 	if run.Status == domain.IQTestStatusSuccess && run.AutoScore != nil && run.TargetType == domain.IQTestTargetGroup &&
 		run.GroupID != nil && run.PromptID != nil && run.FinishedAt != nil {
 		scores, err := s.ListBaselineScores(ctx, run)
 		if err != nil {
+			readErr = err
 			if ctx.Err() == nil {
 				logger.LegacyPrintf("service.iq_test", "Read IQ benchmark baseline for run %d: %v", run.ID, err)
 			}
@@ -39,6 +41,7 @@ func (s *IQTestService) applyIQBaseline(ctx context.Context, run *domain.IQTestR
 		run.BaselineDelta = &delta
 	}
 	setIQAutoVerdict(run, prompt)
+	return readErr
 }
 
 func setIQAutoVerdict(run *domain.IQTestRun, prompt *domain.IQTestPrompt) {

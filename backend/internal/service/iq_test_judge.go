@@ -147,7 +147,7 @@ func (s *IQTestService) runIQJudge(run domain.IQTestRun, prompt domain.IQTestPro
 	run.JudgeModel, run.JudgeScore, run.JudgeSummary, run.JudgeDimensions = &model, &judgement.Score, &judgement.Summary, judgement.Dimensions
 	score := composeIQJudgeScore(run.RuleScore, judgement.Score, iqHasBusinessRules(&prompt), run.FormatValid)
 	run.AutoScore = &score
-	s.applyIQBaseline(ctx, &run, &prompt)
+	_ = s.applyIQBaseline(ctx, &run, &prompt)
 	if err := s.saveIQJudgeResult(&run); err != nil && !errors.Is(err, domain.ErrIQTestNotFound) && !errors.Is(err, domain.ErrIQTestConflict) {
 		s.saveIQJudgeFailure(&run, errors.New("could not save AI judge result"))
 	}
@@ -163,6 +163,9 @@ func (s *IQTestService) saveIQJudgeResult(run *domain.IQTestRun) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.baseCtx), 5*time.Second)
 	defer cancel()
 	err := s.FinishJudge(ctx, run)
+	if err == nil && run.Decision != nil {
+		s.processIQDecision(run.ID)
+	}
 	if err != nil && !errors.Is(err, domain.ErrIQTestNotFound) && !errors.Is(err, domain.ErrIQTestConflict) {
 		logger.LegacyPrintf("service.iq_test", "Save judge result for IQ benchmark %d: %s", run.ID, logredact.RedactText(err.Error()))
 	}

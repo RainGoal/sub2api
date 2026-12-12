@@ -15,7 +15,7 @@ func TestIQTestRepositoryJudgingTransitions(t *testing.T) {
 	repo, mock := newIQTestMockRepository(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	queue := `UPDATE iq_test_runs SET judge_status='pending',judge_error='' WHERE id=\$1 AND status='success' AND judge_status NOT IN \('pending','running'\)`
+	queue := `UPDATE iq_test_runs SET judge_status='pending',judge_error='',iq_rejudged=true WHERE id=\$1 AND status='success' AND judge_status NOT IN \('pending','running'\)`
 	columns := strings.Fields("id batch_id trigger_source schedule_id prompt_id prompt_snapshot target_type group_id account_id requested_model resolved_model status response_text thinking_text extracted_artifact artifact_mime format_valid latency_ms first_token_ms output_chars error_message admin_verdict admin_note judge_score judge_summary judge_model is_public started_at finished_at created_at rule_score rule_details auto_score auto_verdict judge_status judge_dimensions judge_error baseline_score baseline_delta degradation_reason")
 	mock.ExpectQuery(queue).WithArgs(4).WillReturnRows(sqlmock.NewRows(columns).AddRow(
 		4, nil, "manual_group", nil, 6, []byte(`{"name":"Challenge"}`), "group", 2, 8, "model", "model", "success", "hi", "", "", "", true,

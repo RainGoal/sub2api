@@ -41,6 +41,12 @@ func TestIQTestPhaseTwoRoutesRequireFullAdminAccess(t *testing.T) {
 		{http.MethodGet, "/batches/batch"},
 		{http.MethodGet, "/runs?schedule_id=1&batch_id=batch"},
 		{http.MethodGet, "/overview"},
+		{http.MethodGet, "/quarantines"},
+		{http.MethodPatch, "/quarantines/1"},
+		{http.MethodPost, "/quarantines/1/retest"},
+		{http.MethodPost, "/quarantines/1/resend"},
+		{http.MethodPost, "/accounts/1/override"},
+		{http.MethodPost, "/notifications/test"},
 		{http.MethodPost, "/runs/1/rejudge"},
 	}
 	for _, endpoint := range endpoints {

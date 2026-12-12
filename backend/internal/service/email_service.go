@@ -183,6 +183,12 @@ func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
 	}, nil
 }
 
+// After DATA is written, a lost final reply leaves acceptance uncertain.
+type smtpDataCloseError struct{ err error }
+
+func (e smtpDataCloseError) Error() string { return "close writer: " + e.err.Error() }
+func (e smtpDataCloseError) Unwrap() error { return e.err }
+
 // SendEmail 发送邮件（使用数据库中保存的配置）
 func (s *EmailService) SendEmail(ctx context.Context, to, subject, body string) error {
 	config, err := s.GetSMTPConfig(ctx)
@@ -226,7 +232,7 @@ func (s *EmailService) SendEmailWithConfig(config *SMTPConfig, to, subject, body
 		return fmt.Errorf("write msg: %w", err)
 	}
 	if err = w.Close(); err != nil {
-		return fmt.Errorf("close writer: %w", err)
+		return smtpDataCloseError{err}
 	}
 	// Email is sent successfully after w.Close(), ignore Quit errors
 	// Some SMTP servers return non-standard responses on QUIT

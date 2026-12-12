@@ -147,6 +147,9 @@ func (Account) Fields() []ent.Field {
 		// false 表示账户暂时不参与请求分配（如正在刷新 token）
 		field.Bool("schedulable").
 			Default(true),
+		// Only IQ quarantine transactions may change these flags.
+		field.Bool("iq_quarantined").Default(false).Immutable(),
+		field.Bool("iq_manual_override").Default(false).Immutable(),
 
 		// rate_limited_at: 触发速率限制的时间
 		// 当收到 429 错误时记录

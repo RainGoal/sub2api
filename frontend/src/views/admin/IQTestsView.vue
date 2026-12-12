@@ -5,7 +5,7 @@
         <h1 class="text-xl font-semibold">{{ t('admin.iqTests.title') }}</h1>
         <button type="button" class="btn btn-secondary" @click="openSettings">{{ t('admin.iqTests.settings') }}</button>
       </div>
-      <div class="flex gap-1 border-b border-gray-200 dark:border-dark-700" role="tablist" :aria-label="t('admin.iqTests.title')">
+      <div class="flex flex-wrap gap-1 border-b border-gray-200 dark:border-dark-700" role="tablist" :aria-label="t('admin.iqTests.title')">
         <button v-for="tab in tabs" :key="tab" type="button" role="tab" :aria-selected="selectedTab === tab"
           class="border-b-2 px-3 py-2 text-sm font-medium" :class="selectedTab === tab ? 'border-primary-600 text-primary-700 dark:text-primary-300' : 'border-transparent text-gray-500 dark:text-gray-400'" @click="selectedTab = tab">
           {{ t('admin.iqTests.' + tab) }}
@@ -17,6 +17,7 @@
           <label><span class="input-label">{{ t('admin.iqTests.groupId') }}</span><input v-model.number="draft.group_id" class="input" type="number" min="1" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.accountId') }}</span><input v-model.number="draft.account_id" class="input" type="number" min="1" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.scheduleId') }}</span><input v-model.number="draft.schedule_id" class="input" type="number" min="1" /></label>
+          <label><span class="input-label">{{ t('admin.iqTests.quarantineId') }}</span><input v-model.number="draft.quarantine_id" class="input" type="number" min="1" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.batchId') }}</span><input v-model.trim="draft.batch_id" class="input" maxlength="64" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.model') }}</span><input v-model.trim="draft.model" class="input" /></label>
           <label><span class="input-label">{{ t('admin.iqTests.prompt') }}</span>
@@ -80,7 +81,9 @@
                   <input v-model="selection" type="checkbox" :value="run.id" :disabled="selection.length >= 4 && !selection.includes(run.id)"
                     :aria-label="t('admin.iqTests.selectNamedRun', { id: run.id })" />
                 </td>
-                <td class="px-3 py-2 tabular-nums">#{{ run.id }}</td>
+                <td class="px-3 py-2 tabular-nums">#{{ run.id }}
+                  <span v-if="run.trigger_source === 'iq_recovery'" class="block text-xs">{{ t('admin.iqTests.retest') }}</span>
+                </td>
                 <td class="px-3 py-2">{{ targetLabel(run) }}</td>
                 <td class="max-w-48 break-all px-3 py-2">{{ run.requested_model }}</td>
                 <td class="max-w-44 break-words px-3 py-2">{{ run.prompt_snapshot?.name || prompts.find(prompt => prompt.id === run.prompt_id)?.name || '–' }}</td>
@@ -124,6 +127,8 @@
       <section v-else-if="selectedTab === 'schedules'" role="tabpanel" :aria-label="t('admin.iqTests.schedules')">
         <IQScheduleList :prompts="prompts" :initial-group-id="scheduleGroupId" @history="openScheduleHistory" />
       </section>
+      <IQQuarantines v-else-if="selectedTab === 'quarantines'" :account-id="quarantineAccountId"
+        :group-id="scheduleGroupId" @detail="openDetail" @history="openQuarantineHistory" />
       <section v-else role="tabpanel" :aria-label="t('admin.iqTests.bank')" class="space-y-3">
         <button type="button" class="btn btn-primary" :disabled="loadingPrompts" @click="editor = {}">{{ t('admin.iqTests.newPrompt') }}</button>
         <p v-if="promptsError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ promptsError }}</p>
@@ -158,6 +163,7 @@
         <label class="flex items-center gap-2"><input v-model="settings.iq_test_public_enabled" type="checkbox" />{{ t('admin.iqTests.publicEnabled') }}</label>
         <label class="flex items-center gap-2"><input v-model="settings.iq_test_public_require_auth" type="checkbox" />{{ t('admin.iqTests.publicRequireAuth') }}</label>
         <p class="text-sm text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.settingsHint') }}</p>
+        <IQNotificationEmails v-model="settings.iq_test_notify_emails" :smtp="settings.iq_test_smtp_ready" />
         <fieldset class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
           <legend class="px-1 text-sm font-semibold">{{ t('admin.iqTests.judgePanel') }}</legend>
           <label class="flex items-center gap-2"><input v-model="settings.iq_test_judge_enabled" type="checkbox" />{{ t('admin.iqTests.judgeEnabled') }}</label>
@@ -199,7 +205,7 @@
           <span>{{ detail.prompt_snapshot?.name }}</span>
         </div>
         <IQRunResult :run="detail" @judge-updated="updateRunEvaluation" />
-        <IQRunReview :run="detail" :prompt-allows-public="Boolean(prompts.find(prompt => prompt.id === detail?.prompt_id)?.allow_public)" @saved="updateDetail" />
+        <IQRunReview :run="detail" :prompt-allows-public="detail.trigger_source !== 'iq_recovery' && Boolean(prompts.find(prompt => prompt.id === detail?.prompt_id)?.allow_public)" @saved="updateDetail" />
       </div>
     </BaseDialog>
 
@@ -236,20 +242,26 @@ import IQPromptEditor from '@/components/admin/iqTest/IQPromptEditor.vue'
 import IQRunResult from '@/components/admin/iqTest/IQRunResult.vue'
 import IQRunReview from '@/components/admin/iqTest/IQRunReview.vue'
 import IQScheduleList from '@/components/admin/iqTest/IQScheduleList.vue'
+import IQNotificationEmails from '@/components/admin/iqTest/IQNotificationEmails.vue'
+import IQQuarantines from '@/components/admin/iqTest/IQQuarantines.vue'
 import IQVerdictBadge from '@/components/admin/iqTest/IQVerdictBadge.vue'
 
 const { t, d, n } = useI18n()
 const app = useAppStore()
 const route = useRoute()
-const tabs = ['records', 'bank', 'schedules'] as const
-const selectedTab = ref<typeof tabs[number]>(route.query.tab === 'schedules' ? 'schedules' : 'records')
+const tabs = ['records', 'bank', 'schedules', 'quarantines'] as const
+const selectedTab = ref<typeof tabs[number]>('records')
+const quarantineAccountId = computed(() => {
+  const id = Number(route.query.account_id)
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+})
 const scheduleGroupId = computed(() => {
   const groupID = Number(route.query.group_id)
   return Number.isSafeInteger(groupID) && groupID > 0 ? groupID : undefined
 })
-watch(() => [route.query.tab, route.query.group_id], ([tab]) => {
-  selectedTab.value = tab === 'schedules' ? 'schedules' : 'records'
-})
+watch(() => [route.query.tab, route.query.group_id, route.query.account_id], ([tab]) => {
+  selectedTab.value = tabs.find(value => value === tab) ?? 'records'
+}, { immediate: true })
 const draft = reactive<IQRunFilters>({})
 let filters: IQRunFilters = {}
 const page = ref(1)
@@ -298,6 +310,11 @@ let deleting = false
 const { pause: stopRefresh, resume: startRefresh } = useIntervalFn(() => {
   if (!runRequest) void loadRuns(page.value, true)
 }, 4000, { immediate: false })
+
+watch(() => route.query.run_id, value => {
+  const id = Number(value)
+  if (Number.isSafeInteger(id) && id > 0) void openDetail(id)
+}, { immediate: true })
 
 onMounted(() => {
   if (selectedTab.value === 'records') {
@@ -430,6 +447,13 @@ function resetFilters() {
 
 function clearDraft() {
   for (const key of Object.keys(draft) as (keyof IQRunFilters)[]) delete draft[key]
+}
+
+function openQuarantineHistory(id: number) {
+  clearDraft()
+  draft.quarantine_id = id
+  selectedTab.value = 'records'
+  applyFilters()
 }
 
 function openScheduleHistory(scheduleId: number) {

@@ -43,7 +43,7 @@ func TestListModelAvailabilityCandidates_GroupQueryIgnoresTransientState(t *test
 	_, whereClause, found := strings.Cut(normalized, " WHERE ")
 	require.True(t, found, "expected WHERE clause in query: %s", normalized)
 	whereClause, _, _ = strings.Cut(whereClause, " ORDER BY ")
-	for _, configuredPredicate := range []string{"group_id", "status", "schedulable", "platform"} {
+	for _, configuredPredicate := range []string{"group_id", "status", "schedulable", "iq_quarantined", "platform"} {
 		require.Contains(t, whereClause, configuredPredicate)
 	}
 	for _, transientPredicate := range []string{

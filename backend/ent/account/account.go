@@ -58,6 +58,10 @@ const (
 	FieldAutoPauseOnExpired = "auto_pause_on_expired"
 	// FieldSchedulable holds the string denoting the schedulable field in the database.
 	FieldSchedulable = "schedulable"
+	// FieldIqQuarantined holds the string denoting the iq_quarantined field in the database.
+	FieldIqQuarantined = "iq_quarantined"
+	// FieldIqManualOverride holds the string denoting the iq_manual_override field in the database.
+	FieldIqManualOverride = "iq_manual_override"
 	// FieldRateLimitedAt holds the string denoting the rate_limited_at field in the database.
 	FieldRateLimitedAt = "rate_limited_at"
 	// FieldRateLimitResetAt holds the string denoting the rate_limit_reset_at field in the database.
@@ -152,6 +156,8 @@ var Columns = []string{
 	FieldExpiresAt,
 	FieldAutoPauseOnExpired,
 	FieldSchedulable,
+	FieldIqQuarantined,
+	FieldIqManualOverride,
 	FieldRateLimitedAt,
 	FieldRateLimitResetAt,
 	FieldOverloadUntil,
@@ -218,6 +224,10 @@ var (
 	DefaultAutoPauseOnExpired bool
 	// DefaultSchedulable holds the default value on creation for the "schedulable" field.
 	DefaultSchedulable bool
+	// DefaultIqQuarantined holds the default value on creation for the "iq_quarantined" field.
+	DefaultIqQuarantined bool
+	// DefaultIqManualOverride holds the default value on creation for the "iq_manual_override" field.
+	DefaultIqManualOverride bool
 	// SessionWindowStatusValidator is a validator for the "session_window_status" field. It is called by the builders before save.
 	SessionWindowStatusValidator func(string) error
 )
@@ -349,6 +359,16 @@ func ByAutoPauseOnExpired(opts ...sql.OrderTermOption) OrderOption {
 // BySchedulable orders the results by the schedulable field.
 func BySchedulable(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldSchedulable, opts...).ToFunc()
+}
+
+// ByIqQuarantined orders the results by the iq_quarantined field.
+func ByIqQuarantined(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldIqQuarantined, opts...).ToFunc()
+}
+
+// ByIqManualOverride orders the results by the iq_manual_override field.
+func ByIqManualOverride(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldIqManualOverride, opts...).ToFunc()
 }
 
 // ByRateLimitedAt orders the results by the rate_limited_at field.

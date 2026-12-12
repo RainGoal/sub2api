@@ -474,6 +474,15 @@ function normalizeEventOption(option: EmailTemplateEventOption): EmailTemplateOp
 
 function eventMetaFor(option?: EmailTemplateOption | null) {
   if (!option) return null;
+  if (option.value === "iq_test.quarantined" || option.value === "iq_test.released") {
+    const stopped = option.value === "iq_test.quarantined";
+    return {
+      label: t(stopped ? "admin.iqTests.notifyStop" : "admin.iqTests.notifyRelease"),
+      timing: t(stopped ? "admin.iqTests.mail.stopTiming" : "admin.iqTests.mail.releaseTiming"),
+      categoryLabel: t("admin.iqTests.title"),
+      optional: option.optional === true,
+    };
+  }
   const displayMeta = (
     locale.value.toLowerCase().startsWith("zh")
       ? eventDisplayMeta

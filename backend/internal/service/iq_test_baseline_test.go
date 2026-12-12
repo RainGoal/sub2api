@@ -37,14 +37,14 @@ func TestIQTestBaselineColdStartAndSlidingMean(t *testing.T) {
 		AdminVerdict: "excellent", AdminNote: "operator review",
 	}
 	prompt := &domain.IQTestPrompt{PassScore: 60, ExcellentScore: 85}
-	svc.applyIQBaseline(t.Context(), &run, prompt)
+	require.NoError(t, svc.applyIQBaseline(t.Context(), &run, prompt))
 	require.EqualValues(t, 17, repo.queried)
 	require.Nil(t, run.BaselineScore)
 	require.Nil(t, run.BaselineDelta)
 	require.Equal(t, "normal", run.AutoVerdict)
 
 	repo.scores = []float64{94, 92, 90, 88, 86, 84, 96}
-	svc.applyIQBaseline(t.Context(), &run, prompt)
+	require.NoError(t, svc.applyIQBaseline(t.Context(), &run, prompt))
 	require.Equal(t, 90.0, *run.BaselineScore)
 	require.Equal(t, -20.0, *run.BaselineDelta)
 	require.Equal(t, "degraded", run.AutoVerdict)
@@ -53,7 +53,7 @@ func TestIQTestBaselineColdStartAndSlidingMean(t *testing.T) {
 	require.Equal(t, "operator review", run.AdminNote)
 
 	score = 86
-	svc.applyIQBaseline(t.Context(), &run, prompt)
+	require.NoError(t, svc.applyIQBaseline(t.Context(), &run, prompt))
 	require.Equal(t, "excellent", run.AutoVerdict)
 	require.Equal(t, -4.0, *run.BaselineDelta)
 	require.Empty(t, run.DegradationReason)

@@ -12,7 +12,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: { groups: { getAllIncludingInactive: vi.fn(), getModelAllowlistCandidates: vi.fn() } }
 }))
 vi.mock('@/api/admin/iqTests', () => ({
-  iqTestsAPI: { listSchedules: vi.fn(), saveSchedule: vi.fn(), deleteSchedule: vi.fn(), runSchedule: vi.fn(), getRun: vi.fn() }
+  iqTestsAPI: { listSchedules: vi.fn(), saveSchedule: vi.fn(), deleteSchedule: vi.fn(), runSchedule: vi.fn(), getRun: vi.fn(), getSettings: vi.fn(), testNotification: vi.fn() }
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn() }) }))
 
@@ -131,6 +131,29 @@ describe('IQ schedule management', () => {
       cron_expression: '0 9,21 * * *', prompt_id: 2, publish_to_public: false
     }), 19)
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('defaults to no quarantine and enables both notifications with inherited recipients', async () => {
+    vi.mocked(iqTestsAPI.getSettings).mockResolvedValue({
+      iq_test_smtp_ready: true, iq_test_notify_emails: ['test@example.org'], iq_test_timezone: 'UTC'
+    } as Awaited<ReturnType<typeof iqTestsAPI.getSettings>>)
+    const wrapper = mount(IQScheduleEditor, { props: { groups: [group], prompts, source: schedule }, global: global() })
+    await flushPromises()
+    const mode = wrapper.get<HTMLSelectElement>('[name=iq-mode]')
+    expect(mode.element.value).toBe('off')
+    await mode.setValue('observe')
+    expect(wrapper.find('[name=iq-notify]').exists()).toBe(false)
+    await mode.setValue('auto')
+    await flushPromises()
+    await wrapper.get('[name=iq-notify]').setValue(true)
+    expect(wrapper.text()).toContain('test@example.org')
+    await wrapper.get('fieldset button').trigger('click')
+    expect(iqTestsAPI.testNotification).toHaveBeenCalledWith(['test@example.org'], 'quarantined')
+    await wrapper.get('form').trigger('submit')
+    expect(iqTestsAPI.saveSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      quarantine: { mode: 'auto', min_available: 1, allow_shared: false, recovery_cron: '*/15 * * * *',
+        recovery_passes: 2, notify_quarantined: true, notify_released: true, emails: [] }
+    }), schedule.id)
   })
 
   it('uses the default retention and guards a pending create from a second submission', async () => {

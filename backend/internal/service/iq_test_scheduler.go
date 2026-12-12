@@ -117,6 +117,9 @@ func nextIQScheduleRun(spec *cron.SpecSchedule, after time.Time) *time.Time {
 }
 
 func (s *IQTestService) validateIQSchedule(ctx context.Context, plan *domain.IQTestSchedule) error {
+	if err := s.validateIQPolicy(ctx, plan.Quarantine); err != nil {
+		return err
+	}
 	plan.Name = strings.TrimSpace(plan.Name)
 	plan.ModelID = strings.TrimSpace(plan.ModelID)
 	plan.CronExpression = strings.TrimSpace(plan.CronExpression)
@@ -260,10 +263,27 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 		RequestedModel: plan.ModelID, TargetType: domain.IQTestTargetGroup, TriggerSource: domain.IQTestTriggerScheduled,
 		GroupID: &plan.GroupID, ScheduleID: &plan.ID,
 	}
+	if scheduled && plan.Quarantine != nil && plan.Quarantine.Mode != "off" {
+		flags, e := s.settings.GetIQTestSettings(ctx)
+		if e != nil {
+			return fail(e)
+		}
+		run.Decision = iqDecisionProfile(flags, prompt, model)
+		run.Decision.FirstAccountID = candidates[0].ID
+		run.Decision.DueAt, run.Decision.Revision = plan.NextRunAt, plan.Revision
+	}
 	if err := prepareIQRunRecord(run, candidates[0], prompt); err != nil {
 		return fail(err)
 	}
 	if err := s.CreateRun(ctx, run); err != nil {
+		if scheduled && run.Decision != nil && errors.Is(err, domain.ErrIQTestConflict) {
+			// A previous instance may have died after reserving this occurrence.
+			// Leave live workers alone, but advance an orphaned occurrence.
+			if time.Since(*plan.NextRunAt) >= 20*time.Minute {
+				return nil, s.finishIQSchedule(ctx, plan, started, true, nil)
+			}
+			return nil, nil
+		}
 		return fail(err)
 	}
 	accepted = true
@@ -344,6 +364,12 @@ func ProvideIQTestSchedulerService(tests *IQTestService) *IQTestSchedulerService
 		cron.WithChain(cron.SkipIfStillRunning(cron.DiscardLogger)))
 	s := &IQTestSchedulerService{tests: tests, cron: timer, cancel: cancel}
 	timer.Schedule(cron.Every(time.Minute), cron.FuncJob(func() { s.scan(ctx, time.Now()) }))
+	timer.Schedule(cron.Every(time.Minute), cron.FuncJob(func() { tests.scanIQRecoveries(ctx) }))
+	timer.Schedule(cron.Every(15*time.Second), cron.FuncJob(func() {
+		if err := tests.DrainIQNotifications(ctx); err != nil && ctx.Err() == nil {
+			logger.LegacyPrintf("service.iq_test", "IQ mail: %v", err)
+		}
+	}))
 	s.Start()
 	return s
 }

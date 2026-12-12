@@ -55,6 +55,53 @@
         {{ t('admin.iqTests.autoPublish') }}
       </label>
       <p v-if="!canPublish" class="text-sm text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.schedulePublicHint') }}</p>
+      <fieldset class="space-y-3 border-t border-gray-200 pt-3 text-sm dark:border-dark-700" :disabled="saving">
+        <label class="block">
+          <span class="input-label">{{ t('admin.iqTests.policy') }}</span>
+          <select v-model="policy.mode" class="input" name="iq-mode">
+            <option v-for="mode in ['off', 'observe', 'auto']" :key="mode" :value="mode">{{ t('admin.iqTests.policyModes.' + mode) }}</option>
+          </select>
+        </label>
+        <p v-if="source?.active_quarantines" class="text-amber-700 dark:text-amber-300">{{ t('admin.iqTests.impact', { count: source.active_quarantines }) }}</p>
+        <template v-if="policy.mode !== 'off'">
+          <p>{{ t('admin.iqTests.policyHint') }}</p>
+          <label class="flex items-center gap-2">
+            <input v-model="policy.allow_shared" type="checkbox" />
+            {{ t('admin.iqTests.allowShared') }}
+          </label>
+          <label class="block">
+            <span class="input-label">{{ t('admin.iqTests.minAvailable') }}</span>
+            <input v-model.number="policy.min_available" type="number" min="1" required class="input" />
+          </label>
+        </template>
+        <template v-if="policy.mode === 'auto'">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label>
+              <span class="input-label">{{ t('admin.iqTests.recoveryCron') }}</span>
+              <input v-model.trim="policy.recovery_cron" class="input font-mono" maxlength="128" required />
+            </label>
+            <label>
+              <span class="input-label">{{ t('admin.iqTests.passes') }}</span>
+              <input v-model.number="policy.recovery_passes" type="number" min="1" max="5" required class="input" />
+            </label>
+          </div>
+          <p class="text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.retestHint') }}</p>
+          <p v-if="settings?.iq_test_timezone">{{ t('admin.iqTests.zone', { zone: settings.iq_test_timezone }) }}</p>
+          <p v-if="settingsError" role="alert" class="text-red-700 dark:text-red-400">{{ settingsError }}</p>
+          <label class="flex items-center gap-2">
+            <input v-model="notify" type="checkbox" name="iq-notify" />
+            {{ t('admin.iqTests.notifications') }}
+          </label>
+          <template v-if="notify">
+            <div class="flex flex-wrap gap-3">
+              <label><input v-model="policy.notify_quarantined" type="checkbox" /> {{ t('admin.iqTests.notifyStop') }}</label>
+              <label><input v-model="policy.notify_released" type="checkbox" /> {{ t('admin.iqTests.notifyRelease') }}</label>
+            </div>
+            <p v-if="!policy.notify_quarantined && !policy.notify_released" role="alert">{{ t('admin.iqTests.selectEvent') }}</p>
+            <IQNotificationEmails v-if="settings" v-model="policy.emails" :inherit="settings.iq_test_notify_emails ?? []" :smtp="settings.iq_test_smtp_ready" />
+          </template>
+        </template>
+      </fieldset>
     </form>
     <template #footer>
       <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</button>
@@ -69,7 +116,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import { iqTestsAPI, type IQPrompt, type IQSchedule, type IQScheduleInput } from '@/api/admin/iqTests'
+import { iqTestsAPI, type IQPrompt, type IQSchedule, type IQScheduleInput, type IQQuarantinePolicy, type IQSettings } from '@/api/admin/iqTests'
+import IQNotificationEmails from './IQNotificationEmails.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { AdminGroup } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -78,6 +126,28 @@ const props = defineProps<{ groups: AdminGroup[]; prompts: IQPrompt[]; groupId?:
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { t } = useI18n()
 const { source } = props
+const policy = reactive<IQQuarantinePolicy>({
+  mode: 'off', allow_shared: false, min_available: 1,
+  recovery_cron: '*/15 * * * *', recovery_passes: 2,
+  notify_quarantined: false, notify_released: false, emails: [],
+  ...source?.quarantine
+})
+const notify = ref(policy.notify_quarantined || policy.notify_released)
+watch(notify, enabled => {
+  policy.notify_quarantined = enabled
+  policy.notify_released = enabled
+})
+const settings = ref<IQSettings>()
+const settingsError = ref('')
+watch(() => policy.mode, async mode => {
+  if (mode !== 'auto' || settings.value) return
+  settingsError.value = ''
+  try {
+    settings.value = await iqTestsAPI.getSettings()
+  } catch (err) {
+    settingsError.value = extractApiErrorMessage(err, t('admin.iqTests.loadError'))
+  }
+}, { immediate: true })
 const draft = reactive<IQScheduleInput>({
   name: source?.name ?? '',
   group_id: source?.group_id ?? props.groupId ?? 0,
@@ -102,6 +172,8 @@ const enabledPrompts = computed(() => props.prompts.filter(prompt => prompt.enab
 const canPublish = computed(() => enabledPrompts.value.some(prompt => prompt.id === draft.prompt_id && prompt.allow_public))
 const group = computed(() => props.groups.find(item => item.id === draft.group_id))
 const valid = computed(() => Boolean(group.value && draft.name && draft.model_id && draft.cron_expression &&
+  (policy.mode !== 'auto' || !notify.value || ((policy.notify_quarantined || policy.notify_released) &&
+    (policy.emails?.length || settings.value?.iq_test_notify_emails?.length))) &&
   enabledPrompts.value.some(prompt => prompt.id === draft.prompt_id) &&
   Number.isInteger(draft.max_results) && draft.max_results >= 1 && draft.max_results <= 200))
 
@@ -136,7 +208,12 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    await iqTestsAPI.saveSchedule({ ...draft, publish_to_public: canPublish.value && draft.publish_to_public }, source?.id)
+    const quarantine = { ...policy }
+    if (policy.mode !== 'auto') {
+      quarantine.notify_quarantined = false
+      quarantine.notify_released = false
+    }
+    await iqTestsAPI.saveSchedule({ ...draft, quarantine, publish_to_public: canPublish.value && draft.publish_to_public }, source?.id)
     emit('saved')
   } catch (err) {
     error.value = err && typeof err === 'object' && 'status' in err && err.status === 403

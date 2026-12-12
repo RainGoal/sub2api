@@ -5,11 +5,12 @@ import { iqTestsAPI, type IQGroupOverviewItem, type IQRun } from '@/api/admin/iq
 import messages from '@/i18n/locales/en/admin/iqTests'
 import IQTestsView from '../IQTestsView.vue'
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+const query = vi.hoisted(() => ({} as Record<string, string>))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
 vi.mock('@/api/admin/iqTests', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/admin/iqTests')>(),
-  iqTestsAPI: { listRuns: vi.fn(), listPrompts: vi.fn(), getOverview: vi.fn() }
+  iqTestsAPI: { listRuns: vi.fn(), listPrompts: vi.fn(), getOverview: vi.fn(), getRun: vi.fn() }
 }))
 
 const running: IQRun = {
@@ -49,8 +50,18 @@ describe('IQ test records', () => {
   })
 
   afterEach(() => {
+    delete query.run_id
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it('opens the source run linked from an IQ notification', async () => {
+    query.run_id = '42'
+    vi.mocked(iqTestsAPI.getRun).mockResolvedValue(running)
+    const wrapper = mountView()
+    await flushPromises()
+    expect(iqTestsAPI.getRun).toHaveBeenCalledWith(42)
+    wrapper.unmount()
   })
 
   it('refreshes running records without hiding the table and stops on a terminal result', async () => {

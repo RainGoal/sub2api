@@ -18,7 +18,7 @@ func iqTestRuleDetailsJSON(details []domain.IQTestRuleDetail) (string, error) {
 }
 
 func (r *IQTestRepository) QueueJudge(ctx context.Context, id int64) (*domain.IQTestRun, error) {
-	run, err := scanIQTestRun(r.db.QueryRowContext(ctx, `UPDATE iq_test_runs SET judge_status='pending',judge_error=''
+	run, err := scanIQTestRun(r.db.QueryRowContext(ctx, `UPDATE iq_test_runs SET judge_status='pending',judge_error='',iq_rejudged=true
 		WHERE id=$1 AND status='success' AND judge_status NOT IN ('pending','running')
 		RETURNING `+iqTestRunColumns, id))
 	if err == nil {

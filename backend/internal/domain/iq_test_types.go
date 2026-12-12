@@ -20,6 +20,7 @@ const (
 	IQTestTriggerManualGroup   = "manual_group"
 	IQTestTriggerManualBatch   = "manual_batch"
 	IQTestTriggerScheduled     = "scheduled"
+	IQTestTriggerRecovery      = "iq_recovery"
 	IQTestStatusRunning        = "running"
 	IQTestStatusSuccess        = "success"
 	IQTestStatusFailed         = "failed"
@@ -59,6 +60,7 @@ type IQTestPrompt struct {
 }
 
 type IQTestRun struct {
+	Decision          *IQDecisionContext `json:"-"`
 	ID                int64              `json:"id"`
 	BatchID           *string            `json:"batch_id"`
 	TriggerSource     string             `json:"trigger_source"`
@@ -102,6 +104,7 @@ type IQTestRun struct {
 }
 
 type IQTestRunFilter struct {
+	QuarantineID                                      int64
 	GroupID, AccountID, PromptID, ScheduleID          int64
 	Model, Status, AdminVerdict, AutoVerdict, BatchID string
 	Page, PageSize                                    int
@@ -148,21 +151,24 @@ type IQTestOverviewItem struct {
 }
 
 type IQTestSchedule struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	GroupID         int64      `json:"group_id"`
-	PromptID        int64      `json:"prompt_id"`
-	ModelID         string     `json:"model_id"`
-	CronExpression  string     `json:"cron_expression"`
-	Enabled         bool       `json:"enabled"`
-	PublishToPublic bool       `json:"publish_to_public"`
-	MaxResults      int        `json:"max_results"`
-	LastRunAt       *time.Time `json:"last_run_at"`
-	NextRunAt       *time.Time `json:"next_run_at"`
-	LastStatus      string     `json:"last_status"`
-	CreatedBy       *int64     `json:"created_by"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	Quarantine        *IQQuarantinePolicy `json:"quarantine,omitempty"`
+	ActiveQuarantines int                 `json:"active_quarantines"`
+	Revision          int64               `json:"-"`
+	ID                int64               `json:"id"`
+	Name              string              `json:"name"`
+	GroupID           int64               `json:"group_id"`
+	PromptID          int64               `json:"prompt_id"`
+	ModelID           string              `json:"model_id"`
+	CronExpression    string              `json:"cron_expression"`
+	Enabled           bool                `json:"enabled"`
+	PublishToPublic   bool                `json:"publish_to_public"`
+	MaxResults        int                 `json:"max_results"`
+	LastRunAt         *time.Time          `json:"last_run_at"`
+	NextRunAt         *time.Time          `json:"next_run_at"`
+	LastStatus        string              `json:"last_status"`
+	CreatedBy         *int64              `json:"created_by"`
+	CreatedAt         time.Time           `json:"created_at"`
+	UpdatedAt         time.Time           `json:"updated_at"`
 }
 
 type IQTestScheduleFilter struct {

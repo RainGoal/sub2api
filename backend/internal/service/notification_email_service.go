@@ -520,6 +520,7 @@ func (s *NotificationEmailService) sampleVariables(ctx context.Context, event, l
 		variables[key] = value
 	}
 	fillInvoiceEmailSampleVariables(event, locale, variables)
+	fillIQMailSampleVariables(event, locale, variables)
 	variables["site_name"] = s.siteName(ctx)
 	if variables["unsubscribe_url"] == "" && info.Optional {
 		variables["unsubscribe_url"] = "https://example.com/unsubscribe"
@@ -1039,6 +1040,8 @@ var notificationEmailEventOrder = []string{
 	NotificationEmailEventCyberPolicyNotice,
 	NotificationEmailEventOpsAlert,
 	NotificationEmailEventOpsScheduledReport,
+	NotificationEmailEventIQQuarantined,
+	NotificationEmailEventIQReleased,
 }
 
 var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
@@ -1171,9 +1174,13 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 			append(append([]string{}, notificationEmailOpsSummaryPlaceholders...), "report_detail_display", "report_html")...,
 		),
 	},
+	NotificationEmailEventIQQuarantined: iqMailDefinition(NotificationEmailEventIQQuarantined, "IQ quarantine", "An IQ check suspended account scheduling."),
+	NotificationEmailEventIQReleased:    iqMailDefinition(NotificationEmailEventIQReleased, "IQ quarantine released", "The last IQ restriction was removed manually or automatically."),
 }
 
 var notificationEmailOfficialTemplates = map[string]map[string]notificationEmailOfficialTemplate{
+	NotificationEmailEventIQQuarantined:           iqQuarantinedTemplates,
+	NotificationEmailEventIQReleased:              iqReleasedTemplates,
 	NotificationEmailEventInvoiceIssued:           invoiceIssuedEmailTemplates,
 	NotificationEmailEventInvoiceRevisionRequired: invoiceRevisionEmailTemplates,
 	NotificationEmailEventAuthVerifyCode: {

@@ -252,8 +252,16 @@ func init() {
 	accountDescSchedulable := accountFields[17].Descriptor()
 	// account.DefaultSchedulable holds the default value on creation for the schedulable field.
 	account.DefaultSchedulable = accountDescSchedulable.Default.(bool)
+	// accountDescIqQuarantined is the schema descriptor for iq_quarantined field.
+	accountDescIqQuarantined := accountFields[18].Descriptor()
+	// account.DefaultIqQuarantined holds the default value on creation for the iq_quarantined field.
+	account.DefaultIqQuarantined = accountDescIqQuarantined.Default.(bool)
+	// accountDescIqManualOverride is the schema descriptor for iq_manual_override field.
+	accountDescIqManualOverride := accountFields[19].Descriptor()
+	// account.DefaultIqManualOverride holds the default value on creation for the iq_manual_override field.
+	account.DefaultIqManualOverride = accountDescIqManualOverride.Default.(bool)
 	// accountDescSessionWindowStatus is the schema descriptor for session_window_status field.
-	accountDescSessionWindowStatus := accountFields[25].Descriptor()
+	accountDescSessionWindowStatus := accountFields[27].Descriptor()
 	// account.SessionWindowStatusValidator is a validator for the "session_window_status" field. It is called by the builders before save.
 	account.SessionWindowStatusValidator = accountDescSessionWindowStatus.Validators[0].(func(string) error)
 	accountgroupFields := schema.AccountGroup{}.Fields()

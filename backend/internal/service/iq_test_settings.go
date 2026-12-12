@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 const (
 	SettingKeyIQTestEnabled              = "iq_test_enabled"
+	SettingKeyIQTestNotifyEmails         = "iq_test_notify_emails"
 	SettingKeyIQTestPublicEnabled        = "iq_test_public_enabled"
 	SettingKeyIQTestPublicRequireAuth    = "iq_test_public_require_auth"
 	SettingKeyIQTestJudgeEnabled         = "iq_test_judge_enabled"
@@ -20,19 +22,23 @@ const (
 )
 
 type IQTestSettings struct {
-	Enabled              bool   `json:"iq_test_enabled"`
-	PublicEnabled        bool   `json:"iq_test_public_enabled"`
-	PublicRequireAuth    bool   `json:"iq_test_public_require_auth"`
-	JudgeEnabled         bool   `json:"iq_test_judge_enabled"`
-	JudgeAccountID       int64  `json:"iq_test_judge_account_id"`
-	JudgeModelID         string `json:"iq_test_judge_model_id"`
-	JudgeTimeoutSeconds  int    `json:"iq_test_judge_timeout_seconds"`
-	JudgeReasoningEffort string `json:"iq_test_judge_reasoning_effort"`
+	NotifyEmails         []string `json:"iq_test_notify_emails"`
+	SMTPReady            bool     `json:"iq_test_smtp_ready"`
+	Timezone             string   `json:"iq_test_timezone"`
+	Enabled              bool     `json:"iq_test_enabled"`
+	PublicEnabled        bool     `json:"iq_test_public_enabled"`
+	PublicRequireAuth    bool     `json:"iq_test_public_require_auth"`
+	JudgeEnabled         bool     `json:"iq_test_judge_enabled"`
+	JudgeAccountID       int64    `json:"iq_test_judge_account_id"`
+	JudgeModelID         string   `json:"iq_test_judge_model_id"`
+	JudgeTimeoutSeconds  int      `json:"iq_test_judge_timeout_seconds"`
+	JudgeReasoningEffort string   `json:"iq_test_judge_reasoning_effort"`
 }
 
 func (s *SettingService) GetIQTestSettings(ctx context.Context) (IQTestSettings, error) {
 	defaults := IQTestSettings{PublicRequireAuth: true, JudgeTimeoutSeconds: iqTestJudgeDefaultTimeoutSeconds}
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
+		SettingKeyIQTestNotifyEmails, SettingKeySMTPHost, SettingKeySMTPFrom,
 		SettingKeyIQTestEnabled, SettingKeyIQTestPublicEnabled, SettingKeyIQTestPublicRequireAuth,
 		SettingKeyIQTestJudgeEnabled, SettingKeyIQTestJudgeAccountID, SettingKeyIQTestJudgeModelID,
 		SettingKeyIQTestJudgeTimeoutSeconds, SettingKeyIQTestJudgeReasoningEffort,
@@ -41,6 +47,12 @@ func (s *SettingService) GetIQTestSettings(ctx context.Context) (IQTestSettings,
 		return defaults, err
 	}
 	defaults.Enabled = values[SettingKeyIQTestEnabled] == "true"
+	defaults.SMTPReady = strings.TrimSpace(values[SettingKeySMTPHost]) != "" && strings.TrimSpace(values[SettingKeySMTPFrom]) != ""
+	if raw := values[SettingKeyIQTestNotifyEmails]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &defaults.NotifyEmails); err != nil {
+			return defaults, err
+		}
+	}
 	defaults.PublicEnabled = values[SettingKeyIQTestPublicEnabled] == "true"
 	defaults.PublicRequireAuth = values[SettingKeyIQTestPublicRequireAuth] != "false"
 	defaults.JudgeEnabled = values[SettingKeyIQTestJudgeEnabled] == "true"
@@ -80,7 +92,17 @@ func (s *SettingService) updateIQTestSettings(ctx context.Context, flags IQTestS
 			return IQTestSettings{}, err
 		}
 	}
-	err := s.settingRepo.SetMultiple(ctx, map[string]string{
+	emails, err := NormalizeIQEmails(flags.NotifyEmails)
+	if err != nil {
+		return flags, err
+	}
+	flags.NotifyEmails = emails
+	raw, err := json.Marshal(emails)
+	if err != nil {
+		return flags, err
+	}
+	err = s.settingRepo.SetMultiple(ctx, map[string]string{
+		SettingKeyIQTestNotifyEmails:         string(raw),
 		SettingKeyIQTestEnabled:              strconv.FormatBool(flags.Enabled),
 		SettingKeyIQTestPublicEnabled:        strconv.FormatBool(flags.PublicEnabled),
 		SettingKeyIQTestPublicRequireAuth:    strconv.FormatBool(flags.PublicRequireAuth),

@@ -2417,6 +2417,8 @@ type AccountMutation struct {
 	expires_at                  *time.Time
 	auto_pause_on_expired       *bool
 	schedulable                 *bool
+	iq_quarantined              *bool
+	iq_manual_override          *bool
 	rate_limited_at             *time.Time
 	rate_limit_reset_at         *time.Time
 	overload_until              *time.Time
@@ -3505,6 +3507,78 @@ func (m *AccountMutation) ResetSchedulable() {
 	m.schedulable = nil
 }
 
+// SetIqQuarantined sets the "iq_quarantined" field.
+func (m *AccountMutation) SetIqQuarantined(b bool) {
+	m.iq_quarantined = &b
+}
+
+// IqQuarantined returns the value of the "iq_quarantined" field in the mutation.
+func (m *AccountMutation) IqQuarantined() (r bool, exists bool) {
+	v := m.iq_quarantined
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIqQuarantined returns the old "iq_quarantined" field's value of the Account entity.
+// If the Account object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AccountMutation) OldIqQuarantined(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIqQuarantined is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIqQuarantined requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIqQuarantined: %w", err)
+	}
+	return oldValue.IqQuarantined, nil
+}
+
+// ResetIqQuarantined resets all changes to the "iq_quarantined" field.
+func (m *AccountMutation) ResetIqQuarantined() {
+	m.iq_quarantined = nil
+}
+
+// SetIqManualOverride sets the "iq_manual_override" field.
+func (m *AccountMutation) SetIqManualOverride(b bool) {
+	m.iq_manual_override = &b
+}
+
+// IqManualOverride returns the value of the "iq_manual_override" field in the mutation.
+func (m *AccountMutation) IqManualOverride() (r bool, exists bool) {
+	v := m.iq_manual_override
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIqManualOverride returns the old "iq_manual_override" field's value of the Account entity.
+// If the Account object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AccountMutation) OldIqManualOverride(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIqManualOverride is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIqManualOverride requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIqManualOverride: %w", err)
+	}
+	return oldValue.IqManualOverride, nil
+}
+
+// ResetIqManualOverride resets all changes to the "iq_manual_override" field.
+func (m *AccountMutation) ResetIqManualOverride() {
+	m.iq_manual_override = nil
+}
+
 // SetRateLimitedAt sets the "rate_limited_at" field.
 func (m *AccountMutation) SetRateLimitedAt(t time.Time) {
 	m.rate_limited_at = &t
@@ -4245,7 +4319,7 @@ func (m *AccountMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AccountMutation) Fields() []string {
-	fields := make([]string, 0, 31)
+	fields := make([]string, 0, 33)
 	if m.created_at != nil {
 		fields = append(fields, account.FieldCreatedAt)
 	}
@@ -4308,6 +4382,12 @@ func (m *AccountMutation) Fields() []string {
 	}
 	if m.schedulable != nil {
 		fields = append(fields, account.FieldSchedulable)
+	}
+	if m.iq_quarantined != nil {
+		fields = append(fields, account.FieldIqQuarantined)
+	}
+	if m.iq_manual_override != nil {
+		fields = append(fields, account.FieldIqManualOverride)
 	}
 	if m.rate_limited_at != nil {
 		fields = append(fields, account.FieldRateLimitedAt)
@@ -4389,6 +4469,10 @@ func (m *AccountMutation) Field(name string) (ent.Value, bool) {
 		return m.AutoPauseOnExpired()
 	case account.FieldSchedulable:
 		return m.Schedulable()
+	case account.FieldIqQuarantined:
+		return m.IqQuarantined()
+	case account.FieldIqManualOverride:
+		return m.IqManualOverride()
 	case account.FieldRateLimitedAt:
 		return m.RateLimitedAt()
 	case account.FieldRateLimitResetAt:
@@ -4460,6 +4544,10 @@ func (m *AccountMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldAutoPauseOnExpired(ctx)
 	case account.FieldSchedulable:
 		return m.OldSchedulable(ctx)
+	case account.FieldIqQuarantined:
+		return m.OldIqQuarantined(ctx)
+	case account.FieldIqManualOverride:
+		return m.OldIqManualOverride(ctx)
 	case account.FieldRateLimitedAt:
 		return m.OldRateLimitedAt(ctx)
 	case account.FieldRateLimitResetAt:
@@ -4635,6 +4723,20 @@ func (m *AccountMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSchedulable(v)
+		return nil
+	case account.FieldIqQuarantined:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIqQuarantined(v)
+		return nil
+	case account.FieldIqManualOverride:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIqManualOverride(v)
 		return nil
 	case account.FieldRateLimitedAt:
 		v, ok := value.(time.Time)
@@ -4985,6 +5087,12 @@ func (m *AccountMutation) ResetField(name string) error {
 		return nil
 	case account.FieldSchedulable:
 		m.ResetSchedulable()
+		return nil
+	case account.FieldIqQuarantined:
+		m.ResetIqQuarantined()
+		return nil
+	case account.FieldIqManualOverride:
+		m.ResetIqManualOverride()
 		return nil
 	case account.FieldRateLimitedAt:
 		m.ResetRateLimitedAt()

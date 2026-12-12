@@ -18,6 +18,9 @@ export type IQReasoningEffort = typeof reasoningEfforts[number]
 export type IQJudgeStatus = 'skipped' | 'pending' | 'running' | 'completed' | 'failed'
 
 export interface IQSettings {
+  iq_test_notify_emails?: string[]
+  iq_test_smtp_ready?: boolean
+  iq_test_timezone?: string
   iq_test_enabled: boolean
   iq_test_public_enabled: boolean
   iq_test_public_require_auth: boolean
@@ -74,7 +77,7 @@ export interface IQRun {
   id: number
   batch_id?: string | null
   schedule_id?: number | null
-  trigger_source?: 'manual_account' | 'manual_group' | 'manual_batch' | 'scheduled'
+  trigger_source?: 'manual_account' | 'manual_group' | 'manual_batch' | 'scheduled' | 'iq_recovery'
   target_type: IQTargetType
   prompt_id?: number | null
   prompt_snapshot?: {
@@ -138,6 +141,7 @@ export interface IQRunRequest {
 }
 
 export interface IQRunFilters {
+  quarantine_id?: number
   group_id?: number
   schedule_id?: number
   batch_id?: string
@@ -170,7 +174,59 @@ export function iqJudgeIsActive(status?: IQJudgeStatus): boolean {
   return status === 'pending' || status === 'running'
 }
 
+export interface IQQuarantinePolicy {
+  mode: 'off' | 'observe' | 'auto'
+  allow_shared: boolean
+  min_available: number
+  recovery_cron: string
+  recovery_passes: number
+  notify_quarantined: boolean
+  notify_released: boolean
+  emails: string[]
+}
+
+export interface IQQuarantine {
+  id: number
+  account_id: number
+  account_name: string
+  group_id: number
+  group_name: string
+  affected_group_ids: number[]
+  model_id: string
+  prompt_id: number
+  prompt_name: string
+  schedule_id: number
+  schedule_name: string
+  source_run_id: number
+  score: number
+  baseline_score: number | null
+  spare_count?: number
+  status: 'active' | 'paused' | 'manual' | 'released' | 'observed'
+  reason: string
+  consecutive_passes: number
+  recovery_passes: number
+  recovery_cron: string
+  next_run_at: string | null
+  last_run_id: number | null
+  last_score: number | null
+  created_at: string
+  released_at: string | null
+  manual_override: boolean
+  mail_status: 'pending' | 'sent' | 'retry' | 'failed' | 'unknown' | ''
+  schedulable: boolean
+  effective_schedulable: boolean
+}
+
+export interface IQQuarantineFilters {
+  account_id?: number
+  group_id?: number
+  status?: IQQuarantine['status']
+  page: number
+  page_size: number
+}
+
 export interface IQScheduleInput {
+  quarantine?: IQQuarantinePolicy
   name: string
   group_id: number
   prompt_id: number
@@ -182,6 +238,7 @@ export interface IQScheduleInput {
 }
 
 export interface IQSchedule extends IQScheduleInput {
+  active_quarantines?: number
   id: number
   last_status?: IQStatus | '' | null
   last_run_at?: string | null
@@ -292,6 +349,25 @@ async function streamRun(
 }
 
 export const iqTestsAPI = {
+  async listQuarantines(params: IQQuarantineFilters) {
+    const { data } = await apiClient.get<{ items: IQQuarantine[] | null; total: number }>(path + '/quarantines', { params })
+    return { ...data, items: data.items ?? [] }
+  },
+  async retest(id: number) {
+    return (await apiClient.post<IQRun>(path + '/quarantines/' + id + '/retest')).data
+  },
+  async changeRetesting(id: number, action: 'pause' | 'resume') {
+    await apiClient.patch(path + '/quarantines/' + id, { action })
+  },
+  async overrideAccount(id: number, action: 'release' | 'hold' | 'auto') {
+    await apiClient.post(path + '/accounts/' + id + '/override', { action })
+  },
+  async resendNotification(id: number) {
+    await apiClient.post(path + '/quarantines/' + id + '/resend')
+  },
+  async testNotification(emails: string[], event: 'quarantined' | 'released') {
+    await apiClient.post(path + '/notifications/test', { emails, event })
+  },
   async getSettings() {
     return (await apiClient.get<IQSettings>(path + '/settings')).data
   },

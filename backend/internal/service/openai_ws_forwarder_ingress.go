@@ -1012,6 +1012,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		turnStart := time.Now()
 		clientModels.beginTurn(publicModel)
 		wroteDownstream := false
+		if err := checkIQDispatch(ctx, s.accountRepo, account.ID); err != nil {
+			return nil, err
+		}
 		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(payload), s.openAIWSWriteTimeout()); err != nil {
 			return nil, wrapOpenAIWSIngressTurnError(
 				"write_upstream",

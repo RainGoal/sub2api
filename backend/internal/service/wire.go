@@ -987,7 +987,7 @@ var ProviderSet = wire.NewSet(
 	ProvideSystemOperationLockService,
 	ProvideIdempotencyCleanupService,
 	ProvideScheduledTestService,
-	NewIQTestService,
+	ProvideIQTestService,
 	ProvideIQTestSchedulerService,
 	ProvideScheduledTestRunnerService,
 	NewGroupCapacityService,

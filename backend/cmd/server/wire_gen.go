@@ -281,7 +281,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	scheduledTestService := service.ProvideScheduledTestService(scheduledTestPlanRepository, scheduledTestResultRepository)
 	scheduledTestHandler := admin.NewScheduledTestHandler(scheduledTestService)
 	iqTestRepository := repository.NewIQTestRepository(db)
-	iqTestService := service.NewIQTestService(iqTestRepository, accountRepository, gatewayService, settingService, accountTestService, configConfig)
+	iqTestService := service.ProvideIQTestService(iqTestRepository, accountRepository, gatewayService, settingService, accountTestService, configConfig, notificationEmailService)
 	iqTestHandler := admin.NewIQTestHandler(iqTestService, settingService)
 	channelHandler := admin.NewChannelHandler(channelService, billingService, pricingService)
 	channelMonitorHandler := admin.NewChannelMonitorHandler(channelMonitorService)

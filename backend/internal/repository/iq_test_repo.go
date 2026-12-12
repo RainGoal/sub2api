@@ -141,12 +141,22 @@ type iqTestRunInserter interface {
 }
 
 func createIQTestRun(ctx context.Context, db iqTestRunInserter, run *domain.IQTestRun) error {
-	err := db.QueryRowContext(ctx, `INSERT INTO iq_test_runs
-		(batch_id,trigger_source,schedule_id,prompt_id,prompt_snapshot,target_type,group_id,account_id,requested_model)
-		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
-		RETURNING id,status,started_at,created_at`,
+	cols, values := "", ""
+	args := []any{
 		run.BatchID, run.TriggerSource, run.ScheduleID, run.PromptID, iqTestJSONObject(run.PromptSnapshot),
-		run.TargetType, run.GroupID, run.AccountID, run.RequestedModel).
+		run.TargetType, run.GroupID, run.AccountID, run.RequestedModel}
+	if d := run.Decision; d != nil {
+		raw, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		cols, values = ",iq_context,iq_due_at,quarantine_id", ",$10::jsonb,$11,NULLIF($12::bigint,0)"
+		args = append(args, string(raw), d.DueAt, d.QuarantineID)
+	}
+	err := db.QueryRowContext(ctx, `INSERT INTO iq_test_runs
+		(batch_id,trigger_source,schedule_id,prompt_id,prompt_snapshot,target_type,group_id,account_id,requested_model`+cols+`)
+		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9`+values+`)
+		RETURNING id,status,started_at,created_at`, args...).
 		Scan(&run.ID, &run.Status, &run.StartedAt, &run.CreatedAt)
 	if err == nil {
 		run.JudgeStatus = domain.IQTestJudgeSkipped
@@ -220,6 +230,9 @@ func (r *IQTestRepository) ListRuns(ctx context.Context, f domain.IQTestRunFilte
 	}
 	if f.ScheduleID > 0 {
 		add("schedule_id", f.ScheduleID)
+	}
+	if f.QuarantineID > 0 {
+		add("quarantine_id", f.QuarantineID)
 	}
 	if f.BatchID != "" {
 		add("batch_id", f.BatchID)

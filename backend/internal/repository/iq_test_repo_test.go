@@ -104,14 +104,14 @@ func TestIQTestRepositoryScheduleLifecycle(t *testing.T) {
 	s := domain.IQTestSchedule{Name: "daily", GroupID: 2, PromptID: 3, ModelID: "model",
 		CronExpression: cron, Enabled: true, MaxResults: 30, NextRunAt: &now}
 	mock.ExpectQuery("INSERT INTO iq_test_schedules").
-		WithArgs("daily", 2, 3, "model", cron, true, false, 30, now, nil).
+		WithArgs("daily", 2, 3, "model", cron, true, false, 30, now, nil, "null").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(4, now, now))
 	require.NoError(t, repo.CreateSchedule(ctx, &s))
 	require.Equal(t, int64(4), s.ID)
 
 	scheduleRow := func() *sqlmock.Rows {
-		return sqlmock.NewRows(strings.Fields("id name group_id prompt_id model_id cron_expression enabled publish_to_public max_results last_run_at next_run_at last_status created_by created_at updated_at")).
-			AddRow(4, "daily", 2, 3, "model", cron, true, false, 30, nil, now, "", nil, now, now)
+		return sqlmock.NewRows(strings.Fields("id name group_id prompt_id model_id cron_expression enabled publish_to_public max_results last_run_at next_run_at last_status created_by created_at updated_at quarantine_policy policy_revision active_quarantines")).
+			AddRow(4, "daily", 2, 3, "model", cron, true, false, 30, nil, now, "", nil, now, now, nil, 0, 0)
 	}
 	mock.ExpectQuery(`FROM iq_test_schedules WHERE id=\$1`).WithArgs(4).WillReturnRows(scheduleRow())
 	got, err := repo.GetSchedule(ctx, 4)
@@ -131,7 +131,7 @@ func TestIQTestRepositoryScheduleLifecycle(t *testing.T) {
 
 	s.Enabled, s.NextRunAt = false, nil
 	mock.ExpectQuery(`UPDATE iq_test_schedules SET name=\$2,.*WHERE id=\$1 RETURNING last_run_at`).
-		WithArgs(4, "daily", 2, 3, "model", cron, false, false, 30, nil).
+		WithArgs(4, "daily", 2, 3, "model", cron, false, false, 30, nil, "null").
 		WillReturnRows(sqlmock.NewRows([]string{"last_run_at", "last_status", "created_by", "created_at", "updated_at"}).AddRow(now, "success", nil, now, now))
 	require.NoError(t, repo.UpdateSchedule(ctx, &s))
 	require.Equal(t, "success", s.LastStatus)

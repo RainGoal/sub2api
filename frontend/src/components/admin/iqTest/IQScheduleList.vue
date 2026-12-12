@@ -32,7 +32,11 @@
         </thead>
         <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
           <tr v-for="schedule in schedules" :key="schedule.id">
-            <th scope="row" class="max-w-40 break-words px-3 py-2 font-medium">{{ schedule.name }}</th>
+            <th scope="row" class="max-w-48 break-words px-3 py-2 font-medium">
+              {{ schedule.name }}
+              <span class="block text-xs text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.policyModes.' + (schedule.quarantine?.mode || 'off')) }}</span>
+              <span v-if="schedule.active_quarantines" class="block text-xs text-amber-700 dark:text-amber-300">{{ t('admin.iqTests.impact', { count: schedule.active_quarantines }) }}</span>
+            </th>
             <td class="max-w-40 break-words px-3 py-2">{{ groupLabel(schedule.group_id) }}</td>
             <td class="max-w-40 break-all px-3 py-2">{{ schedule.model_id }}</td>
             <td class="max-w-40 break-words px-3 py-2">{{ prompts.find(prompt => prompt.id === schedule.prompt_id)?.name ?? '#' + schedule.prompt_id }}</td>
@@ -71,7 +75,7 @@
     <IQScheduleEditor v-if="editor" :source="editor.source" :groups="groups" :prompts="prompts"
       :group-id="missingGroup ? undefined : groupId" @close="editor = undefined" @saved="saved" />
     <ConfirmDialog :show="pendingDelete !== undefined" :title="t('common.delete')"
-      :message="t('admin.iqTests.confirmDeleteSchedule')" danger @cancel="pendingDelete = undefined" @confirm="remove" />
+      :message="deleteMessage" danger @cancel="pendingDelete = undefined" @confirm="remove" />
   </div>
 </template>
 
@@ -102,6 +106,10 @@ const actionError = ref('')
 const error = computed(() => actionError.value || groupsError.value)
 const editor = ref<{ source?: IQSchedule }>()
 const pendingDelete = ref<number>()
+const deleteMessage = computed(() => {
+  const count = schedules.value.find(item => item.id === pendingDelete.value)?.active_quarantines
+  return t('admin.iqTests.confirmDeleteSchedule') + (count ? ' ' + t('admin.iqTests.impact', { count }) : '')
+})
 const busy = ref<number>()
 const running = ref<number>()
 const started = ref<IQRun & { schedule_id: number }>()
@@ -194,7 +202,7 @@ async function toggle(schedule: IQSchedule, event: Event) {
   busy.value = schedule.id
   actionError.value = ''
   const { name, group_id, prompt_id, model_id, cron_expression, publish_to_public, max_results } = schedule
-  const update: IQScheduleInput = { name, group_id, prompt_id, model_id, cron_expression, publish_to_public, max_results, enabled }
+  const update: IQScheduleInput = { name, group_id, prompt_id, model_id, cron_expression, publish_to_public, max_results, enabled, quarantine: schedule.quarantine }
   try {
     await iqTestsAPI.saveSchedule(update, schedule.id)
     await load()

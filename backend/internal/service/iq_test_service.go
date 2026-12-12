@@ -53,18 +53,19 @@ type iqTestExecutor interface {
 
 type IQTestService struct {
 	IQTestRepository
-	accounts         AccountRepository
-	gateway          *GatewayService
-	settings         *SettingService
-	executor         iqTestExecutor
-	slots            chan struct{}
-	judgeSlots       chan struct{}
-	baseCtx          context.Context
-	cancel           context.CancelFunc
-	lifecycleMu      sync.Mutex
-	tasks            sync.WaitGroup
-	scheduleLocation *time.Location
-	runningSchedules sync.Map
+	notificationEmailService *NotificationEmailService
+	accounts                 AccountRepository
+	gateway                  *GatewayService
+	settings                 *SettingService
+	executor                 iqTestExecutor
+	slots                    chan struct{}
+	judgeSlots               chan struct{}
+	baseCtx                  context.Context
+	cancel                   context.CancelFunc
+	lifecycleMu              sync.Mutex
+	tasks                    sync.WaitGroup
+	scheduleLocation         *time.Location
+	runningSchedules         sync.Map
 }
 
 func NewIQTestService(repo IQTestRepository, accounts AccountRepository, gateway *GatewayService, settings *SettingService, executor *AccountTestService, cfg *config.Config) *IQTestService {
@@ -74,6 +75,12 @@ func NewIQTestService(repo IQTestRepository, accounts AccountRepository, gateway
 		slots: make(chan struct{}, 4), judgeSlots: make(chan struct{}, 2),
 		baseCtx: ctx, cancel: cancel, scheduleLocation: iqScheduleLocation(cfg),
 	}
+}
+
+func ProvideIQTestService(repo IQTestRepository, accounts AccountRepository, gateway *GatewayService, settings *SettingService, executor *AccountTestService, cfg *config.Config, notifications *NotificationEmailService) *IQTestService {
+	s := NewIQTestService(repo, accounts, gateway, settings, executor, cfg)
+	s.notificationEmailService = notifications
+	return s
 }
 
 func iqTestBadRequest(message string) error {
@@ -333,11 +340,14 @@ func (s *IQTestService) executeAndSaveIQRun(ctx context.Context, run *domain.IQT
 	s.executeRun(ctx, run, candidates, model, prompt, emit)
 	evaluateIQRunRules(run, prompt)
 	baselineCtx, cancelBaseline := context.WithTimeout(ctx, 2*time.Second)
-	s.applyIQBaseline(baselineCtx, run, prompt)
+	_ = s.applyIQBaseline(baselineCtx, run, prompt)
 	cancelBaseline()
 	settingsCtx, cancelSettings := context.WithTimeout(ctx, 2*time.Second)
 	judgeSettings, shouldJudge := s.autoJudgeSettings(settingsCtx, run, prompt)
 	cancelSettings()
+	if run.Decision != nil && shouldJudge && !iqJudgeMatches(run.Decision, judgeSettings) {
+		shouldJudge = false
+	}
 	if shouldJudge {
 		run.JudgeStatus = domain.IQTestJudgePending
 	}
@@ -349,6 +359,8 @@ func (s *IQTestService) executeAndSaveIQRun(ctx context.Context, run *domain.IQT
 	}
 	if shouldJudge {
 		s.startIQJudge(run, prompt, judgeSettings)
+	} else if run.Decision != nil {
+		s.processIQDecision(run.ID)
 	}
 	return run, nil
 }

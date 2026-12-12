@@ -75,7 +75,7 @@ func captureMonitorProbePool(ctx context.Context, trace *ProbeTraceCollector, re
 			pool.SchedulableAccounts++
 		}
 		supported := supportsModel(account)
-		if supported && account.IsActive() && account.Schedulable {
+		if supported && account.IsActive() && account.Schedulable && !account.IQQuarantined {
 			pool.ModelSupportedAccounts++
 		}
 		reason := monitorProbePoolAccountReason(ctx, account, model, supported)
@@ -95,7 +95,7 @@ func captureMonitorProbePool(ctx context.Context, trace *ProbeTraceCollector, re
 
 func monitorProbePoolAccountReason(ctx context.Context, account *Account, model string, modelSupported bool) string {
 	switch {
-	case !account.IsActive() || !account.Schedulable:
+	case !account.IsActive() || !account.Schedulable || account.IQQuarantined:
 		return "disabled"
 	case !account.IsSchedulableForModelWithContext(ctx, model):
 		return "cooldown"
