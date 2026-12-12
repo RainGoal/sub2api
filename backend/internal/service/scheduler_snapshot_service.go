@@ -226,7 +226,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		if err != nil {
 			logger.LegacyPrintf("service.scheduler_snapshot", "[Scheduler] cache read failed: bucket=%s err=%v", bucket.String(), err)
 		} else if hit {
-			return derefAccounts(cached), useMixed, nil
+			return derefAccounts(cached, derefGroupID(groupID)), useMixed, nil
 		}
 		token, err := s.cache.CaptureBucketWriteToken(ctx, bucket)
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -269,7 +269,7 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 		}
 	}
 
-	return accounts, useMixed, nil
+	return filterIQGroupAccounts(accounts, groupID), useMixed, nil
 }
 
 func (s *SchedulerSnapshotService) GetAccount(ctx context.Context, accountID int64) (*Account, error) {
@@ -1654,13 +1654,30 @@ func dedupeBuckets(in []SchedulerBucket) []SchedulerBucket {
 	return out
 }
 
-func derefAccounts(accounts []*Account) []Account {
+func filterIQGroupAccounts(accounts []Account, groupID *int64) []Account {
+	id := derefGroupID(groupID)
+	for idx := range accounts {
+		if accounts[idx].IsIQQuarantinedForGroup(id) {
+			filtered := make([]Account, 0, len(accounts)-1)
+			filtered = append(filtered, accounts[:idx]...)
+			for j := idx + 1; j < len(accounts); j++ {
+				if !accounts[j].IsIQQuarantinedForGroup(id) {
+					filtered = append(filtered, accounts[j])
+				}
+			}
+			return filtered
+		}
+	}
+	return accounts
+}
+
+func derefAccounts(accounts []*Account, groupID int64) []Account {
 	if len(accounts) == 0 {
 		return []Account{}
 	}
 	out := make([]Account, 0, len(accounts))
 	for _, account := range accounts {
-		if account == nil || account.IQQuarantined {
+		if account == nil || account.IsIQQuarantinedForGroup(groupID) {
 			continue
 		}
 		out = append(out, *account)

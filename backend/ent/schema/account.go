@@ -150,6 +150,9 @@ func (Account) Fields() []ent.Field {
 		// Only IQ quarantine transactions may change these flags.
 		field.Bool("iq_quarantined").Default(false).Immutable(),
 		field.Bool("iq_manual_override").Default(false).Immutable(),
+		field.JSON("iq_quarantined_group_ids", []int64{}).
+			Default(func() []int64 { return []int64{} }).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).Immutable(),
 
 		// rate_limited_at: 触发速率限制的时间
 		// 当收到 429 错误时记录

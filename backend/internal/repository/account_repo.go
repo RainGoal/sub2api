@@ -1061,6 +1061,12 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 	return r.ListWithFilters(ctx, params, "", "", "", "", 0, "")
 }
 
+func iqGroupQuarantined(groupID int64) dbpredicate.Account {
+	return func(s *entsql.Selector) {
+		s.Where(sqljson.ValueContains(s.C(dbaccount.FieldIqQuarantinedGroupIds), groupID))
+	}
+}
+
 func (r *accountRepository) accountListFilteredQuery(platform, accountType, status, search string, groupID int64, privacyMode string) *dbent.AccountQuery {
 	q := r.client.Account.Query()
 
@@ -1073,6 +1079,9 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 	if status != "" {
 		switch status {
 		case service.StatusActive:
+			if groupID > 0 {
+				q = q.Where(dbaccount.Not(iqGroupQuarantined(groupID)))
+			}
 			q = q.Where(
 				dbaccount.StatusEQ(status),
 				dbaccount.SchedulableEQ(true),
@@ -1113,9 +1122,13 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 				}),
 			)
 		case "unschedulable":
+			disabled := dbaccount.Or(dbaccount.SchedulableEQ(false), dbaccount.IqQuarantinedEQ(true))
+			if groupID > 0 {
+				disabled = dbaccount.Or(disabled, iqGroupQuarantined(groupID))
+			}
 			q = q.Where(
 				dbaccount.StatusEQ(service.StatusActive),
-				dbaccount.Or(dbaccount.SchedulableEQ(false), dbaccount.IqQuarantinedEQ(true)),
+				disabled,
 				dbaccount.Or(
 					dbaccount.RateLimitResetAtIsNil(),
 					dbaccount.RateLimitResetAtLTE(time.Now()),
@@ -1220,7 +1233,7 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 			dbaccount.FieldLoadFactor,
 			dbaccount.FieldStatus,
 			dbaccount.FieldErrorMessage,
-			dbaccount.FieldSchedulable, dbaccount.FieldIqQuarantined, dbaccount.FieldIqManualOverride,
+			dbaccount.FieldSchedulable, dbaccount.FieldIqQuarantined, dbaccount.FieldIqManualOverride, dbaccount.FieldIqQuarantinedGroupIds,
 			dbaccount.FieldRateLimitResetAt,
 			dbaccount.FieldOverloadUntil,
 			dbaccount.FieldTempUnschedulableUntil,
@@ -2276,6 +2289,7 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 			AND a.status = $2
 			AND a.schedulable = TRUE
 			AND a.iq_quarantined = FALSE
+			AND NOT (a.iq_quarantined_group_ids @> jsonb_build_array(ag.group_id))
 			AND (a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= $3)
 			AND (a.expires_at IS NULL OR a.expires_at > $3 OR a.auto_pause_on_expired = FALSE)
 			AND (a.overload_until IS NULL OR a.overload_until <= $3)
@@ -3536,7 +3550,7 @@ func (r *accountRepository) queryAccountsByGroup(ctx context.Context, groupID in
 		preds = append(preds, dbaccount.PlatformIn(opts.platforms...))
 	}
 	if opts.schedulable {
-		preds = append(preds, dbaccount.SchedulableEQ(true), dbaccount.IqQuarantinedEQ(false))
+		preds = append(preds, dbaccount.SchedulableEQ(true), dbaccount.IqQuarantinedEQ(false), dbaccount.Not(iqGroupQuarantined(groupID)))
 		if !opts.ignoreTransientState {
 			now := time.Now()
 			preds = append(preds,
@@ -3875,6 +3889,7 @@ func accountEntityToService(m *dbent.Account) *service.Account {
 		UpdatedAt:               m.UpdatedAt,
 		Schedulable:             m.Schedulable,
 		IQQuarantined:           m.IqQuarantined,
+		IQQuarantinedGroupIDs:   m.IqQuarantinedGroupIds,
 		IQManualOverride:        m.IqManualOverride,
 		RateLimitedAt:           m.RateLimitedAt,
 		RateLimitResetAt:        m.RateLimitResetAt,

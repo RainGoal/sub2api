@@ -131,10 +131,16 @@ func (s *IQTestService) iqRecoveryAccount(ctx context.Context, q *domain.IQQuara
 		return nil, "model_changed"
 	}
 	a := *accounts[0]
-	if !a.IQQuarantined || a.IQManualOverride {
+	blocked := a.IQQuarantined
+	if q.Scope == domain.IQScopeGroup {
+		blocked = slices.Contains(a.IQQuarantinedGroupIDs, q.GroupID)
+	}
+	if !blocked || a.IQManualOverride {
 		return nil, "blocked"
 	}
+	// Only the private copy for this targeted recovery bypasses IQ blocks.
 	a.IQQuarantined = false
+	a.IQQuarantinedGroupIDs = nil
 	thresholds := s.settings.GetAccountSchedulingThresholds(ctx)
 	now := time.Now()
 	if !a.IsSchedulableForModelWithContext(ctx, model) || !s.gateway.isAccountSchedulableForQuota(&a) ||
@@ -171,8 +177,12 @@ func (s *IQTestService) ListIQQuarantines(ctx context.Context, f domain.IQQuaran
 	for i := range rows {
 		for _, a := range accounts {
 			if a.ID == rows[i].AccountID {
-				rows[i].EffectiveSchedulable = a.IsSchedulable()
-				rows[i].AffectedGroupIDs = append([]int64{}, a.GroupIDs...)
+				rows[i].EffectiveSchedulable = iqSchedulableInGroup(a, rows[i].GroupID)
+				if rows[i].Scope == domain.IQScopeGroup {
+					rows[i].AffectedGroupIDs = []int64{rows[i].GroupID}
+				} else {
+					rows[i].AffectedGroupIDs = append([]int64{}, a.GroupIDs...)
+				}
 				break
 			}
 		}
@@ -192,15 +202,19 @@ func (s *IQTestService) ChangeIQQuarantine(ctx context.Context, id, actor int64,
 	return err
 }
 
-func (s *IQTestService) OverrideIQAccount(ctx context.Context, id, actor int64, action string) (*bool, error) {
-	if !slices.Contains([]string{"release", "auto", "hold"}, action) {
+func iqSchedulableInGroup(a *Account, groupID int64) bool {
+	return slices.Contains(a.GroupIDs, groupID) && a.IsSchedulable() && !a.IsIQQuarantinedForGroup(groupID)
+}
+
+func (s *IQTestService) OverrideIQAccount(ctx context.Context, id, actor int64, action string, groupID *int64) (*bool, error) {
+	if !slices.Contains([]string{"release", "auto", "hold"}, action) || groupID != nil && (*groupID <= 0 || action != "release") {
 		return nil, iqTestBadRequest("Invalid IQ account action")
 	}
 	store, ok := s.IQTestRepository.(iqQuarantineStore)
 	if !ok {
 		return nil, domain.ErrIQTestConflict
 	}
-	if err := store.OverrideIQAccount(ctx, id, actor, action, s.fenceIQAccount); err != nil {
+	if err := store.OverrideIQAccount(ctx, id, actor, action, groupID, s.fenceIQAccount); err != nil {
 		return nil, err
 	}
 	s.refreshIQAccount(ctx, id)
@@ -208,6 +222,9 @@ func (s *IQTestService) OverrideIQAccount(ctx context.Context, id, actor int64, 
 	accounts, err := s.accounts.GetByIDs(ctx, []int64{id})
 	if err != nil || len(accounts) != 1 {
 		return nil, nil
+	}
+	if groupID != nil {
+		return new(iqSchedulableInGroup(accounts[0], *groupID)), nil
 	}
 	return new(accounts[0].IsSchedulable()), nil
 }

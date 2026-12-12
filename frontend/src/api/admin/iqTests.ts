@@ -191,6 +191,7 @@ export interface IQQuarantine {
   account_name: string
   group_id: number
   group_name: string
+  scope?: 'group' | 'account'
   affected_group_ids: number[]
   model_id: string
   prompt_id: number
@@ -359,8 +360,9 @@ export const iqTestsAPI = {
   async changeRetesting(id: number, action: 'pause' | 'resume') {
     await apiClient.patch(path + '/quarantines/' + id, { action })
   },
-  async overrideAccount(id: number, action: 'release' | 'hold' | 'auto') {
-    await apiClient.post(path + '/accounts/' + id + '/override', { action })
+  async overrideAccount(id: number, action: 'release' | 'hold' | 'auto', groupId?: number) {
+    const body = action === 'release' && groupId !== undefined ? { action, group_id: groupId } : { action }
+    await apiClient.post(path + '/accounts/' + id + '/override', body)
   },
   async resendNotification(id: number) {
     await apiClient.post(path + '/quarantines/' + id + '/resend')

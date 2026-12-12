@@ -2389,62 +2389,64 @@ func (m *APIKeyMutation) ResetEdge(name string) error {
 // AccountMutation represents an operation that mutates the Account nodes in the graph.
 type AccountMutation struct {
 	config
-	op                          Op
-	typ                         string
-	id                          *int64
-	created_at                  *time.Time
-	updated_at                  *time.Time
-	deleted_at                  *time.Time
-	name                        *string
-	notes                       *string
-	platform                    *string
-	_type                       *string
-	credentials                 *map[string]interface{}
-	extra                       *map[string]interface{}
-	proxy_fallback_origin_id    *int64
-	addproxy_fallback_origin_id *int64
-	concurrency                 *int
-	addconcurrency              *int
-	load_factor                 *int
-	addload_factor              *int
-	priority                    *int
-	addpriority                 *int
-	rate_multiplier             *float64
-	addrate_multiplier          *float64
-	status                      *string
-	error_message               *string
-	last_used_at                *time.Time
-	expires_at                  *time.Time
-	auto_pause_on_expired       *bool
-	schedulable                 *bool
-	iq_quarantined              *bool
-	iq_manual_override          *bool
-	rate_limited_at             *time.Time
-	rate_limit_reset_at         *time.Time
-	overload_until              *time.Time
-	temp_unschedulable_until    *time.Time
-	temp_unschedulable_reason   *string
-	session_window_start        *time.Time
-	session_window_end          *time.Time
-	session_window_status       *string
-	quota_dimension             *account.QuotaDimension
-	clearedFields               map[string]struct{}
-	groups                      map[int64]struct{}
-	removedgroups               map[int64]struct{}
-	clearedgroups               bool
-	proxy                       *int64
-	clearedproxy                bool
-	parent                      *int64
-	clearedparent               bool
-	children                    map[int64]struct{}
-	removedchildren             map[int64]struct{}
-	clearedchildren             bool
-	usage_logs                  map[int64]struct{}
-	removedusage_logs           map[int64]struct{}
-	clearedusage_logs           bool
-	done                        bool
-	oldValue                    func(context.Context) (*Account, error)
-	predicates                  []predicate.Account
+	op                             Op
+	typ                            string
+	id                             *int64
+	created_at                     *time.Time
+	updated_at                     *time.Time
+	deleted_at                     *time.Time
+	name                           *string
+	notes                          *string
+	platform                       *string
+	_type                          *string
+	credentials                    *map[string]interface{}
+	extra                          *map[string]interface{}
+	proxy_fallback_origin_id       *int64
+	addproxy_fallback_origin_id    *int64
+	concurrency                    *int
+	addconcurrency                 *int
+	load_factor                    *int
+	addload_factor                 *int
+	priority                       *int
+	addpriority                    *int
+	rate_multiplier                *float64
+	addrate_multiplier             *float64
+	status                         *string
+	error_message                  *string
+	last_used_at                   *time.Time
+	expires_at                     *time.Time
+	auto_pause_on_expired          *bool
+	schedulable                    *bool
+	iq_quarantined                 *bool
+	iq_manual_override             *bool
+	iq_quarantined_group_ids       *[]int64
+	appendiq_quarantined_group_ids []int64
+	rate_limited_at                *time.Time
+	rate_limit_reset_at            *time.Time
+	overload_until                 *time.Time
+	temp_unschedulable_until       *time.Time
+	temp_unschedulable_reason      *string
+	session_window_start           *time.Time
+	session_window_end             *time.Time
+	session_window_status          *string
+	quota_dimension                *account.QuotaDimension
+	clearedFields                  map[string]struct{}
+	groups                         map[int64]struct{}
+	removedgroups                  map[int64]struct{}
+	clearedgroups                  bool
+	proxy                          *int64
+	clearedproxy                   bool
+	parent                         *int64
+	clearedparent                  bool
+	children                       map[int64]struct{}
+	removedchildren                map[int64]struct{}
+	clearedchildren                bool
+	usage_logs                     map[int64]struct{}
+	removedusage_logs              map[int64]struct{}
+	clearedusage_logs              bool
+	done                           bool
+	oldValue                       func(context.Context) (*Account, error)
+	predicates                     []predicate.Account
 }
 
 var _ ent.Mutation = (*AccountMutation)(nil)
@@ -3579,6 +3581,57 @@ func (m *AccountMutation) ResetIqManualOverride() {
 	m.iq_manual_override = nil
 }
 
+// SetIqQuarantinedGroupIds sets the "iq_quarantined_group_ids" field.
+func (m *AccountMutation) SetIqQuarantinedGroupIds(i []int64) {
+	m.iq_quarantined_group_ids = &i
+	m.appendiq_quarantined_group_ids = nil
+}
+
+// IqQuarantinedGroupIds returns the value of the "iq_quarantined_group_ids" field in the mutation.
+func (m *AccountMutation) IqQuarantinedGroupIds() (r []int64, exists bool) {
+	v := m.iq_quarantined_group_ids
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIqQuarantinedGroupIds returns the old "iq_quarantined_group_ids" field's value of the Account entity.
+// If the Account object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AccountMutation) OldIqQuarantinedGroupIds(ctx context.Context) (v []int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIqQuarantinedGroupIds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIqQuarantinedGroupIds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIqQuarantinedGroupIds: %w", err)
+	}
+	return oldValue.IqQuarantinedGroupIds, nil
+}
+
+// AppendIqQuarantinedGroupIds adds i to the "iq_quarantined_group_ids" field.
+func (m *AccountMutation) AppendIqQuarantinedGroupIds(i []int64) {
+	m.appendiq_quarantined_group_ids = append(m.appendiq_quarantined_group_ids, i...)
+}
+
+// AppendedIqQuarantinedGroupIds returns the list of values that were appended to the "iq_quarantined_group_ids" field in this mutation.
+func (m *AccountMutation) AppendedIqQuarantinedGroupIds() ([]int64, bool) {
+	if len(m.appendiq_quarantined_group_ids) == 0 {
+		return nil, false
+	}
+	return m.appendiq_quarantined_group_ids, true
+}
+
+// ResetIqQuarantinedGroupIds resets all changes to the "iq_quarantined_group_ids" field.
+func (m *AccountMutation) ResetIqQuarantinedGroupIds() {
+	m.iq_quarantined_group_ids = nil
+	m.appendiq_quarantined_group_ids = nil
+}
+
 // SetRateLimitedAt sets the "rate_limited_at" field.
 func (m *AccountMutation) SetRateLimitedAt(t time.Time) {
 	m.rate_limited_at = &t
@@ -4319,7 +4372,7 @@ func (m *AccountMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AccountMutation) Fields() []string {
-	fields := make([]string, 0, 33)
+	fields := make([]string, 0, 34)
 	if m.created_at != nil {
 		fields = append(fields, account.FieldCreatedAt)
 	}
@@ -4388,6 +4441,9 @@ func (m *AccountMutation) Fields() []string {
 	}
 	if m.iq_manual_override != nil {
 		fields = append(fields, account.FieldIqManualOverride)
+	}
+	if m.iq_quarantined_group_ids != nil {
+		fields = append(fields, account.FieldIqQuarantinedGroupIds)
 	}
 	if m.rate_limited_at != nil {
 		fields = append(fields, account.FieldRateLimitedAt)
@@ -4473,6 +4529,8 @@ func (m *AccountMutation) Field(name string) (ent.Value, bool) {
 		return m.IqQuarantined()
 	case account.FieldIqManualOverride:
 		return m.IqManualOverride()
+	case account.FieldIqQuarantinedGroupIds:
+		return m.IqQuarantinedGroupIds()
 	case account.FieldRateLimitedAt:
 		return m.RateLimitedAt()
 	case account.FieldRateLimitResetAt:
@@ -4548,6 +4606,8 @@ func (m *AccountMutation) OldField(ctx context.Context, name string) (ent.Value,
 		return m.OldIqQuarantined(ctx)
 	case account.FieldIqManualOverride:
 		return m.OldIqManualOverride(ctx)
+	case account.FieldIqQuarantinedGroupIds:
+		return m.OldIqQuarantinedGroupIds(ctx)
 	case account.FieldRateLimitedAt:
 		return m.OldRateLimitedAt(ctx)
 	case account.FieldRateLimitResetAt:
@@ -4737,6 +4797,13 @@ func (m *AccountMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetIqManualOverride(v)
+		return nil
+	case account.FieldIqQuarantinedGroupIds:
+		v, ok := value.([]int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIqQuarantinedGroupIds(v)
 		return nil
 	case account.FieldRateLimitedAt:
 		v, ok := value.(time.Time)
@@ -5093,6 +5160,9 @@ func (m *AccountMutation) ResetField(name string) error {
 		return nil
 	case account.FieldIqManualOverride:
 		m.ResetIqManualOverride()
+		return nil
+	case account.FieldIqQuarantinedGroupIds:
+		m.ResetIqQuarantinedGroupIds()
 		return nil
 	case account.FieldRateLimitedAt:
 		m.ResetRateLimitedAt()

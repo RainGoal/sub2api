@@ -764,7 +764,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
 		probeAttempt := beginMonitorProbeAttempt(c)
-		forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
+		forwardCtx, forwardCancel := probeAttempt.context(selection.DispatchContext(requestCtx))
 		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 			result, err = h.antigravityGatewayService.ForwardGemini(
 				forwardCtx,

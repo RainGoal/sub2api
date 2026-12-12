@@ -1170,6 +1170,7 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		AutoPauseOnExpired:      account.AutoPauseOnExpired,
 		Schedulable:             account.Schedulable,
 		IQQuarantined:           account.IQQuarantined,
+		IQQuarantinedGroupIDs:   account.IQQuarantinedGroupIDs,
 		IQManualOverride:        account.IQManualOverride,
 		RateLimitedAt:           account.RateLimitedAt,
 		RateLimitResetAt:        account.RateLimitResetAt,

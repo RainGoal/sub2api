@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 func iqDispatchKey(id int64) string {
-	return "sched:iq:dispatch:" + strconv.FormatInt(id, 10)
+	return "sched:iq:dispatch:v2:" + strconv.FormatInt(id, 10)
 }
 
 // Use a separate key: old scheduler buckets or unrelated account mutations
@@ -33,46 +34,57 @@ redis.call("SET", KEYS[1], ARGV[2], "EX", 60)
 return 1
 `)
 
-func (r *accountRepository) IsIQQuarantined(ctx context.Context, id int64) (bool, error) {
-	read := func() (bool, error) {
+type iqDispatchState struct {
+	Global bool    `json:"global"`
+	Groups []int64 `json:"groups"`
+}
+
+func (r *accountRepository) IsIQQuarantined(ctx context.Context, id, groupID int64) (bool, error) {
+	read := func() (iqDispatchState, error) {
 		// During a transition wait for the account writer to commit or roll
 		// back before caching a new decision.
 		row, err := r.client.Account.Query().Where(dbaccount.IDEQ(id)).
-			ForShare().Select(dbaccount.FieldIqQuarantined).Only(ctx)
+			ForShare().Select(dbaccount.FieldIqQuarantined, dbaccount.FieldIqQuarantinedGroupIds).Only(ctx)
 		if err != nil {
-			return false, err
+			return iqDispatchState{}, err
 		}
-		return row.IqQuarantined, nil
+		return iqDispatchState{Global: row.IqQuarantined, Groups: row.IqQuarantinedGroupIds}, nil
 	}
-	cache, ok := r.schedulerCache.(*schedulerCache)
-	if !ok || cache.rdb == nil {
-		return read()
+	var state iqDispatchState
+	var err error
+	if cache, ok := r.schedulerCache.(*schedulerCache); ok && cache.rdb != nil {
+		state, err = cache.iqDispatchState(ctx, id, read)
+	} else {
+		state, err = read()
 	}
-	return cache.iqDispatchBlocked(ctx, id, read)
+	account := service.Account{IQQuarantined: state.Global, IQQuarantinedGroupIDs: state.Groups}
+	return account.IsIQQuarantinedForGroup(groupID), err
 }
 
-func (c *schedulerCache) iqDispatchBlocked(ctx context.Context, id int64, read func() (bool, error)) (bool, error) {
+func (c *schedulerCache) iqDispatchState(ctx context.Context, id int64, read func() (iqDispatchState, error)) (iqDispatchState, error) {
 	key := iqDispatchKey(id)
 	previous, err := c.rdb.Get(ctx, key).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return read()
 	}
-	switch previous {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
+	var cached iqDispatchState
+	if len(previous) > 0 && previous[0] == '{' && json.Unmarshal([]byte(previous), &cached) == nil {
+		return cached, nil
 	}
-	blocked, err := read()
+	state, err := read()
 	if err != nil {
-		return false, err
+		return iqDispatchState{}, err
 	}
-	published, err := publishIQDispatch.Run(ctx, c.rdb, []string{key}, previous, strconv.FormatBool(blocked)).Int()
+	payload, err := json.Marshal(state)
+	if err != nil {
+		return iqDispatchState{}, err
+	}
+	published, err := publishIQDispatch.Run(ctx, c.rdb, []string{key}, previous, payload).Int()
 	if err != nil || published == 0 {
 		// A second writer may have changed the flag after the database read.
 		return read()
 	}
-	return blocked, nil
+	return state, nil
 }
 
 // RefreshIQSchedulerAccount is called after commit. The transactional outbox

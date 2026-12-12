@@ -10,7 +10,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
-const iqQColumns = `q.id,q.cycle_id,q.account_id,a.name,q.group_id,q.schedule_id,q.source_run_id,q.snapshot,q.status,
+const iqQColumns = `q.id,q.cycle_id,q.scope,q.account_id,a.name,q.group_id,q.schedule_id,q.source_run_id,q.snapshot,q.status,
  q.reason,q.consecutive_passes,q.next_run_at,q.last_run_id,q.last_score,q.created_at,q.released_at,
  a.iq_manual_override,a.schedulable,q.deadline,q.active_run_id,
  COALESCE((SELECT CASE WHEN m.status='sending' THEN 'pending' ELSE m.status END FROM iq_quarantine_mail m
@@ -22,7 +22,7 @@ const iqLive = `status IN ('active','paused','manual')`
 func scanIQQuarantine(row iqTestScanner) (domain.IQQuarantine, error) {
 	var q domain.IQQuarantine
 	var raw []byte
-	err := row.Scan(&q.ID, &q.CycleID, &q.AccountID, &q.AccountName, &q.GroupID, &q.ScheduleID, &q.SourceRunID, &raw, &q.Status,
+	err := row.Scan(&q.ID, &q.CycleID, &q.Scope, &q.AccountID, &q.AccountName, &q.GroupID, &q.ScheduleID, &q.SourceRunID, &raw, &q.Status,
 		&q.Reason, &q.ConsecutivePasses, &q.NextRunAt, &q.LastRunID, &q.LastScore, &q.CreatedAt, &q.ReleasedAt, &q.ManualOverride, &q.Schedulable, &q.Deadline, &q.ActiveRunID, &q.MailStatus)
 	if err != nil {
 		return q, iqTestRepoError(err)
@@ -130,7 +130,9 @@ func (r *IQTestRepository) IQBaselineComparable(ctx context.Context, run *domain
 
 func (r *IQTestRepository) IQDueRecoveries(ctx context.Context) ([]int64, error) {
 	return iqRowIDs(ctx, r.db, `SELECT q.id FROM iq_test_quarantines q JOIN accounts a ON a.id=q.account_id
- WHERE q.status='active' AND a.deleted_at IS NULL AND a.iq_quarantined AND NOT a.iq_manual_override
+ WHERE q.status='active' AND a.deleted_at IS NULL AND NOT a.iq_manual_override
+ AND ((q.scope='account' AND a.iq_quarantined)
+   OR (q.scope='group' AND a.iq_quarantined_group_ids @> jsonb_build_array(q.group_id)))
  AND (q.next_run_at<=NOW() OR q.deadline<=NOW()) AND (q.lease_until IS NULL OR q.lease_until<=NOW())
  ORDER BY q.next_run_at,q.id LIMIT 50`)
 }

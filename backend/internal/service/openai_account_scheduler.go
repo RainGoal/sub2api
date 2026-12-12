@@ -552,7 +552,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		clearBinding()
 		return nil, false, nil
 	}
-	if shouldClearStickySession(account, req.RequestedModel) || account.Platform != NormalizeOpenAICompatiblePlatform(req.Platform) || !account.IsOpenAISchedulerCompatible() || !account.IsSchedulable() {
+	if shouldClearStickySessionForGroup(account, req.RequestedModel, req.GroupID) || account.Platform != NormalizeOpenAICompatiblePlatform(req.Platform) || !account.IsOpenAISchedulerCompatible() || !account.IsSchedulable() {
 		clearBinding()
 		return nil, false, nil
 	}
@@ -1546,7 +1546,7 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 				continue
 			}
 		}
-		if !account.IsSchedulable() {
+		if !account.IsSchedulable() || account.IsIQQuarantinedForGroup(derefGroupID(req.GroupID)) {
 			filterStats.exclude("not_schedulable")
 			continue
 		}

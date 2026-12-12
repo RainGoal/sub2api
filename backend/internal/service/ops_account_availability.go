@@ -62,7 +62,8 @@ func (s *OpsService) GetAccountAvailabilityStats(ctx context.Context, platformFi
 			isOverloaded = false
 		}
 
-		isAvailable := acc.Status == StatusActive && acc.Schedulable && !acc.IQQuarantined && !isRateLimited && !isOverloaded && !isTempUnsched
+		baseAvailable := acc.Status == StatusActive && acc.Schedulable && !acc.IQQuarantined && !isRateLimited && !isOverloaded && !isTempUnsched
+		isAvailable := baseAvailable && !acc.IsIQQuarantinedForGroup(derefGroupID(groupIDFilter))
 
 		if acc.Platform != "" {
 			if _, ok := platform[acc.Platform]; !ok {
@@ -96,7 +97,7 @@ func (s *OpsService) GetAccountAvailabilityStats(ctx context.Context, platformFi
 			}
 			g := group[grp.ID]
 			g.TotalAccounts++
-			if isAvailable {
+			if baseAvailable && !acc.IsIQQuarantinedForGroup(grp.ID) {
 				g.AvailableCount++
 			}
 			if isRateLimited {

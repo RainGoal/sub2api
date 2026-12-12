@@ -35,6 +35,9 @@
             <th scope="row" class="max-w-48 break-words px-3 py-2 font-medium">
               {{ schedule.name }}
               <span class="block text-xs text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.policyModes.' + (schedule.quarantine?.mode || 'off')) }}</span>
+              <span v-if="schedule.quarantine?.mode === 'auto'" class="block text-xs">
+                {{ t(schedule.quarantine.allow_shared ? 'admin.iqTests.accountScope' : 'admin.iqTests.groupScope') }}
+              </span>
               <span v-if="schedule.active_quarantines" class="block text-xs text-amber-700 dark:text-amber-300">{{ t('admin.iqTests.impact', { count: schedule.active_quarantines }) }}</span>
             </th>
             <td class="max-w-40 break-words px-3 py-2">{{ groupLabel(schedule.group_id) }}</td>

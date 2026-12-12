@@ -317,7 +317,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
 		probeAttempt := beginMonitorProbeAttempt(c)
-		forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(c.Request.Context())
+		forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(selection.DispatchContext(c.Request.Context()))
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				forwardCancel()

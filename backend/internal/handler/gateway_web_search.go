@@ -189,9 +189,9 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		accountReleaseFunc = release
 
 		if isXSearch {
-			nativeResp, providerName, err = h.doGrokNativeXSearch(c.Request.Context(), c, account, req, searchModel, maxResults)
+			nativeResp, providerName, err = h.doGrokNativeXSearch(selected.DispatchContext(c.Request.Context()), c, account, req, searchModel, maxResults)
 		} else {
-			nativeResp, providerName, err = h.doGrokNativeWebSearch(c.Request.Context(), c, account, req.Query, maxResults, searchModel)
+			nativeResp, providerName, err = h.doGrokNativeWebSearch(selected.DispatchContext(c.Request.Context()), c, account, req.Query, maxResults, searchModel)
 		}
 		if err == nil {
 			break

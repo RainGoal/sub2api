@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
 
@@ -30,6 +31,16 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		return nil
 	}
 
+	// This endpoint selects without an AccountSelectionResult. Recover the
+	// effective group only when Claude Code fallback can change it.
+	if group, ok := ctx.Value(ctxkey.Group).(*Group); ok && group != nil && group.ClaudeCodeOnly && group.FallbackGroupID != nil {
+		_, effective, err := s.checkClaudeCodeRestriction(ctx, &group.ID)
+		if err != nil {
+			s.countTokensError(c, http.StatusServiceUnavailable, "api_error", "Failed to resolve scheduling group")
+			return err
+		}
+		ctx = context.WithValue(ctx, iqDispatchGroupKey{}, derefGroupID(effective))
+	}
 	validationModel := parsed.Model
 	if account != nil {
 		if account.IsBedrock() {

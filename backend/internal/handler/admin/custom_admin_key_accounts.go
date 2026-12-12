@@ -27,6 +27,13 @@ func scopedAdminAccountDTO(a *service.Account, p adminaccess.Policy, selectedGro
 	result := gin.H{"id": a.ID, "name": a.Name, "notes": a.Notes, "platform": a.Platform, "type": a.Type, "status": a.Status, "schedulable": a.Schedulable, "concurrency": a.Concurrency, "priority": a.Priority, "group_ids": groups, "expires_at": a.ExpiresAt, "rate_limit_reset_at": a.RateLimitResetAt, "overload_until": a.OverloadUntil, "temp_unschedulable_until": a.TempUnschedulableUntil}
 	result["iq_quarantined"] = a.IQQuarantined
 	result["iq_manual_override"] = a.IQManualOverride
+	blockedGroups := []int64{}
+	for _, groupID := range groups {
+		if slices.Contains(a.IQQuarantinedGroupIDs, groupID) {
+			blockedGroups = append(blockedGroups, groupID)
+		}
+	}
+	result["iq_quarantined_group_ids"] = blockedGroups
 	if len(selectedGroupID) > 0 && p.AllowsGroup("accounts.schedule", resource, selectedGroupID[0]) {
 		for _, accountGroup := range a.AccountGroups {
 			if accountGroup.GroupID == selectedGroupID[0] {

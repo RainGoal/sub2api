@@ -142,6 +142,8 @@ describe('IQ schedule management', () => {
     const mode = wrapper.get<HTMLSelectElement>('[name=iq-mode]')
     expect(mode.element.value).toBe('off')
     await mode.setValue('observe')
+    expect(wrapper.text()).toContain('A valid answer scoring 0 can count as degraded')
+    expect(wrapper.text()).toContain('Leave unchecked to pause it only in this group')
     expect(wrapper.find('[name=iq-notify]').exists()).toBe(false)
     await mode.setValue('auto')
     await flushPromises()
@@ -161,11 +163,12 @@ describe('IQ schedule management', () => {
     await flushPromises()
     await wrapper.get('[name=iq-mode]').setValue('auto')
     await wrapper.get('[aria-describedby="iq-cron-hint"]').setValue('* * * * *')
+    await wrapper.get('fieldset input[type=checkbox]').setValue(true)
     await wrapper.get('fieldset input[maxlength="128"]').setValue('*/5 * * * *')
     await wrapper.get('form').trigger('submit')
     expect(iqTestsAPI.saveSchedule).toHaveBeenCalledWith(expect.objectContaining({
       cron_expression: '* * * * *',
-      quarantine: expect.objectContaining({ recovery_cron: '*/5 * * * *' })
+      quarantine: expect.objectContaining({ allow_shared: true, recovery_cron: '*/5 * * * *' })
     }), schedule.id)
   })
 

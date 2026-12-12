@@ -511,7 +511,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
 			probeAttempt := beginMonitorProbeAttempt(c)
-			forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
+			forwardCtx, forwardCancel := probeAttempt.context(selection.DispatchContext(requestCtx))
 			if account.Platform == service.PlatformAntigravity {
 				result, err = h.antigravityGatewayService.ForwardGemini(
 					forwardCtx,
@@ -960,7 +960,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
 			probeAttempt := beginMonitorProbeAttempt(c)
-			forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
+			forwardCtx, forwardCancel := probeAttempt.context(selection.DispatchContext(requestCtx))
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = h.antigravityGatewayService.Forward(forwardCtx, c, account, attemptBody, hasBoundSession)
 			} else {

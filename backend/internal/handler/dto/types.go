@@ -241,9 +241,10 @@ type Account struct {
 	CreatedAt               time.Time                      `json:"created_at"`
 	UpdatedAt               time.Time                      `json:"updated_at"`
 
-	Schedulable      bool `json:"schedulable"`
-	IQQuarantined    bool `json:"iq_quarantined"`
-	IQManualOverride bool `json:"iq_manual_override"`
+	Schedulable           bool    `json:"schedulable"`
+	IQQuarantined         bool    `json:"iq_quarantined"`
+	IQManualOverride      bool    `json:"iq_manual_override"`
+	IQQuarantinedGroupIDs []int64 `json:"iq_quarantined_group_ids"`
 
 	RateLimitedAt    *time.Time `json:"rate_limited_at"`
 	RateLimitResetAt *time.Time `json:"rate_limit_reset_at"`
@@ -374,9 +375,10 @@ type AccountListItem struct {
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 
-	Schedulable      bool `json:"schedulable"`
-	IQQuarantined    bool `json:"iq_quarantined"`
-	IQManualOverride bool `json:"iq_manual_override"`
+	Schedulable           bool    `json:"schedulable"`
+	IQQuarantined         bool    `json:"iq_quarantined"`
+	IQManualOverride      bool    `json:"iq_manual_override"`
+	IQQuarantinedGroupIDs []int64 `json:"iq_quarantined_group_ids"`
 
 	RateLimitedAt    *time.Time `json:"rate_limited_at"`
 	RateLimitResetAt *time.Time `json:"rate_limit_reset_at"`

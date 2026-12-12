@@ -45,6 +45,59 @@ func TestIQQuarantineMailTemplates(t *testing.T) {
 	}
 }
 
+func TestIQQuarantineMailScopeSMTP(t *testing.T) {
+	ctx := context.Background()
+	settings := newNotificationEmailMemorySettingRepo()
+	server := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, settings.SetMultiple(ctx, server.settings()))
+	svc := NewNotificationEmailService(settings, NewEmailService(settings, nil))
+	s := &IQTestService{notificationEmailService: svc}
+	addr := "admin@example.org"
+	a := &Account{Status: StatusActive, Schedulable: true, GroupIDs: []int64{12, 34}}
+	m := iqMailSample("quarantined")
+	m.GroupID = 12
+	send := func(want ...string) {
+		t.Helper()
+		m.CycleID++
+		before := server.messageCount()
+		require.NoError(t, s.sendIQNotification(ctx, m, addr, a, false))
+		require.Equal(t, before+1, server.messageCount())
+		body := server.lastMessageBody(t)
+		for _, part := range want {
+			require.Contains(t, body, part)
+		}
+		require.NotContains(t, body, "{{")
+	}
+	send("Account-wide", "Triggering group: GPT")
+	m.Scope = "group"
+	send("Group GPT only")
+	m.Event = "released"
+	a.IQQuarantinedGroupIDs = []int64{34}
+	send("Automatic release", "Scheduling resumed in this group")
+	a.GroupIDs = []int64{34}
+	send("still unavailable in this group", "Account no longer belongs to this group")
+	a.GroupIDs = []int64{12, 34}
+	a.IQQuarantinedGroupIDs = []int64{12, 34}
+	send("still unavailable in this group", "Another IQ quarantine is active in this group")
+	a.IQQuarantined = true
+	send("still unavailable in this group", "Account-wide IQ quarantine remains active", "Another IQ quarantine is active in this group")
+
+	svc.RememberRecipientLocale(ctx, 0, addr, "zh-CN")
+	a.IQQuarantined = false
+	m.Manual = true
+	m.Scope = "account"
+	send("人工恢复", "账号全局", "当前分组仍有其他 IQ 隔离")
+	a.IQQuarantinedGroupIDs = []int64{34}
+	send("全局 IQ 隔离已解除，部分分组仍受限")
+	m.Scope = "group"
+	a.Schedulable = false
+	send("人工恢复", "仅分组 GPT", "当前分组仍不可调度", "人工停调")
+	a.Schedulable = true
+	send("当前分组已恢复调度")
+	require.NoError(t, s.sendIQNotification(ctx, m, addr, a, false))
+	require.Equal(t, m.CycleID, server.messageCount())
+}
+
 func TestIQQuarantineMailOutcomes(t *testing.T) {
 	failed := notificationEmailDeliveryErr(errors.New("SMTP unavailable"))
 	for i, delay := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute} {

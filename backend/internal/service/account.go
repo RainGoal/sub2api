@@ -47,9 +47,10 @@ type Account struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 
-	Schedulable      bool
-	IQQuarantined    bool
-	IQManualOverride bool
+	Schedulable           bool
+	IQQuarantined         bool
+	IQManualOverride      bool
+	IQQuarantinedGroupIDs []int64
 
 	RateLimitedAt    *time.Time
 	RateLimitResetAt *time.Time
@@ -206,6 +207,11 @@ func (a *Account) EffectiveLoadFactor() int {
 		return a.Concurrency
 	}
 	return 1
+}
+
+// IsIQQuarantinedForGroup never alters the account's actual group bindings.
+func (a *Account) IsIQQuarantinedForGroup(groupID int64) bool {
+	return a != nil && (a.IQQuarantined || groupID > 0 && slices.Contains(a.IQQuarantinedGroupIDs, groupID))
 }
 
 func (a *Account) IsSchedulable() bool {

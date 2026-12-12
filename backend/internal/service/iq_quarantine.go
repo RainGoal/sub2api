@@ -29,7 +29,7 @@ type iqQuarantineStore interface {
 	ListIQQuarantines(context.Context, domain.IQQuarantineFilter) ([]domain.IQQuarantine, int64, error)
 	ClaimIQRecovery(context.Context, *domain.IQQuarantine, *domain.IQTestRun, bool, *time.Time, string) error
 	ChangeIQQuarantine(context.Context, int64, int64, string) (int64, error)
-	OverrideIQAccount(context.Context, int64, int64, string, func(context.Context, int64) error) error
+	OverrideIQAccount(context.Context, int64, int64, string, *int64, func(context.Context, int64) error) error
 }
 
 func (s *IQTestService) IQTimezone() string { return s.scheduleLocation.String() }
@@ -108,11 +108,11 @@ func iqJudgeMatches(d *domain.IQDecisionContext, flags IQTestSettings) bool {
 }
 
 func iqReliableScore(run *domain.IQTestRun, p *domain.IQTestPrompt) bool {
-	if run.AccountID == nil || run.Status != domain.IQTestStatusSuccess || !run.FormatValid || run.AutoScore == nil || run.AdminVerdict != "" || run.Decision == nil {
+	if run.AccountID == nil || run.Status != domain.IQTestStatusSuccess || !run.FormatValid || run.AutoScore == nil || !validIQScore(*run.AutoScore) || run.AdminVerdict != "" || run.Decision == nil {
 		return false
 	}
 	if p.JudgeEnabled {
-		return run.Decision.JudgeID > 0 && run.Decision.JudgeID != *run.AccountID && run.JudgeStatus == domain.IQTestJudgeCompleted && run.JudgeScore != nil
+		return run.Decision.JudgeID > 0 && run.Decision.JudgeID != *run.AccountID && run.JudgeStatus == domain.IQTestJudgeCompleted && run.JudgeScore != nil && validIQScore(*run.JudgeScore)
 	}
 	return iqHasBusinessRules(p) && run.JudgeStatus == domain.IQTestJudgeSkipped
 }
@@ -244,13 +244,14 @@ func (s *IQTestService) prepareIQDecision(ctx context.Context, store iqQuarantin
 	case !slices.Contains(a.GroupIDs, g.ID) || !g.IsActive() || !a.Schedulable || !a.IsActive():
 		out.Reason = "unavailable"
 		return nil
-	case len(a.GroupIDs) > 1 && !policy.AllowShared:
-		out.Reason = "shared"
-		return nil
 	}
 	out.Candidates = map[int64][][]int64{}
 	thresholds := s.settings.GetAccountSchedulingThresholds(ctx)
-	for _, groupID := range a.GroupIDs {
+	groups := []int64{g.ID}
+	if policy.AllowShared {
+		groups = a.GroupIDs
+	}
+	for _, groupID := range groups {
 		group := g
 		if groupID != g.ID {
 			group, err = s.gateway.groupRepo.GetByIDLite(ctx, groupID)

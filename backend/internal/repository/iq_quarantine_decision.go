@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -17,22 +18,39 @@ type iqLockedAccount struct {
 	name                         string
 	quarantined, manual, enabled bool
 	overrideAt                   *time.Time
+	blockedGroups                []int64
+}
+
+func (a iqLockedAccount) blocked(q *domain.IQQuarantine) bool {
+	if q.Scope == domain.IQScopeGroup {
+		return slices.Contains(a.blockedGroups, q.GroupID)
+	}
+	return a.quarantined
 }
 
 func lockIQAccount(ctx context.Context, tx *sql.Tx, id int64) (iqLockedAccount, error) {
 	a := iqLockedAccount{id: id}
-	err := tx.QueryRowContext(ctx, `SELECT name,iq_quarantined,iq_manual_override,schedulable AND status='active',iq_override_at
- FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&a.name, &a.quarantined, &a.manual, &a.enabled, &a.overrideAt)
+	var groups []byte
+	err := tx.QueryRowContext(ctx, `SELECT name,iq_quarantined,iq_manual_override,schedulable AND status='active',iq_override_at,iq_quarantined_group_ids
+ FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&a.name, &a.quarantined, &a.manual, &a.enabled, &a.overrideAt, &groups)
+	if err == nil {
+		err = json.Unmarshal(groups, &a.blockedGroups)
+	}
 	return a, iqTestRepoError(err)
 }
 
-func iqSetBlock(ctx context.Context, tx *sql.Tx, id int64, blocked bool, fence func(context.Context, int64) error) error {
+// Rebuild both scheduling flags under the account lock. Releasing one scope
+// must never clear another group's block or an overlapping account-wide block.
+func syncIQBlocks(ctx context.Context, tx *sql.Tx, id int64, fence func(context.Context, int64) error) error {
 	if fence != nil {
 		if err := fence(ctx, id); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE accounts SET iq_quarantined=$2 WHERE id=$1", id, blocked); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET
+ iq_quarantined=EXISTS(SELECT 1 FROM iq_test_quarantines WHERE account_id=$1 AND scope='account' AND `+iqLive+`),
+ iq_quarantined_group_ids=to_jsonb(ARRAY(SELECT DISTINCT group_id FROM iq_test_quarantines
+    WHERE account_id=$1 AND scope='group' AND `+iqLive+` ORDER BY group_id)) WHERE id=$1`, id); err != nil {
 		return err
 	}
 	return enqueueSchedulerOutbox(ctx, tx, service.SchedulerOutboxEventAccountChanged, &id, nil, nil)
@@ -65,7 +83,7 @@ func (r *IQTestRepository) ApplyIQDecision(ctx context.Context, d *domain.IQQuar
 			return false, err
 		}
 	}
-	if !recovery && (overridden || d.Reason == "" || run.ScheduleID == nil) {
+	if !recovery && (overridden || d.Reason == "" || run.ScheduleID == nil || run.GroupID == nil) {
 		return false, tx.Commit()
 	}
 	if !recovery {
@@ -91,6 +109,16 @@ func (r *IQTestRepository) ApplyIQDecision(ctx context.Context, d *domain.IQQuar
 		return false, err
 	}
 	stale := account.overrideAt != nil && (!run.StartedAt.After(*account.overrideAt) || run.Decision.DueAt != nil && !run.Decision.DueAt.After(*account.overrideAt))
+	if !recovery && !stale {
+		// A manual group release supersedes older runs that could block that
+		// group, including an in-flight account-wide isolation decision.
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iq_test_quarantine_actions
+ WHERE account_id=$1 AND action='release' AND group_id IS NOT NULL AND ($2 OR group_id=$3)
+ AND created_at>=LEAST($4::timestamptz,$5::timestamptz))`, account.id, d.Snapshot.Policy.AllowShared, run.GroupID, run.StartedAt, run.Decision.DueAt).Scan(&stale)
+		if err != nil {
+			return false, err
+		}
+	}
 	var changed bool
 	if recovery {
 		changed, err = finishIQRecovery(ctx, tx, account, d, overridden || stale || !account.enabled || account.manual, fence)
@@ -106,11 +134,12 @@ func (r *IQTestRepository) ApplyIQDecision(ctx context.Context, d *domain.IQQuar
 func iqCheckCapacity(ctx context.Context, tx *sql.Tx, d *domain.IQQuarantineDecision) (bool, error) {
 	var groups []int64
 	err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT ag.group_id FROM account_groups ag JOIN groups g ON g.id=ag.group_id
- WHERE ag.account_id=$1 AND g.deleted_at IS NULL ORDER BY ag.group_id)`, d.Run.AccountID).Scan(pq.Array(&groups))
+ WHERE ag.account_id=$1 AND g.deleted_at IS NULL AND ($2 OR ag.group_id=$3) ORDER BY ag.group_id)`,
+		d.Run.AccountID, d.Snapshot.Policy.AllowShared, d.Run.GroupID).Scan(pq.Array(&groups))
 	if err != nil {
 		return false, err
 	}
-	if len(groups) == 0 || len(groups) != len(d.Candidates) || len(groups) > 1 && !d.Snapshot.Policy.AllowShared {
+	if !slices.Contains(groups, *d.Run.GroupID) || len(groups) != len(d.Candidates) {
 		return false, nil
 	}
 	for _, id := range groups {
@@ -120,6 +149,7 @@ func iqCheckCapacity(ctx context.Context, tx *sql.Tx, d *domain.IQQuarantineDeci
 		var remaining []int64
 		if err = tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT a.id FROM account_groups ag JOIN accounts a ON ag.account_id=a.id
    WHERE ag.group_id=$1 AND a.id<>$2 AND a.deleted_at IS NULL AND a.schedulable
+   AND NOT (a.iq_quarantined_group_ids @> jsonb_build_array(ag.group_id))
    AND a.status='active' AND NOT a.iq_quarantined AND (NOT a.auto_pause_on_expired OR a.expires_at IS NULL OR a.expires_at>NOW())
    AND (a.overload_until IS NULL OR a.overload_until<=NOW()) AND (a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until<=NOW())
    AND (a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at<=NOW()) FOR SHARE OF a,ag)`, id, d.Run.AccountID).Scan(pq.Array(&remaining)); err != nil {
@@ -149,6 +179,10 @@ func iqCheckCapacity(ctx context.Context, tx *sql.Tx, d *domain.IQQuarantineDeci
 
 func openIQQuarantine(ctx context.Context, tx *sql.Tx, a iqLockedAccount, d *domain.IQQuarantineDecision, fence func(context.Context, int64) error) (bool, error) {
 	x, run := d.Snapshot, d.Run
+	scope := domain.IQScopeGroup
+	if x.Policy.AllowShared {
+		scope = domain.IQScopeAccount
+	}
 	status := "observed"
 	if a.manual {
 		d.Reason = "override"
@@ -172,45 +206,49 @@ func openIQQuarantine(ctx context.Context, tx *sql.Tx, a iqLockedAccount, d *dom
 	if err := tx.QueryRowContext(ctx, `SELECT nextval(pg_get_serial_sequence('iq_test_quarantines','id'))`).Scan(&id); err != nil {
 		return false, err
 	}
-	cycle = id
 	if status == "observed" {
 		d.NextRunAt = nil
-	} else if a.quarantined {
+	} else {
 		var same bool
-		if err := tx.QueryRowContext(ctx, "SELECT MIN(cycle_id),bool_or(schedule_id=$2) FROM iq_test_quarantines WHERE account_id=$1 AND "+iqLive, a.id, run.ScheduleID).Scan(&cycle, &same); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(cycle_id),0),COALESCE(bool_or(schedule_id=$2),false)
+ FROM iq_test_quarantines WHERE account_id=$1 AND scope=$3 AND ($3='account' OR group_id=$4) AND `+iqLive,
+			a.id, run.ScheduleID, scope, run.GroupID).Scan(&cycle, &same); err != nil {
 			return false, err
 		}
 		if same {
 			return false, nil
 		}
 	}
+	if cycle == 0 {
+		cycle = id
+	}
 	raw, err := json.Marshal(x)
 	if err != nil {
 		return false, err
 	}
 	var created time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO iq_test_quarantines(id,cycle_id,account_id,group_id,schedule_id,source_run_id,snapshot,status,reason,next_run_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10) RETURNING created_at`, id, cycle, a.id, run.GroupID, run.ScheduleID, run.ID, string(raw), status, d.Reason, d.NextRunAt).Scan(&created)
+	err = tx.QueryRowContext(ctx, `INSERT INTO iq_test_quarantines(id,cycle_id,account_id,group_id,schedule_id,source_run_id,snapshot,status,reason,next_run_at,scope)
+ VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11) RETURNING created_at`, id, cycle, a.id, run.GroupID, run.ScheduleID, run.ID, string(raw), status, d.Reason, d.NextRunAt, scope).Scan(&created)
 	if err != nil || status == "observed" {
 		return false, err
 	}
-	if !a.quarantined {
-		if err = iqSetBlock(ctx, tx, a.id, true, fence); err != nil {
+	if cycle == id {
+		if err = syncIQBlocks(ctx, tx, a.id, fence); err != nil {
 			return false, err
 		}
 	}
 	if x.Policy.NotifyQuarantined {
-		m := iqCycleMail(a, cycle, *run.GroupID, run.ID, created, x)
+		m := iqCycleMail(a, cycle, *run.GroupID, run.ID, created, x, scope)
 		m.Event, m.NextRunAt, m.Emails = "quarantined", d.NextRunAt, x.Policy.Emails
 		if err = enqueueIQQuarantineMail(ctx, tx, m); err != nil {
 			return false, err
 		}
 	}
-	return !a.quarantined, nil
+	return cycle == id, nil
 }
 
-func iqCycleMail(a iqLockedAccount, cycle, group, source int64, started time.Time, x domain.IQQuarantineSnapshot) domain.IQQuarantineMail {
-	return domain.IQQuarantineMail{CycleID: cycle, AccountID: a.id, AccountName: a.name, GroupID: group, GroupName: x.GroupName,
+func iqCycleMail(a iqLockedAccount, cycle, group, source int64, started time.Time, x domain.IQQuarantineSnapshot, scope string) domain.IQQuarantineMail {
+	return domain.IQQuarantineMail{CycleID: cycle, Scope: scope, AccountID: a.id, AccountName: a.name, GroupID: group, GroupName: x.GroupName,
 		SourceRunID: source, ModelID: x.ModelID, PromptName: x.Prompt.Name, Score: x.Score, BaselineScore: x.BaselineScore, PassScore: x.Prompt.PassScore, StartedAt: started, RecoveryPasses: x.Policy.RecoveryPasses}
 }
 
@@ -239,30 +277,30 @@ func finishIQRecovery(ctx context.Context, tx *sql.Tx, a iqLockedAccount, d *dom
 	if err != nil || !release {
 		return false, err
 	}
-	return closeIQCycle(ctx, tx, a, q.CycleID, false, fence)
+	var remaining bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iq_test_quarantines WHERE cycle_id=$1 AND "+iqLive+")", q.CycleID).Scan(&remaining); err != nil || remaining {
+		return false, err
+	}
+	if err := syncIQBlocks(ctx, tx, a.id, fence); err != nil {
+		return false, err
+	}
+	return true, enqueueIQRelease(ctx, tx, a, q.CycleID, false)
 }
 
-func closeIQCycle(ctx context.Context, tx *sql.Tx, a iqLockedAccount, cycle int64, manual bool, fence func(context.Context, int64) error) (bool, error) {
-	var remaining bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iq_test_quarantines WHERE account_id=$1 AND "+iqLive+")", a.id).Scan(&remaining); err != nil || remaining {
-		return false, err
-	}
-	if err := iqSetBlock(ctx, tx, a.id, false, fence); err != nil {
-		return false, err
-	}
+func enqueueIQRelease(ctx context.Context, tx *sql.Tx, a iqLockedAccount, cycle int64, manual bool) error {
 	rows, err := tx.QueryContext(ctx, "SELECT "+iqQColumns+iqQFrom+" AND q.cycle_id=$1 ORDER BY q.id", cycle)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = rows.Close() }()
 	var m domain.IQQuarantineMail
 	for rows.Next() {
 		q, e := scanIQQuarantine(rows)
 		if e != nil {
-			return false, e
+			return e
 		}
 		if m.CycleID == 0 {
-			m = iqCycleMail(a, cycle, q.GroupID, q.SourceRunID, q.CreatedAt, q.Snapshot)
+			m = iqCycleMail(a, cycle, q.GroupID, q.SourceRunID, q.CreatedAt, q.Snapshot, q.Scope)
 			now := time.Now().UTC()
 			m.Event, m.ReleasedAt, m.Manual = "released", &now, manual
 		}
@@ -271,12 +309,12 @@ func closeIQCycle(ctx context.Context, tx *sql.Tx, a iqLockedAccount, cycle int6
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return false, err
+		return err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT r.auto_score FROM iq_test_runs r JOIN iq_test_quarantines q ON q.id=r.quarantine_id
  WHERE q.cycle_id=$1 AND r.auto_score IS NOT NULL AND r.iq_processed_at IS NOT NULL AND NOT r.iq_rejudged ORDER BY r.id DESC LIMIT $2)`,
 		cycle, m.RecoveryPasses).Scan(pq.Array(&m.Scores)); err != nil {
-		return false, err
+		return err
 	}
-	return true, enqueueIQQuarantineMail(ctx, tx, m)
+	return enqueueIQQuarantineMail(ctx, tx, m)
 }

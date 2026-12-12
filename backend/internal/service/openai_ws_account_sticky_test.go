@@ -9,6 +9,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIQDispatchPreviousResponseBindingIsGroupScoped(t *testing.T) {
+	ctx := context.Background()
+	account := Account{
+		ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive,
+		Schedulable: true, Concurrency: 2, GroupIDs: []int64{23, 24}, IQQuarantinedGroupIDs: []int64{23},
+		Extra: map[string]any{"openai_apikey_responses_websockets_v2_enabled": true},
+	}
+	cache := &stubGatewayCache{}
+	store := NewOpenAIWSStateStore(cache)
+	svc := &OpenAIGatewayService{
+		accountRepo: stubOpenAIAccountRepo{accounts: []Account{account}}, cache: cache,
+		cfg: newOpenAIWSV2TestConfig(), concurrencyService: NewConcurrencyService(stubConcurrencyCache{}),
+		openaiWSStateStore: store,
+	}
+	for _, groupID := range []int64{23, 24} {
+		require.NoError(t, store.BindResponseAccount(ctx, groupID, "resp_iq", account.ID, time.Hour))
+		selection, err := svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_iq", "gpt-5.1", nil, false)
+		require.NoError(t, err)
+		if groupID == 23 {
+			require.Nil(t, selection)
+			continue
+		}
+		require.NotNil(t, selection)
+		require.Equal(t, account.ID, selection.Account.ID)
+		if selection.ReleaseFunc != nil {
+			selection.ReleaseFunc()
+		}
+	}
+}
+
 func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_Hit(t *testing.T) {
 	ctx := context.Background()
 	groupID := int64(23)

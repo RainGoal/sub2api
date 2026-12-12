@@ -34,7 +34,7 @@ func (s *GatewayService) iqTestCandidates(ctx context.Context, groupID int64, mo
 	now := time.Now().UTC()
 	for i := range accounts {
 		account := &accounts[i]
-		if isPlatformFilteredForSelection(account, platform, mixed) ||
+		if account.IsIQQuarantinedForGroup(groupID) || isPlatformFilteredForSelection(account, platform, mixed) ||
 			group.RequirePrivacySet && !account.IsPrivacySet() ||
 			group.RequireOAuthOnly && account.Type == AccountTypeAPIKey ||
 			!s.isModelSupportedByAccountWithContext(ctx, account, model) ||

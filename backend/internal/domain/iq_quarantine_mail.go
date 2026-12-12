@@ -4,6 +4,7 @@ import "time"
 
 // IQQuarantineMail stores only the information needed to render a notification.
 type IQQuarantineMail struct {
+	Scope                                              string // "group" or "account". Legacy payloads without a scope are account-wide.
 	CycleID, AccountID, GroupID, SourceRunID           int64
 	Event, AccountName, GroupName, ModelID, PromptName string
 	Score, PassScore                                   float64

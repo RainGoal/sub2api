@@ -2,6 +2,11 @@ package domain
 
 import "time"
 
+const (
+	IQScopeGroup   = "group"
+	IQScopeAccount = "account"
+)
+
 type IQQuarantinePolicy struct {
 	Mode              string   `json:"mode"`
 	AllowShared       bool     `json:"allow_shared"`
@@ -34,10 +39,11 @@ type IQQuarantineSnapshot struct {
 	SpareCount                                      *int
 }
 
-// IQQuarantine holds a single cause. An account can have multiple causes in one cycle.
+// IQQuarantine holds one cause. Each account or group scope has its own cycle.
 type IQQuarantine struct {
 	ID                   int64                `json:"id"`
 	CycleID              int64                `json:"-"`
+	Scope                string               `json:"scope"`
 	AccountID            int64                `json:"account_id"`
 	AccountName          string               `json:"account_name"`
 	GroupID              int64                `json:"group_id"`

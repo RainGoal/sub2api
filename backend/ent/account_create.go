@@ -307,6 +307,12 @@ func (_c *AccountCreate) SetNillableIqManualOverride(v *bool) *AccountCreate {
 	return _c
 }
 
+// SetIqQuarantinedGroupIds sets the "iq_quarantined_group_ids" field.
+func (_c *AccountCreate) SetIqQuarantinedGroupIds(v []int64) *AccountCreate {
+	_c.mutation.SetIqQuarantinedGroupIds(v)
+	return _c
+}
+
 // SetRateLimitedAt sets the "rate_limited_at" field.
 func (_c *AccountCreate) SetRateLimitedAt(v time.Time) *AccountCreate {
 	_c.mutation.SetRateLimitedAt(v)
@@ -613,6 +619,13 @@ func (_c *AccountCreate) defaults() error {
 		v := account.DefaultIqManualOverride
 		_c.mutation.SetIqManualOverride(v)
 	}
+	if _, ok := _c.mutation.IqQuarantinedGroupIds(); !ok {
+		if account.DefaultIqQuarantinedGroupIds == nil {
+			return fmt.Errorf("ent: uninitialized account.DefaultIqQuarantinedGroupIds (forgotten import ent/runtime?)")
+		}
+		v := account.DefaultIqQuarantinedGroupIds()
+		_c.mutation.SetIqQuarantinedGroupIds(v)
+	}
 	if _, ok := _c.mutation.QuotaDimension(); !ok {
 		v := account.DefaultQuotaDimension
 		_c.mutation.SetQuotaDimension(v)
@@ -686,6 +699,9 @@ func (_c *AccountCreate) check() error {
 	}
 	if _, ok := _c.mutation.IqManualOverride(); !ok {
 		return &ValidationError{Name: "iq_manual_override", err: errors.New(`ent: missing required field "Account.iq_manual_override"`)}
+	}
+	if _, ok := _c.mutation.IqQuarantinedGroupIds(); !ok {
+		return &ValidationError{Name: "iq_quarantined_group_ids", err: errors.New(`ent: missing required field "Account.iq_quarantined_group_ids"`)}
 	}
 	if v, ok := _c.mutation.SessionWindowStatus(); ok {
 		if err := account.SessionWindowStatusValidator(v); err != nil {
@@ -814,6 +830,10 @@ func (_c *AccountCreate) createSpec() (*Account, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.IqManualOverride(); ok {
 		_spec.SetField(account.FieldIqManualOverride, field.TypeBool, value)
 		_node.IqManualOverride = value
+	}
+	if value, ok := _c.mutation.IqQuarantinedGroupIds(); ok {
+		_spec.SetField(account.FieldIqQuarantinedGroupIds, field.TypeJSON, value)
+		_node.IqQuarantinedGroupIds = value
 	}
 	if value, ok := _c.mutation.RateLimitedAt(); ok {
 		_spec.SetField(account.FieldRateLimitedAt, field.TypeTime, value)
@@ -1500,6 +1520,9 @@ func (u *AccountUpsertOne) UpdateNewValues() *AccountUpsertOne {
 		}
 		if _, exists := u.create.mutation.IqManualOverride(); exists {
 			s.SetIgnore(account.FieldIqManualOverride)
+		}
+		if _, exists := u.create.mutation.IqQuarantinedGroupIds(); exists {
+			s.SetIgnore(account.FieldIqQuarantinedGroupIds)
 		}
 	}))
 	return u
@@ -2290,6 +2313,9 @@ func (u *AccountUpsertBulk) UpdateNewValues() *AccountUpsertBulk {
 			}
 			if _, exists := b.mutation.IqManualOverride(); exists {
 				s.SetIgnore(account.FieldIqManualOverride)
+			}
+			if _, exists := b.mutation.IqQuarantinedGroupIds(); exists {
+				s.SetIgnore(account.FieldIqQuarantinedGroupIds)
 			}
 		}
 	}))

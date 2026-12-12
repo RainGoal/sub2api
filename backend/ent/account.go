@@ -65,6 +65,8 @@ type Account struct {
 	IqQuarantined bool `json:"iq_quarantined,omitempty"`
 	// IqManualOverride holds the value of the "iq_manual_override" field.
 	IqManualOverride bool `json:"iq_manual_override,omitempty"`
+	// IqQuarantinedGroupIds holds the value of the "iq_quarantined_group_ids" field.
+	IqQuarantinedGroupIds []int64 `json:"iq_quarantined_group_ids,omitempty"`
 	// RateLimitedAt holds the value of the "rate_limited_at" field.
 	RateLimitedAt *time.Time `json:"rate_limited_at,omitempty"`
 	// RateLimitResetAt holds the value of the "rate_limit_reset_at" field.
@@ -173,7 +175,7 @@ func (*Account) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case account.FieldCredentials, account.FieldExtra:
+		case account.FieldCredentials, account.FieldExtra, account.FieldIqQuarantinedGroupIds:
 			values[i] = new([]byte)
 		case account.FieldAutoPauseOnExpired, account.FieldSchedulable, account.FieldIqQuarantined, account.FieldIqManualOverride:
 			values[i] = new(sql.NullBool)
@@ -355,6 +357,14 @@ func (_m *Account) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field iq_manual_override", values[i])
 			} else if value.Valid {
 				_m.IqManualOverride = value.Bool
+			}
+		case account.FieldIqQuarantinedGroupIds:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field iq_quarantined_group_ids", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.IqQuarantinedGroupIds); err != nil {
+					return fmt.Errorf("unmarshal field iq_quarantined_group_ids: %w", err)
+				}
 			}
 		case account.FieldRateLimitedAt:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -575,6 +585,9 @@ func (_m *Account) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("iq_manual_override=")
 	builder.WriteString(fmt.Sprintf("%v", _m.IqManualOverride))
+	builder.WriteString(", ")
+	builder.WriteString("iq_quarantined_group_ids=")
+	builder.WriteString(fmt.Sprintf("%v", _m.IqQuarantinedGroupIds))
 	builder.WriteString(", ")
 	if v := _m.RateLimitedAt; v != nil {
 		builder.WriteString("rate_limited_at=")

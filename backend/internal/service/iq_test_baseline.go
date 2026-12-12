@@ -47,7 +47,7 @@ func (s *IQTestService) applyIQBaseline(ctx context.Context, run *domain.IQTestR
 func setIQAutoVerdict(run *domain.IQTestRun, prompt *domain.IQTestPrompt) {
 	run.DegradationReason = ""
 	switch {
-	case run.Status != domain.IQTestStatusSuccess || !run.FormatValid || run.AutoScore == nil || *run.AutoScore < 30:
+	case run.Status != domain.IQTestStatusSuccess || !run.FormatValid || run.AutoScore == nil || !validIQScore(*run.AutoScore):
 		run.AutoVerdict = "abnormal"
 	case *run.AutoScore < prompt.PassScore:
 		run.AutoVerdict = "degraded"

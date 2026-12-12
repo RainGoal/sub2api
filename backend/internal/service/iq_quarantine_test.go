@@ -30,6 +30,26 @@ func TestIQQuarantinePolicyValidation(t *testing.T) {
 	require.Equal(t, []string{"a@example.test"}, p.Emails)
 }
 
+func TestIQQuarantineZeroRequiresTrustedScore(t *testing.T) {
+	prompt := domain.IQTestPrompt{JudgeEnabled: true, PassScore: 60}
+	r := domain.IQTestRun{Decision: &domain.IQDecisionContext{JudgeID: 9}, AccountID: new(int64(1)), Status: "success",
+		FormatValid: true, AutoScore: new(0.0), JudgeScore: new(0.0), JudgeStatus: "completed"}
+	setIQAutoVerdict(&r, &prompt)
+	require.Equal(t, "degraded", r.AutoVerdict)
+	require.True(t, iqReliableScore(&r, &prompt))
+	r.JudgeStatus = "failed"
+	require.False(t, iqReliableScore(&r, &prompt))
+	r.JudgeStatus = "skipped"
+	prompt.JudgeEnabled = false
+	require.False(t, iqReliableScore(&r, &prompt))
+	prompt.ValidationRules = json.RawMessage(`{"must_contain_all":["correct"]}`)
+	require.True(t, iqReliableScore(&r, &prompt))
+	r.FormatValid = false
+	require.False(t, iqReliableScore(&r, &prompt))
+	r.Status, r.FormatValid = "timeout", true
+	require.False(t, iqReliableScore(&r, &prompt))
+}
+
 func TestIQQuarantineScoringTrust(t *testing.T) {
 	snap := domain.IQQuarantineSnapshot{Prompt: domain.IQTestPrompt{PassScore: 60, JudgeEnabled: true}, ResolvedModel: "m", BaselineScore: new(90.0)}
 	r := domain.IQTestRun{Decision: &domain.IQDecisionContext{JudgeID: 9}, AccountID: new(int64(1)), Status: "success", AutoScore: new(70.0), AutoVerdict: "normal", FormatValid: true, ResolvedModel: "m", JudgeScore: new(70.0), JudgeStatus: "completed"}
@@ -107,6 +127,7 @@ func TestIQQuarantineOnlyAutomaticFinalAccount(t *testing.T) {
 		svc.IQTestRepository = store
 		accounts, ok := svc.accounts.(iqBatchTestAccounts)
 		require.True(t, ok)
+		accounts.accounts[1].GroupIDs = []int64{repo.plan.GroupID, 43}
 		if tc.third {
 			backup := accounts.accounts[1]
 			backup.ID, backup.Priority = 3, 3
@@ -115,7 +136,7 @@ func TestIQQuarantineOnlyAutomaticFinalAccount(t *testing.T) {
 		svc.gateway.accountRepo = accounts
 		svc.accounts = iqAccountPicker{accounts}
 		repo.plan.Quarantine = &domain.IQQuarantinePolicy{Mode: tc.mode, MinAvailable: tc.minimum, RecoveryCron: "*/15 * * * *", RecoveryPasses: 2}
-		repo.prompt.ValidationRules = json.RawMessage(`{"must_contain_all":["correct"],"min_output_chars":1}`)
+		repo.prompt.ValidationRules = json.RawMessage(`{"must_contain_all":["correct"]}`)
 		repo.prompt.PassScore = 60
 		svc.executor = iqTestExecutionFunc(func(id int64) (IQTestExecution, error) {
 			if id == 1 {
@@ -137,6 +158,9 @@ func TestIQQuarantineOnlyAutomaticFinalAccount(t *testing.T) {
 		}
 		require.Len(t, store.decisions, 1)
 		d := store.decisions[0]
+		require.Zero(t, *d.Run.AutoScore)
+		require.Equal(t, "degraded", d.Run.AutoVerdict)
+		require.NotContains(t, d.Candidates, int64(43))
 		require.Equal(t, tc.reason, d.Reason)
 		require.EqualValues(t, 2, *d.Run.AccountID)
 		if tc.third {
@@ -168,10 +192,10 @@ func TestIQQuarantineFiveMinuteRecovery(t *testing.T) {
 		defer svc.Stop()
 		accounts, ok := svc.accounts.(iqBatchTestAccounts)
 		require.True(t, ok)
-		accounts.accounts[0].IQQuarantined = true
+		accounts.accounts[0].IQQuarantinedGroupIDs = []int64{repo.plan.GroupID}
 		now := time.Now()
 		store := &iqRecoveryCronStore{iqDecisionStoreFake: &iqDecisionStoreFake{iqScheduleTestRepo: repo},
-			q: domain.IQQuarantine{ID: 8, Status: "active", AccountID: accounts.accounts[0].ID, GroupID: repo.plan.GroupID,
+			q: domain.IQQuarantine{ID: 8, Scope: domain.IQScopeGroup, Status: "active", AccountID: accounts.accounts[0].ID, GroupID: repo.plan.GroupID,
 				PromptID: repo.prompt.ID, ModelID: repo.plan.ModelID, RecoveryCron: "*/5 * * * *", Deadline: now.Add(time.Hour),
 				Snapshot: domain.IQQuarantineSnapshot{Prompt: repo.prompt, Decision: domain.IQDecisionContext{UpstreamModel: repo.plan.ModelID}}}}
 		svc.IQTestRepository = store
@@ -197,6 +221,16 @@ func TestIQQuarantineRecoveryRespectsOtherRestrictions(t *testing.T) {
 	require.Empty(t, why)
 	require.Equal(t, account.ID, target.ID)
 	require.True(t, account.IQQuarantined)
+	q.Scope = domain.IQScopeGroup
+	account.IQQuarantined = false
+	account.IQQuarantinedGroupIDs = []int64{43}
+	_, why = svc.iqRecoveryAccount(t.Context(), &q)
+	require.Equal(t, "blocked", why, "a different group's block does not enable this retest")
+	account.IQQuarantinedGroupIDs = append(account.IQQuarantinedGroupIDs, q.GroupID)
+	target, why = svc.iqRecoveryAccount(t.Context(), &q)
+	require.Empty(t, why)
+	require.False(t, target.IsIQQuarantinedForGroup(q.GroupID))
+	require.True(t, account.IsIQQuarantinedForGroup(q.GroupID))
 	account.Schedulable = false
 	_, why = svc.iqRecoveryAccount(t.Context(), &q)
 	require.Equal(t, "blocked", why)

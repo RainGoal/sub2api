@@ -21,9 +21,11 @@ type iqQuarantineHandlerRepo struct {
 	filter    domain.IQQuarantineFilter
 	id, actor int64
 	action    string
+	groupID   *int64
 }
 
-func (r *iqQuarantineHandlerRepo) OverrideIQAccount(_ context.Context, id, actor int64, action string, _ func(context.Context, int64) error) error {
+func (r *iqQuarantineHandlerRepo) OverrideIQAccount(_ context.Context, id, actor int64, action string, groupID *int64, _ func(context.Context, int64) error) error {
+	r.groupID = groupID
 	r.id, r.actor, r.action = id, actor, action
 	return nil
 }
@@ -35,6 +37,9 @@ func (r *iqQuarantineHandlerRepo) ChangeIQQuarantine(_ context.Context, id, acto
 
 func (r *iqQuarantineHandlerRepo) ListIQQuarantines(_ context.Context, f domain.IQQuarantineFilter) ([]domain.IQQuarantine, int64, error) {
 	r.filter = f
+	if f.GroupID == 9 {
+		return []domain.IQQuarantine{{ID: 9, AccountID: 15, GroupID: 9, Scope: domain.IQScopeGroup, Status: "active", Schedulable: true}}, 1, nil
+	}
 	return []domain.IQQuarantine{{ID: 8, AccountID: 15, Status: "paused", Schedulable: true}}, 101, nil
 }
 
@@ -90,6 +95,10 @@ func TestIQQuarantineHandler(t *testing.T) {
 	require.Contains(t, result, `"effective_schedulable":false`)
 	require.Contains(t, result, `"total":101`)
 	require.NotContains(t, result, "snapshot")
+	result = call(http.MethodGet, "/quarantines?group_id=9", "", http.StatusOK)
+	require.Contains(t, result, `"scope":"group"`)
+	require.Contains(t, result, `"affected_group_ids":[9]`)
+	require.Contains(t, result, `"effective_schedulable":false`)
 
 	// The feature switch blocks retesting, but must never trap an account in quarantine.
 	call(http.MethodPost, "/quarantines/8/retest", "", http.StatusForbidden)
@@ -99,7 +108,11 @@ func TestIQQuarantineHandler(t *testing.T) {
 	call(http.MethodPatch, "/quarantines/8", `{"action":"release"}`, http.StatusBadRequest)
 	call(http.MethodPost, "/accounts/15/override", `{"action":"resume"}`, http.StatusBadRequest)
 	call(http.MethodPost, "/accounts/15/override", `{}`, http.StatusBadRequest)
+	call(http.MethodPost, "/accounts/15/override", `{"action":"hold","group_id":7}`, http.StatusBadRequest)
+	call(http.MethodPost, "/accounts/15/override", `{"action":"release","group_id":0}`, http.StatusBadRequest)
 	require.Empty(t, repo.action)
+	call(http.MethodPost, "/accounts/15/override", `{"action":"release","group_id":7}`, http.StatusOK)
+	require.Equal(t, int64(7), *repo.groupID)
 	for _, action := range []string{"release", "hold", "auto", "pause", "resume"} {
 		method, path, id := http.MethodPost, "/accounts/15/override", int64(15)
 		if action == "pause" || action == "resume" {
@@ -108,6 +121,7 @@ func TestIQQuarantineHandler(t *testing.T) {
 		result = call(method, path, `{"action":"`+action+`"}`, http.StatusOK)
 		require.Contains(t, result, `"success":true`)
 		if id == 15 {
+			require.Nil(t, repo.groupID)
 			require.Contains(t, result, `"effective_schedulable":false`)
 		}
 		require.Equal(t, id, repo.id)

@@ -1,5 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { iqTestsAPI } from '../iqTests'
+import { apiClient } from '@/api/client'
+
+it('sends group_id only for a group-specific IQ release', async () => {
+  const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { success: true } })
+  try {
+    for (const action of ['release', 'hold', 'auto'] as const) {
+      await iqTestsAPI.overrideAccount(15, action, 7)
+      expect(post).toHaveBeenLastCalledWith('/admin/iq-tests/accounts/15/override',
+        action === 'release' ? { action, group_id: 7 } : { action })
+    }
+    await iqTestsAPI.overrideAccount(15, 'release')
+    expect(post).toHaveBeenLastCalledWith('/admin/iq-tests/accounts/15/override', { action: 'release' })
+  } finally {
+    post.mockRestore()
+  }
+})
 
 describe('IQ test streams', () => {
   afterEach(() => {

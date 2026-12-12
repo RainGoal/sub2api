@@ -7,15 +7,16 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/lib/pq"
 )
 
-func iqAudit(ctx context.Context, tx *sql.Tx, id, qid, actor int64, action, oldState, newState string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO iq_test_quarantine_actions(account_id,quarantine_id,admin_id,action,previous_state,new_state)
- VALUES($1,NULLIF($2::bigint,0),$3,$4,$5,$6)`, id, qid, actor, action, oldState, newState)
+func iqAudit(ctx context.Context, tx *sql.Tx, id, qid, actor int64, action, oldState, newState string, groupID *int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO iq_test_quarantine_actions(account_id,quarantine_id,admin_id,action,previous_state,new_state,group_id,created_at)
+ VALUES($1,NULLIF($2::bigint,0),$3,$4,$5,$6,$7,clock_timestamp())`, id, qid, actor, action, oldState, newState, groupID)
 	return err
 }
 
-func (r *IQTestRepository) OverrideIQAccount(ctx context.Context, id, actor int64, action string, fence func(context.Context, int64) error) error {
+func (r *IQTestRepository) OverrideIQAccount(ctx context.Context, id, actor int64, action string, groupID *int64, fence func(context.Context, int64) error) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -29,39 +30,53 @@ func (r *IQTestRepository) OverrideIQAccount(ctx context.Context, id, actor int6
 	if a.manual {
 		previous = "hold"
 	}
-	if a.quarantined {
+	blocked := a.quarantined || len(a.blockedGroups) > 0
+	if blocked {
 		previous = "quarantined"
 	}
 	if action == "auto" && !a.manual {
 		return tx.Commit()
 	}
-	if action == "hold" && a.manual || action == "release" && !a.quarantined {
+	if action == "hold" && a.manual || action == "release" && !blocked {
 		return tx.Commit()
 	}
 	var cycle int64
-	if a.quarantined {
-		err = tx.QueryRowContext(ctx, "SELECT cycle_id FROM iq_test_quarantines WHERE account_id=$1 AND "+iqLive+" LIMIT 1", id).Scan(&cycle)
-		if err != nil {
-			return iqTestRepoError(err)
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE iq_test_quarantines SET status='released',released_at=NOW(),reason='manual_released',
-    active_run_id=NULL,lease_until=NULL,next_run_at=NULL WHERE account_id=$1 AND `+iqLive, id)
+	if blocked {
+		var cycles []int64
+		err = tx.QueryRowContext(ctx, `WITH changed AS (
+ UPDATE iq_test_quarantines SET status='released',released_at=NOW(),reason='manual_released',
+ active_run_id=NULL,lease_until=NULL,next_run_at=NULL WHERE account_id=$1
+ AND ($2::bigint IS NULL OR (scope='group' AND group_id=$2)) AND `+iqLive+` RETURNING cycle_id)
+ SELECT ARRAY(SELECT DISTINCT cycle_id FROM changed ORDER BY cycle_id)`, id, groupID).Scan(pq.Array(&cycles))
 		if err != nil {
 			return err
 		}
-		if _, err = closeIQCycle(ctx, tx, a, cycle, true, fence); err != nil {
+		if len(cycles) == 0 {
+			return tx.Commit()
+		}
+		if err = syncIQBlocks(ctx, tx, a.id, fence); err != nil {
 			return err
+		}
+		if len(cycles) == 1 {
+			cycle = cycles[0]
+		}
+		for _, c := range cycles {
+			if err = enqueueIQRelease(ctx, tx, a, c, true); err != nil {
+				return err
+			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE accounts SET iq_manual_override=$2,iq_override_at=clock_timestamp() WHERE id=$1`, id, action == "hold")
-	if err != nil {
-		return err
+	if groupID == nil {
+		_, err = tx.ExecContext(ctx, `UPDATE accounts SET iq_manual_override=$2,iq_override_at=clock_timestamp() WHERE id=$1`, id, action == "hold")
+		if err != nil {
+			return err
+		}
 	}
 	after := "auto"
 	if action == "hold" {
 		after = "hold"
 	}
-	if err = iqAudit(ctx, tx, id, cycle, actor, action, previous, after); err != nil {
+	if err = iqAudit(ctx, tx, id, cycle, actor, action, previous, after, groupID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -100,7 +115,7 @@ func (r *IQTestRepository) ChangeIQQuarantine(ctx context.Context, id, actor int
 	if err != nil {
 		return 0, err
 	}
-	if err = iqAudit(ctx, tx, accountID, id, actor, action, old, status); err != nil {
+	if err = iqAudit(ctx, tx, accountID, id, actor, action, old, status, nil); err != nil {
 		return 0, err
 	}
 	return accountID, tx.Commit()
@@ -117,7 +132,7 @@ func (r *IQTestRepository) ClaimIQRecovery(ctx context.Context, q *domain.IQQuar
 	if err != nil {
 		return err
 	}
-	if !a.quarantined || a.manual {
+	if !a.blocked(q) || a.manual {
 		return domain.ErrIQTestConflict
 	}
 	var ready bool

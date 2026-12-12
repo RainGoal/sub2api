@@ -32,7 +32,8 @@
       </header>
       <div class="grid gap-3 break-words sm:grid-cols-2 xl:grid-cols-3">
         <div class="min-w-0 space-y-1">
-          <p>{{ row.schedule_name || '#' + row.schedule_id }} · {{ row.group_name || '#' + row.group_id }}</p>
+          <p>{{ row.schedule_name || '#' + row.schedule_id }} · {{ row.group_name }} #{{ row.group_id }}</p>
+          <p class="font-medium">{{ t(row.scope === 'group' ? 'admin.iqTests.groupScope' : 'admin.iqTests.accountScope') }}</p>
           <p>{{ row.model_id }} · {{ row.prompt_name || '#' + row.prompt_id }}</p>
           <p v-if="row.affected_group_ids?.length">{{ t('admin.iqTests.affected') }} {{ row.affected_group_ids.join(', ') }}</p>
           <p v-if="row.spare_count != null">{{ t('admin.iqTests.spareCount', { count: row.spare_count }) }}</p>
@@ -58,7 +59,8 @@
         </div>
       </div>
       <fieldset v-if="active(row) || row.manual_override" class="flex flex-wrap gap-2" :disabled="loading">
-        <IQOverrideActions :account-id="row.account_id" :manual="row.manual_override" :schedulable="row.schedulable" @changed="load(page)" />
+        <IQOverrideActions :account-id="row.account_id" :manual="row.manual_override" :schedulable="row.schedulable"
+          :group-id="row.scope === 'group' ? (row.group_id ?? 0) : undefined" @changed="load(page)" />
         <template v-if="active(row) && !row.manual_override">
           <button type="button" class="btn btn-secondary btn-sm" :disabled="acting" @click="act(row, row.status === 'active' ? 'pause' : 'resume')">
             {{ t(row.status === 'active' ? 'admin.iqTests.pause' : 'admin.iqTests.resume') }}

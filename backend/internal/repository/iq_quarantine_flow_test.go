@@ -61,7 +61,7 @@ func newIQFlowDatabase(t *testing.T) *sql.DB {
  CREATE UNIQUE INDEX iq_scheduler_outbox_dedup ON scheduler_outbox(dedup_key) WHERE dedup_key IS NOT NULL;`)
 	require.NoError(t, err)
 	for pass := 1; pass <= 2; pass++ {
-		for version := 265; version <= 271; version++ {
+		for version := 265; version <= 272; version++ {
 			files, err := fs.Glob(migrations.FS, fmt.Sprintf("%d_*.sql", version))
 			require.NoError(t, err)
 			require.Len(t, files, 1)
@@ -92,7 +92,7 @@ func newIQFlowPlan(t *testing.T, ctx context.Context) (*IQTestRepository, *domai
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT id FROM iq_test_prompts WHERE slug='logic_sequence_json'").Scan(&promptID))
 	prompt, err := repo.GetPrompt(ctx, promptID)
 	require.NoError(t, err)
-	policy := domain.IQQuarantinePolicy{Mode: "auto", MinAvailable: 1, RecoveryPasses: 2, RecoveryCron: "*/15 * * * *", NotifyQuarantined: true, NotifyReleased: true, Emails: []string{"admin@example.org"}}
+	policy := domain.IQQuarantinePolicy{Mode: "auto", AllowShared: true, MinAvailable: 1, RecoveryPasses: 2, RecoveryCron: "*/15 * * * *", NotifyQuarantined: true, NotifyReleased: true, Emails: []string{"admin@example.org"}}
 	plan := domain.IQTestSchedule{Name: "Hourly", GroupID: 3, PromptID: promptID, ModelID: "M", CronExpression: "0 * * * *", Enabled: true, MaxResults: 30, Quarantine: &policy}
 	require.NoError(t, repo.CreateSchedule(ctx, &plan))
 	return repo, prompt, plan
@@ -209,8 +209,8 @@ func TestIQQuarantineFlowLifecycle(t *testing.T) {
 	assertState(true, 3)
 	late := claim(second)
 	queued := scheduled()
-	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil))
-	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil))
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil, nil))
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil, nil))
 	var auditCount int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM iq_test_quarantine_actions WHERE account_id=10 AND action='release'").Scan(&auditCount))
 	require.Equal(t, 1, auditCount)
@@ -271,7 +271,7 @@ func TestIQQuarantineFlowLifecycle(t *testing.T) {
 	require.Equal(t, "timeout", expired.Reason)
 	require.Nil(t, expired.NextRunAt)
 	assertState(true, 5)
-	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "hold", nil))
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "hold", nil, nil))
 	require.True(t, load(third.ID).ManualOverride)
 	require.False(t, degraded(scheduled()))
 	assertState(false, 6)
@@ -283,7 +283,7 @@ func TestIQQuarantineFlowLifecycle(t *testing.T) {
 	require.True(t, held.Mail.Manual)
 	require.NoError(t, repo.FinishIQQuarantineMail(ctx, held.ID, "sent", 0))
 	queued = scheduled()
-	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "auto", nil))
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "auto", nil, nil))
 	require.False(t, load(third.ID).ManualOverride)
 	require.False(t, degraded(queued))
 	assertState(false, 6)
@@ -314,7 +314,7 @@ func TestIQQuarantineFlowLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	completeRecovery(other, late, 95, true)
 	require.Zero(t, load(other.ID).ConsecutivePasses)
-	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil))
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", nil, nil))
 	released := load(other.ID)
 	require.Equal(t, "released", released.Status)
 	require.False(t, released.Schedulable, "IQ release must leave the manual stop intact")
@@ -326,10 +326,146 @@ func TestIQQuarantineFlowLifecycle(t *testing.T) {
 	require.Equal(t, "released", manual.Mail.Event)
 }
 
+func TestIQQuarantineFlowGroupScopes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	repo, prompt, plan := newIQFlowPlan(t, ctx)
+	db := repo.db
+	_, err := db.ExecContext(ctx, `INSERT INTO accounts(id,name) VALUES (30,'C');
+ INSERT INTO groups(id,name) VALUES(4,'Other');
+ INSERT INTO account_groups VALUES(10,4),(30,4)`)
+	require.NoError(t, err)
+	raw, err := json.Marshal(prompt)
+	require.NoError(t, err)
+	accountID := int64(10)
+	next := time.Now().Add(-time.Minute)
+	newDecision := func(group int64, global bool) *domain.IQQuarantineDecision {
+		t.Helper()
+		p := *plan.Quarantine
+		p.AllowShared, p.RecoveryPasses = global, 1
+		s := plan
+		s.GroupID, s.Quarantine, s.Name = group, &p, fmt.Sprintf("Plan %d %v", group, global)
+		require.NoError(t, repo.CreateSchedule(ctx, &s))
+		due := time.Now()
+		r := &domain.IQTestRun{TriggerSource: domain.IQTestTriggerScheduled, TargetType: domain.IQTestTargetGroup,
+			ScheduleID: &s.ID, GroupID: &group, PromptID: &prompt.ID, PromptSnapshot: raw, RequestedModel: s.ModelID,
+			Decision: &domain.IQDecisionContext{DueAt: &due, Revision: s.Revision, UpstreamModel: s.ModelID}}
+		require.NoError(t, repo.CreateRun(ctx, r))
+		r.AccountID, r.AutoScore, r.AutoVerdict = &accountID, new(0.0), "degraded"
+		r.Status, r.FormatValid, r.ResolvedModel = domain.IQTestStatusSuccess, true, s.ModelID
+		require.NoError(t, repo.FinishRun(ctx, r))
+		candidates := map[int64][][]int64{3: {{20}}, 4: {{30}}}
+		if !global {
+			candidates = map[int64][][]int64{group: candidates[group]}
+		}
+		return &domain.IQQuarantineDecision{Run: r, Reason: "degraded", NextRunAt: &next, Candidates: candidates,
+			Snapshot: domain.IQQuarantineSnapshot{Policy: p, Decision: *r.Decision, Prompt: *prompt, ModelID: s.ModelID, ResolvedModel: s.ModelID}}
+	}
+	fences := 0
+	fence := func(_ context.Context, id int64) error {
+		require.Equal(t, accountID, id)
+		fences++
+		return nil
+	}
+	apply := func(d *domain.IQQuarantineDecision, wantChange bool) {
+		t.Helper()
+		changed, err := repo.ApplyIQDecision(ctx, d, fence)
+		require.NoError(t, err)
+		require.Equal(t, wantChange, changed)
+	}
+	open := func(group int64, global bool) *domain.IQQuarantine {
+		t.Helper()
+		d := newDecision(group, global)
+		apply(d, true)
+		var id int64
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT id FROM iq_test_quarantines WHERE source_run_id=$1", d.Run.ID).Scan(&id))
+		q, err := repo.GetIQQuarantine(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, global, q.Scope == domain.IQScopeAccount)
+		return q
+	}
+	check := func(global bool, groups string, wantFences int) {
+		t.Helper()
+		var ok bool
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT iq_quarantined=$1 AND iq_quarantined_group_ids=$2::jsonb AND schedulable
+ FROM accounts WHERE id=10`, global, groups).Scan(&ok))
+		require.True(t, ok)
+		require.Equal(t, wantFences, fences)
+	}
+	mail := func(q *domain.IQQuarantine, event string, manual bool) {
+		t.Helper()
+		item, err := repo.ClaimIQQuarantineMail(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, item)
+		require.Equal(t, q.Scope, item.Mail.Scope)
+		require.Equal(t, q.GroupID, item.Mail.GroupID)
+		require.Equal(t, q.CycleID, item.Mail.CycleID)
+		require.Equal(t, event, item.Mail.Event)
+		require.Equal(t, manual, item.Mail.Manual)
+		require.NoError(t, repo.FinishIQQuarantineMail(ctx, item.ID, "sent", 0))
+	}
+	retest := func(q *domain.IQQuarantine) *domain.IQQuarantineDecision {
+		t.Helper()
+		r := &domain.IQTestRun{TriggerSource: domain.IQTestTriggerRecovery, TargetType: domain.IQTestTargetAccount,
+			GroupID: &q.GroupID, AccountID: &accountID, PromptID: &prompt.ID, PromptSnapshot: raw, RequestedModel: plan.ModelID,
+			Decision: &domain.IQDecisionContext{QuarantineID: q.ID, UpstreamModel: plan.ModelID}}
+		require.NoError(t, repo.ClaimIQRecovery(ctx, q, r, false, &next, ""))
+		r.Status, r.FormatValid, r.ResolvedModel = domain.IQTestStatusSuccess, true, plan.ModelID
+		r.AutoScore, r.AutoVerdict = new(100.0), "excellent"
+		require.NoError(t, repo.FinishRun(ctx, r))
+		return &domain.IQQuarantineDecision{Run: r, Recovered: true, Snapshot: q.Snapshot}
+	}
+
+	a := open(3, false)
+	check(false, "[3]", 1)
+	b := open(4, false)
+	check(false, "[3,4]", 2)
+	require.NotEqual(t, a.CycleID, b.CycleID)
+	mail(a, "quarantined", false)
+	mail(b, "quarantined", false)
+	due, err := repo.IQDueRecoveries(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []int64{a.ID, b.ID}, due)
+	apply(retest(a), true)
+	check(false, "[4]", 3)
+	mail(a, "released", false)
+
+	// A manual B release invalidates B and global decisions already queued,
+	// while a separate A decision remains eligible.
+	lateB, lateA, lateAll := newDecision(4, false), newDecision(3, false), newDecision(3, true)
+	lateRecovery := retest(b)
+	for range 2 {
+		require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", &b.GroupID, fence))
+	}
+	check(false, "[]", 4)
+	mail(b, "released", true)
+	apply(lateB, false)
+	apply(lateAll, false)
+	apply(lateRecovery, false)
+	apply(lateA, true)
+	check(false, "[3]", 5)
+	global := open(4, true)
+	check(true, "[3]", 6)
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "release", &a.GroupID, fence))
+	check(true, "[]", 7)
+	apply(retest(global), true)
+	check(false, "[]", 8)
+
+	// Account-level manual takeover releases all groups with one fence.
+	open(3, false)
+	open(4, false)
+	require.NoError(t, repo.OverrideIQAccount(ctx, accountID, 1, "hold", nil, fence))
+	check(false, "[]", 11)
+	var releases int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM iq_quarantine_mail WHERE event='released'").Scan(&releases))
+	require.Equal(t, 6, releases)
+}
+
 func TestIQQuarantineFlowConcurrentCapacity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	repo, prompt, plan := newIQFlowPlan(t, ctx)
+	plan.Quarantine.AllowShared = false
 	raw, err := json.Marshal(prompt)
 	require.NoError(t, err)
 	next := time.Now().Add(15 * time.Minute)
@@ -373,7 +509,7 @@ func TestIQQuarantineFlowConcurrentCapacity(t *testing.T) {
 	require.NotEqual(t, first.changed, second.changed)
 	var isolated, protected, mailCount int
 	require.NoError(t, repo.db.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM accounts WHERE iq_quarantined),
+ (SELECT count(*) FROM accounts WHERE NOT iq_quarantined AND iq_quarantined_group_ids='[3]'::jsonb),
  (SELECT count(*) FROM iq_test_quarantines WHERE status='observed' AND reason='capacity'),
  (SELECT count(*) FROM iq_quarantine_mail WHERE event='quarantined')`).Scan(&isolated, &protected, &mailCount))
 	require.Equal(t, 1, isolated)

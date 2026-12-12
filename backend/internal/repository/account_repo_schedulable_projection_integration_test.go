@@ -11,6 +11,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIQDispatchGroupSQLPreservesBindingsAndCapacity(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newAccountRepositoryWithSQL(client, tx, nil)
+	blocked := mustCreateGroup(t, client, &service.Group{Name: "iq-blocked"})
+	allowed := mustCreateGroup(t, client, &service.Group{Name: "iq-allowed"})
+	account := mustCreateAccount(t, client, &service.Account{Name: "iq-shared", Schedulable: true})
+	for _, id := range []int64{blocked.ID, allowed.ID} {
+		mustBindAccountToGroup(t, client, account.ID, id, 1)
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE accounts SET iq_quarantined_group_ids=jsonb_build_array($1::bigint) WHERE id=$2", blocked.ID, account.ID)
+	require.NoError(t, err)
+	none, err := repo.ListSchedulableByGroupID(ctx, blocked.ID)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	one, err := repo.ListSchedulableByGroupID(ctx, allowed.ID)
+	require.NoError(t, err)
+	require.Len(t, one, 1)
+	require.ElementsMatch(t, []int64{blocked.ID, allowed.ID}, one[0].GroupIDs)
+	require.True(t, one[0].IsIQQuarantinedForGroup(blocked.ID))
+	require.True(t, one[0].IsSchedulable())
+	rows, err := repo.ListSchedulableCapacityByGroupIDs(ctx, []int64{blocked.ID, allowed.ID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, allowed.ID, rows[0].GroupID)
+	for id, status := range map[int64]string{blocked.ID: "unschedulable", allowed.ID: service.StatusActive} {
+		count, err := repo.accountListFilteredQuery("", "", status, "", id, "").Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+	}
+}
+
 func TestListSchedulableAccountLoadsMatchesListSchedulable(t *testing.T) {
 	ctx := context.Background()
 	tx := testEntTx(t)

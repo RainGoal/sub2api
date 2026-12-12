@@ -41,9 +41,33 @@ describe('IQ quarantine controls', () => {
     expect(wrapper.text()).toContain('Email delivery needs verification')
     expect(wrapper.text()).not.toContain('Resend')
     expect(button('Retest now').attributes('disabled')).toBeDefined()
-    await button('Remove IQ quarantine only').trigger('click')
+    expect(wrapper.text()).toContain('Scope: entire account')
+    await button('Remove all IQ quarantines only').trigger('click')
     expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'release')
     expect(iqTestsAPI.listQuarantines).toHaveBeenCalledTimes(2)
+  })
+
+  it('displays a zero score and releases only the source group', async () => {
+    const { button, wrapper } = await render({ scope: 'group', group_id: 7, score: 0, affected_group_ids: [7] })
+    expect(wrapper.text()).toContain('Overall score 0')
+    expect(wrapper.text()).toContain('Scope: this group only')
+    expect(wrapper.text()).toContain('Unavailable in the source group')
+    await button('Release this group').trigger('click')
+    expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'release', 7)
+  })
+
+  it('does not widen the release scope for a stopped account or missing group', async () => {
+    const stopped = await render({ scope: 'group', group_id: 9, schedulable: false })
+    await stopped.button('Remove only this group').trigger('click')
+    expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'release', 9)
+    const missing = await render({ scope: 'group' })
+    expect(missing.button('Release this group').attributes('disabled')).toBeDefined()
+  })
+
+  it('releases all groups for an account-wide record even with a source group', async () => {
+    const { button } = await render({ scope: 'account', group_id: 7 })
+    await button('Release all groups').trigger('click')
+    expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'release')
   })
 
   it('opens the source and recovery history and pauses a single cause', async () => {
@@ -63,10 +87,10 @@ describe('IQ quarantine controls', () => {
   })
 
   it('can hold the account or return a previously released account to automatic decisions', async () => {
-    const active = await render()
-    await active.button('Release and keep manual control').trigger('click')
+    const active = await render({ scope: 'group', group_id: 7 })
+    await active.button('Release all groups and take manual control').trigger('click')
     expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'hold')
-    const held = await render({ status: 'released', manual_override: true })
+    const held = await render({ scope: 'group', group_id: 7, status: 'released', manual_override: true })
     await held.button('Return to automatic').trigger('click')
     expect(iqTestsAPI.overrideAccount).toHaveBeenCalledWith(15, 'auto')
   })

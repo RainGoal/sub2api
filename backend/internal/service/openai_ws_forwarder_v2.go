@@ -348,7 +348,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		return nil, err
 	}
 
-	if err := checkIQDispatch(ctx, s.accountRepo, account.ID); err != nil {
+	if err := checkIQDispatch(ctx, s.accountRepo, account.ID, groupID); err != nil {
 		return nil, err
 	}
 	if err := lease.WriteJSONWithContextTimeout(ctx, payload, s.openAIWSWriteTimeout()); err != nil {

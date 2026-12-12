@@ -73,13 +73,14 @@ func (h *IQTestHandler) OverrideAccount(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Action string `json:"action" binding:"required"`
+		Action  string `json:"action" binding:"required"`
+		GroupID *int64 `json:"group_id" binding:"omitempty,gt=0"`
 	}
 	if !bindIQTestJSON(c, &input) {
 		return
 	}
 	subject, _ := middleware.GetAuthSubjectFromContext(c)
-	eligible, err := h.tests.OverrideIQAccount(c.Request.Context(), id, subject.UserID, input.Action)
+	eligible, err := h.tests.OverrideIQAccount(c.Request.Context(), id, subject.UserID, input.Action, input.GroupID)
 	if err != nil {
 		iqTestError(c, err)
 		return

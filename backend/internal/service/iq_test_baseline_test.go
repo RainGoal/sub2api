@@ -67,7 +67,12 @@ func TestIQTestAutoVerdictPrecedence(t *testing.T) {
 	}{
 		{"failed", "failed", "abnormal", true, 90, -30},
 		{"invalid format", "success", "abnormal", false, 90, -30},
-		{"very low", "success", "abnormal", true, 29, -25},
+		{"zero with valid answer", "success", "degraded", true, 0, 0},
+		{"very low", "success", "degraded", true, 29, -25},
+		{"zero with invalid format", "success", "abnormal", false, 0, -90},
+		{"negative score", "success", "abnormal", true, -1, -90},
+		{"out of range", "success", "abnormal", true, 101, 0},
+		{"timeout", "timeout", "abnormal", false, 0, -90},
 		{"below pass", "success", "degraded", true, 59, -30},
 		{"baseline drop", "success", "degraded", true, 70, -20},
 		{"at pass line", "success", "normal", true, 60, -19.9},

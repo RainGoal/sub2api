@@ -199,6 +199,21 @@ describe('admin AccountsView lite account list', () => {
     wrapper.unmount()
   })
 
+  it('lists group restrictions separately and releases all of them from the account page', async () => {
+    const release = vi.spyOn(iqTestsAPI, 'overrideAccount').mockResolvedValue()
+    listAccounts.mockResolvedValueOnce({
+      items: [{ ...listRow, iq_quarantined: false, iq_quarantined_group_ids: [7, 9] }], total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.iqTests.blockedGroups 7, 9')
+    expect(wrapper.text()).not.toContain('admin.iqTests.blockedIQ')
+    await wrapper.findAll('button').find(node => node.text() === 'admin.iqTests.release')!.trigger('click')
+    await flushPromises()
+    expect(release).toHaveBeenCalledWith(42, 'release')
+    wrapper.unmount()
+  })
+
   it('keeps lite=1 on the initial list request', async () => {
     const wrapper = mountView()
     await flushPromises()

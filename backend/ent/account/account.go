@@ -62,6 +62,8 @@ const (
 	FieldIqQuarantined = "iq_quarantined"
 	// FieldIqManualOverride holds the string denoting the iq_manual_override field in the database.
 	FieldIqManualOverride = "iq_manual_override"
+	// FieldIqQuarantinedGroupIds holds the string denoting the iq_quarantined_group_ids field in the database.
+	FieldIqQuarantinedGroupIds = "iq_quarantined_group_ids"
 	// FieldRateLimitedAt holds the string denoting the rate_limited_at field in the database.
 	FieldRateLimitedAt = "rate_limited_at"
 	// FieldRateLimitResetAt holds the string denoting the rate_limit_reset_at field in the database.
@@ -158,6 +160,7 @@ var Columns = []string{
 	FieldSchedulable,
 	FieldIqQuarantined,
 	FieldIqManualOverride,
+	FieldIqQuarantinedGroupIds,
 	FieldRateLimitedAt,
 	FieldRateLimitResetAt,
 	FieldOverloadUntil,
@@ -228,6 +231,8 @@ var (
 	DefaultIqQuarantined bool
 	// DefaultIqManualOverride holds the default value on creation for the "iq_manual_override" field.
 	DefaultIqManualOverride bool
+	// DefaultIqQuarantinedGroupIds holds the default value on creation for the "iq_quarantined_group_ids" field.
+	DefaultIqQuarantinedGroupIds func() []int64
 	// SessionWindowStatusValidator is a validator for the "session_window_status" field. It is called by the builders before save.
 	SessionWindowStatusValidator func(string) error
 )

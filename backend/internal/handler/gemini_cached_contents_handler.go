@@ -235,7 +235,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			return
 		}
 
-		upstream, err := svc.CreateUpstream(c.Request.Context(), account, req, mappedModel, publicID, ttl)
+		upstream, err := svc.CreateUpstream(selection.DispatchContext(c.Request.Context()), account, req, mappedModel, publicID, ttl)
 		accountReleaseFunc()
 		if err != nil {
 			var upErr *service.GeminiCachedContentUpstreamError

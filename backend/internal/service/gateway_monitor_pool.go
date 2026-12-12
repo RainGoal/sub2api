@@ -71,14 +71,17 @@ func captureMonitorProbePool(ctx context.Context, trace *ProbeTraceCollector, re
 			continue
 		}
 		pool.TotalAccounts++
-		if account.IsSchedulable() {
+		if account.IsSchedulable() && !account.IsIQQuarantinedForGroup(group) {
 			pool.SchedulableAccounts++
 		}
 		supported := supportsModel(account)
-		if supported && account.IsActive() && account.Schedulable && !account.IQQuarantined {
+		if supported && account.IsActive() && account.Schedulable && !account.IsIQQuarantinedForGroup(group) {
 			pool.ModelSupportedAccounts++
 		}
 		reason := monitorProbePoolAccountReason(ctx, account, model, supported)
+		if account.IsIQQuarantinedForGroup(group) {
+			reason = "disabled"
+		}
 		switch reason {
 		case "disabled":
 			appendMonitorProbePoolEntry(&pool.FilteredDisabled, account, group, reason)

@@ -308,7 +308,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		var result *service.ForwardResult
 		setActualUpstreamEndpoint(c, "")
 		probeAttempt := beginMonitorProbeAttempt(c)
-		forwardCtx, forwardCancel := probeAttempt.context(requestCtx)
+		forwardCtx, forwardCancel := probeAttempt.context(selection.DispatchContext(requestCtx))
 		if shouldUseAntigravityCompat(account) {
 			if h.antigravityGatewayService == nil {
 				forwardCancel()

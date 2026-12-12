@@ -1110,7 +1110,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 						return payload, nil, err
 					}
 				}
-				if err := checkIQDispatch(ctx, s.accountRepo, account.ID); err != nil {
+				if err := checkIQDispatch(ctx, s.accountRepo, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
 					return payload, nil, err
 				}
 				if hooks != nil && hooks.MapRequestModel != nil {
@@ -1197,7 +1197,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			cancel()
 		},
 	}
-	if err := checkIQDispatch(ctx, s.accountRepo, account.ID); err != nil {
+	if err := checkIQDispatch(ctx, s.accountRepo, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
 		return err
 	}
 	upstreamFirstMessageSent := false

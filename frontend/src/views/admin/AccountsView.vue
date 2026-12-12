@@ -293,10 +293,14 @@
             <div class="flex items-center gap-1.5">
               <AccountStatusIndicator :account="row" @show-temp-unsched="handleShowTempUnsched" />
             </div>
-            <div v-if="row.iq_quarantined || row.iq_manual_override" class="mt-1 space-y-1">
+            <div v-if="row.iq_quarantined || row.iq_quarantined_group_ids?.length || row.iq_manual_override" class="mt-1 space-y-1">
               <RouterLink class="text-xs font-medium text-amber-700 underline dark:text-amber-300"
                 :to="{ name: 'AdminIQTests', query: { tab: 'quarantines', account_id: row.id } }">
-                {{ t(row.iq_manual_override ? 'admin.iqTests.manualIQ' : 'admin.iqTests.blockedIQ') }}
+                <span v-if="row.iq_manual_override">{{ t('admin.iqTests.manualIQ') }}</span>
+                <span v-if="row.iq_quarantined">{{ t('admin.iqTests.blockedIQ') }}</span>
+                <span v-if="row.iq_quarantined_group_ids?.length" class="block max-w-48 whitespace-normal break-words">
+                  {{ t('admin.iqTests.blockedGroups') }} {{ row.iq_quarantined_group_ids.join(', ') }}
+                </span>
               </RouterLink>
               <IQOverrideActions compact :account-id="row.id" :schedulable="row.schedulable"
                 :manual="row.iq_manual_override" @changed="reload" />
@@ -1494,6 +1498,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
     current.iq_quarantined !== next.iq_quarantined ||
+    current.iq_quarantined_group_ids?.join(',') !== next.iq_quarantined_group_ids?.join(',') ||
     current.iq_manual_override !== next.iq_manual_override ||
     current.status !== next.status ||
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
