@@ -20,7 +20,7 @@
       </label>
       <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || !dirty">{{ t('common.save') }}</button>
     </div>
-    <p v-if="!canPublish" class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.iqTests.publicEligibility') }}</p>
+    <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.iqTests.publicEligibility') }}</p>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
   </form>
 </template>

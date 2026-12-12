@@ -117,6 +117,8 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		SubscriptionEnabled:      settings.SubscriptionEnabled,
 
 		ModelPlazaEnabled:       settings.ModelPlazaEnabled,
+		IQTestPublicEnabled:     settings.IQTestPublicEnabled,
+		IQTestPublicRequireAuth: settings.IQTestPublicRequireAuth,
 		ModelPlazaRequireAuth:   settings.ModelPlazaRequireAuth,
 		PluginManagementEnabled: settings.PluginManagementEnabled,
 

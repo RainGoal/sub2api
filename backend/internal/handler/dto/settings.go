@@ -451,6 +451,8 @@ type PublicSettings struct {
 	SubscriptionEnabled bool `json:"subscription_enabled"`
 
 	ModelPlazaEnabled       bool `json:"model_plaza_enabled"`
+	IQTestPublicEnabled     bool `json:"iq_test_public_enabled"`
+	IQTestPublicRequireAuth bool `json:"iq_test_public_require_auth"`
 	ModelPlazaRequireAuth   bool `json:"model_plaza_require_auth"`
 	PluginManagementEnabled bool `json:"plugin_management_enabled"`
 

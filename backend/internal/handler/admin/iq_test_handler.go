@@ -143,10 +143,14 @@ func (h *IQTestHandler) UpdatePrompt(c *gin.Context) {
 	}
 	var input struct {
 		domain.IQTestPrompt
-		JudgeEnabled   *bool    `json:"judge_enabled"`
-		JudgeRubric    *string  `json:"judge_rubric"`
-		PassScore      *float64 `json:"pass_score"`
-		ExcellentScore *float64 `json:"excellent_score"`
+		JudgeEnabled          *bool    `json:"judge_enabled"`
+		JudgeRubric           *string  `json:"judge_rubric"`
+		PassScore             *float64 `json:"pass_score"`
+		ExcellentScore        *float64 `json:"excellent_score"`
+		PublicShowPrompt      *bool    `json:"public_show_prompt"`
+		PublicShowResponse    *bool    `json:"public_show_response"`
+		PublicShowArtifact    *bool    `json:"public_show_artifact"`
+		PublicShowExplanation *bool    `json:"public_show_explanation"`
 	}
 	if !bindIQTestJSON(c, &input) {
 		return
@@ -154,7 +158,8 @@ func (h *IQTestHandler) UpdatePrompt(c *gin.Context) {
 	ctx := c.Request.Context()
 	p := input.IQTestPrompt
 	p.ID = id
-	if input.JudgeEnabled == nil || input.JudgeRubric == nil || input.PassScore == nil || input.ExcellentScore == nil {
+	if input.JudgeEnabled == nil || input.JudgeRubric == nil || input.PassScore == nil || input.ExcellentScore == nil ||
+		input.PublicShowPrompt == nil || input.PublicShowResponse == nil || input.PublicShowArtifact == nil || input.PublicShowExplanation == nil {
 		current, err := h.tests.GetPrompt(ctx, id)
 		if err != nil {
 			iqTestError(c, err)
@@ -162,6 +167,20 @@ func (h *IQTestHandler) UpdatePrompt(c *gin.Context) {
 		}
 		p.JudgeEnabled, p.JudgeRubric = current.JudgeEnabled, current.JudgeRubric
 		p.PassScore, p.ExcellentScore = current.PassScore, current.ExcellentScore
+		p.PublicShowPrompt, p.PublicShowResponse = current.PublicShowPrompt, current.PublicShowResponse
+		p.PublicShowArtifact, p.PublicShowExplanation = current.PublicShowArtifact, current.PublicShowExplanation
+	}
+	if input.PublicShowPrompt != nil {
+		p.PublicShowPrompt = *input.PublicShowPrompt
+	}
+	if input.PublicShowResponse != nil {
+		p.PublicShowResponse = *input.PublicShowResponse
+	}
+	if input.PublicShowArtifact != nil {
+		p.PublicShowArtifact = *input.PublicShowArtifact
+	}
+	if input.PublicShowExplanation != nil {
+		p.PublicShowExplanation = *input.PublicShowExplanation
 	}
 	if input.JudgeEnabled != nil {
 		p.JudgeEnabled = *input.JudgeEnabled

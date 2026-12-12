@@ -33,33 +33,38 @@ const (
 )
 
 type IQTestPrompt struct {
-	ID              int64           `json:"id"`
-	Slug            *string         `json:"slug"`
-	Name            string          `json:"name"`
-	Description     string          `json:"description"`
-	Category        string          `json:"category"`
-	RenderMode      string          `json:"render_mode"`
-	SystemPrompt    string          `json:"system_prompt"`
-	UserPrompt      string          `json:"user_prompt"`
-	MaxTokens       int             `json:"max_tokens"`
-	Temperature     *float64        `json:"temperature"`
-	ReasoningEffort string          `json:"reasoning_effort"`
-	TimeoutSeconds  int             `json:"timeout_seconds"`
-	ValidationRules json.RawMessage `json:"validation_rules"`
-	JudgeEnabled    bool            `json:"judge_enabled"`
-	JudgeRubric     string          `json:"judge_rubric"`
-	PassScore       float64         `json:"pass_score"`
-	ExcellentScore  float64         `json:"excellent_score"`
-	IsBuiltin       bool            `json:"is_builtin"`
-	AllowPublic     bool            `json:"allow_public"`
-	Enabled         bool            `json:"enabled"`
-	SortOrder       int             `json:"sort_order"`
-	CreatedBy       *int64          `json:"created_by"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ID                    int64           `json:"id"`
+	Slug                  *string         `json:"slug"`
+	Name                  string          `json:"name"`
+	Description           string          `json:"description"`
+	Category              string          `json:"category"`
+	RenderMode            string          `json:"render_mode"`
+	SystemPrompt          string          `json:"system_prompt"`
+	UserPrompt            string          `json:"user_prompt"`
+	MaxTokens             int             `json:"max_tokens"`
+	Temperature           *float64        `json:"temperature"`
+	ReasoningEffort       string          `json:"reasoning_effort"`
+	TimeoutSeconds        int             `json:"timeout_seconds"`
+	ValidationRules       json.RawMessage `json:"validation_rules"`
+	JudgeEnabled          bool            `json:"judge_enabled"`
+	JudgeRubric           string          `json:"judge_rubric"`
+	PassScore             float64         `json:"pass_score"`
+	ExcellentScore        float64         `json:"excellent_score"`
+	IsBuiltin             bool            `json:"is_builtin"`
+	AllowPublic           bool            `json:"allow_public"`
+	PublicShowPrompt      bool            `json:"public_show_prompt"`
+	PublicShowResponse    bool            `json:"public_show_response"`
+	PublicShowArtifact    bool            `json:"public_show_artifact"`
+	PublicShowExplanation bool            `json:"public_show_explanation"`
+	Enabled               bool            `json:"enabled"`
+	SortOrder             int             `json:"sort_order"`
+	CreatedBy             *int64          `json:"created_by"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
 }
 
 type IQTestRun struct {
+	ScheduledAt       *time.Time         `json:"-"` // Set by the timer only, even with quarantine disabled.
 	Decision          *IQDecisionContext `json:"-"`
 	ID                int64              `json:"id"`
 	BatchID           *string            `json:"batch_id"`

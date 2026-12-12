@@ -53,6 +53,21 @@ func (s *settingHandlerPublicRepoStub) Delete(ctx context.Context, key string) e
 	panic("unexpected Delete call")
 }
 
+func TestIQPublicSettingsAreOptIn(t *testing.T) {
+	repo := &settingHandlerPublicRepoStub{values: map[string]string{service.SettingKeyIQTestPublicEnabled: "true"}}
+	svc := service.NewSettingService(repo, &config.Config{})
+	flags, err := svc.GetPublicSettings(t.Context())
+	require.NoError(t, err)
+	require.False(t, flags.IQTestPublicEnabled)
+	require.True(t, flags.IQTestPublicRequireAuth)
+	repo.values[service.SettingKeyIQTestEnabled] = "true"
+	repo.values[service.SettingKeyIQTestPublicRequireAuth] = "false"
+	flags, err = svc.GetPublicSettings(t.Context())
+	require.NoError(t, err)
+	require.True(t, flags.IQTestPublicEnabled)
+	require.False(t, flags.IQTestPublicRequireAuth)
+}
+
 func TestSettingHandler_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

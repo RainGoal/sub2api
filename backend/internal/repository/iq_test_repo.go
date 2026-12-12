@@ -19,7 +19,8 @@ func NewIQTestRepository(db *sql.DB) *IQTestRepository {
 
 const iqTestPromptColumns = `id,slug,name,description,category,render_mode,system_prompt,user_prompt,
 	max_tokens,temperature,COALESCE(reasoning_effort,''),timeout_seconds,validation_rules,is_builtin,
-	allow_public,enabled,sort_order,created_by,created_at,updated_at,judge_enabled,judge_rubric,pass_score,excellent_score`
+	allow_public,enabled,sort_order,created_by,created_at,updated_at,judge_enabled,judge_rubric,pass_score,excellent_score,
+	public_show_prompt,public_show_response,public_show_artifact,public_show_explanation`
 
 type iqTestScanner interface{ Scan(...any) error }
 
@@ -28,7 +29,8 @@ func scanIQTestPrompt(row iqTestScanner) (domain.IQTestPrompt, error) {
 	err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.Category, &p.RenderMode, &p.SystemPrompt,
 		&p.UserPrompt, &p.MaxTokens, &p.Temperature, &p.ReasoningEffort, &p.TimeoutSeconds, &p.ValidationRules,
 		&p.IsBuiltin, &p.AllowPublic, &p.Enabled, &p.SortOrder, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt,
-		&p.JudgeEnabled, &p.JudgeRubric, &p.PassScore, &p.ExcellentScore)
+		&p.JudgeEnabled, &p.JudgeRubric, &p.PassScore, &p.ExcellentScore,
+		&p.PublicShowPrompt, &p.PublicShowResponse, &p.PublicShowArtifact, &p.PublicShowExplanation)
 	return p, iqTestRepoError(err)
 }
 
@@ -60,12 +62,14 @@ func (r *IQTestRepository) GetPrompt(ctx context.Context, id int64) (*domain.IQT
 func (r *IQTestRepository) CreatePrompt(ctx context.Context, p *domain.IQTestPrompt) error {
 	err := r.db.QueryRowContext(ctx, `INSERT INTO iq_test_prompts
 		(slug,name,description,category,render_mode,system_prompt,user_prompt,max_tokens,temperature,reasoning_effort,
-		 timeout_seconds,validation_rules,allow_public,enabled,sort_order,created_by,judge_enabled,judge_rubric,pass_score,excellent_score)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20)
+		 timeout_seconds,validation_rules,allow_public,enabled,sort_order,created_by,judge_enabled,judge_rubric,pass_score,excellent_score,
+		 public_show_prompt,public_show_response,public_show_artifact,public_show_explanation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 		RETURNING id,is_builtin,created_at,updated_at`, p.Slug, p.Name, p.Description, p.Category, p.RenderMode,
 		p.SystemPrompt, p.UserPrompt, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.TimeoutSeconds,
 		iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder, p.CreatedBy,
-		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore).
+		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore,
+		p.PublicShowPrompt, p.PublicShowResponse, p.PublicShowArtifact, p.PublicShowExplanation).
 		Scan(&p.ID, &p.IsBuiltin, &p.CreatedAt, &p.UpdatedAt)
 	return iqTestRepoError(err)
 }
@@ -75,11 +79,13 @@ func (r *IQTestRepository) UpdatePrompt(ctx context.Context, p *domain.IQTestPro
 		slug=$2,name=$3,description=$4,category=$5,render_mode=$6,system_prompt=$7,user_prompt=$8,max_tokens=$9,
 		temperature=$10,reasoning_effort=NULLIF($11,''),timeout_seconds=$12,validation_rules=$13::jsonb,
 		allow_public=$14,enabled=$15,sort_order=$16,updated_at=NOW(),
-		judge_enabled=$17,judge_rubric=$18,pass_score=$19,excellent_score=$20
+		judge_enabled=$17,judge_rubric=$18,pass_score=$19,excellent_score=$20,
+		public_show_prompt=$21,public_show_response=$22,public_show_artifact=$23,public_show_explanation=$24
 		WHERE id=$1 RETURNING is_builtin,created_by,created_at,updated_at`, p.ID, p.Slug, p.Name, p.Description,
 		p.Category, p.RenderMode, p.SystemPrompt, p.UserPrompt, p.MaxTokens, p.Temperature, p.ReasoningEffort,
 		p.TimeoutSeconds, iqTestJSONObject(p.ValidationRules), p.AllowPublic, p.Enabled, p.SortOrder,
-		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore).
+		p.JudgeEnabled, p.JudgeRubric, p.PassScore, p.ExcellentScore,
+		p.PublicShowPrompt, p.PublicShowResponse, p.PublicShowArtifact, p.PublicShowExplanation).
 		Scan(&p.IsBuiltin, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
 	return iqTestRepoError(err)
 }
@@ -152,6 +158,9 @@ func createIQTestRun(ctx context.Context, db iqTestRunInserter, run *domain.IQTe
 		}
 		cols, values = ",iq_context,iq_due_at,quarantine_id", ",$10::jsonb,$11,NULLIF($12::bigint,0)"
 		args = append(args, string(raw), d.DueAt, d.QuarantineID)
+	} else if run.ScheduledAt != nil {
+		cols, values = ",iq_due_at", ",$10"
+		args = append(args, run.ScheduledAt)
 	}
 	err := db.QueryRowContext(ctx, `INSERT INTO iq_test_runs
 		(batch_id,trigger_source,schedule_id,prompt_id,prompt_snapshot,target_type,group_id,account_id,requested_model`+cols+`)
@@ -318,18 +327,20 @@ func (r *IQTestRepository) DeleteRun(ctx context.Context, id int64) error {
 	return iqTestRowsAffected(res, err, domain.ErrIQTestNotFound)
 }
 
-// ListPublicGroupRuns projects only the fields safe to expose to a future public handler.
+// ListPublicGroupRuns checks both current and at-run consent before projecting artwork.
 // The caller must still enforce feature switches and requester access to the group.
 func (r *IQTestRepository) ListPublicGroupRuns(ctx context.Context, groupID int64, model string, promptID int64, limit int) ([]domain.IQTestPublicRun, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT r.id,r.group_id,r.prompt_id,p.name,r.requested_model,
-		r.extracted_artifact,r.artifact_mime,r.format_valid,r.latency_ms,r.first_token_ms,r.output_chars,
+	const showArtifact = `p.public_show_artifact AND r.prompt_snapshot @> '{"public_show_artifact":true}'::jsonb
+		AND r.format_valid AND r.artifact_mime IN ('image/svg+xml','text/html')`
+	rows, err := r.db.QueryContext(ctx, `WITH eligible AS (`+iqPublicEligible+`
+		AND r.requested_model=$2 AND r.prompt_id=$3)
+		SELECT r.id,r.group_id,r.prompt_id,p.name,r.requested_model,
+		CASE WHEN `+showArtifact+` THEN r.extracted_artifact ELSE '' END,
+		CASE WHEN `+showArtifact+` THEN r.artifact_mime ELSE '' END,r.format_valid,r.latency_ms,r.first_token_ms,r.output_chars,
 		COALESCE(r.admin_verdict,''),r.finished_at
-		FROM iq_test_runs r
-		JOIN iq_test_prompts p ON p.id=r.prompt_id AND p.allow_public=TRUE
-		JOIN groups g ON g.id=r.group_id AND g.deleted_at IS NULL
-		WHERE r.group_id=$1 AND r.requested_model=$2 AND r.prompt_id=$3 AND r.target_type='group'
-			AND r.is_public=TRUE AND r.status='success' AND r.finished_at IS NOT NULL
-		ORDER BY r.finished_at DESC,r.id DESC LIMIT $4`, groupID, model, promptID, min(max(limit, 1), 100))
+		FROM eligible k JOIN iq_test_runs r ON r.id=k.id
+		JOIN iq_test_prompts p ON p.id=r.prompt_id
+		ORDER BY r.finished_at DESC,r.id DESC LIMIT $4`, pq.Array([]int64{groupID}), model, promptID, min(max(limit, 1), 100))
 	if err != nil {
 		return nil, err
 	}

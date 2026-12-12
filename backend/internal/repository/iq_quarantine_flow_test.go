@@ -61,7 +61,7 @@ func newIQFlowDatabase(t *testing.T) *sql.DB {
  CREATE UNIQUE INDEX iq_scheduler_outbox_dedup ON scheduler_outbox(dedup_key) WHERE dedup_key IS NOT NULL;`)
 	require.NoError(t, err)
 	for pass := 1; pass <= 2; pass++ {
-		for version := 265; version <= 272; version++ {
+		for version := 265; version <= 273; version++ {
 			files, err := fs.Glob(migrations.FS, fmt.Sprintf("%d_*.sql", version))
 			require.NoError(t, err)
 			require.Len(t, files, 1)

@@ -64,6 +64,10 @@ export interface IQPromptInput {
   pass_score: number
   excellent_score: number
   allow_public: boolean
+  public_show_prompt?: boolean
+  public_show_response?: boolean
+  public_show_artifact?: boolean
+  public_show_explanation?: boolean
   enabled: boolean
   sort_order: number
 }

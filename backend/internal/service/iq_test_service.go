@@ -27,6 +27,7 @@ const (
 
 type IQTestRepository interface {
 	IQTestScheduleRepository
+	ReadIQPublic(context.Context, []int64, IQPublicFilter) ([]IQPublicRow, error)
 	ListRunsByBatch(context.Context, string) ([]domain.IQTestRun, error)
 	ListPrompts(context.Context) ([]domain.IQTestPrompt, error)
 	GetPrompt(context.Context, int64) (*domain.IQTestPrompt, error)
@@ -94,6 +95,13 @@ var iqTestRunStatuses = []string{"", "running", "success", "failed", "timeout"}
 var iqTestReasoningEfforts = []string{"", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 func normalizeIQTestPrompt(p *domain.IQTestPrompt) error {
+	if !p.AllowPublic {
+		p.PublicShowPrompt, p.PublicShowResponse = false, false
+		p.PublicShowArtifact, p.PublicShowExplanation = false, false
+	}
+	if !isIQVisualMode(p.RenderMode) {
+		p.PublicShowArtifact = false
+	}
 	p.Name = strings.TrimSpace(p.Name)
 	if len(p.Name) == 0 || len(p.Name) > 200 || len(p.Description) > 16384 ||
 		strings.TrimSpace(p.UserPrompt) == "" || len(p.UserPrompt) > 32768 || len(p.SystemPrompt) > 16384 {

@@ -112,6 +112,9 @@ func (s *SettingService) updateIQTestSettings(ctx context.Context, flags IQTestS
 		SettingKeyIQTestJudgeTimeoutSeconds:  strconv.Itoa(flags.JudgeTimeoutSeconds),
 		SettingKeyIQTestJudgeReasoningEffort: flags.JudgeReasoningEffort,
 	})
+	if err == nil && s.onUpdate != nil {
+		s.onUpdate()
+	}
 	return flags, err
 }
 

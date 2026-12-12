@@ -121,8 +121,34 @@
       </fieldset>
       <div class="flex flex-wrap gap-4 text-sm">
         <label class="flex items-center gap-2"><input v-model="draft.enabled" type="checkbox" />{{ t('admin.iqTests.enabled') }}</label>
-        <label class="flex items-center gap-2"><input v-model="draft.allow_public" type="checkbox" />{{ t('admin.iqTests.allowPublic') }}</label>
+        <label class="flex items-center gap-2"><input v-model="draft.allow_public" name="allow_public" type="checkbox" />{{ t('admin.iqTests.allowPublic') }}</label>
       </div>
+      <fieldset v-if="draft.allow_public" :disabled="saving" class="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+        <legend class="px-1 text-sm font-semibold">{{ t('admin.iqTests.publicDetails') }}</legend>
+        <p class="text-xs text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.publicDetailsHint') }}</p>
+        <div class="grid gap-3 text-sm sm:grid-cols-2">
+          <label class="flex items-center gap-2">
+            <input v-model="draft.public_show_prompt" name="public_show_prompt" type="checkbox" />
+            {{ t('admin.iqTests.publicShowPrompt') }}
+          </label>
+          <label class="flex items-center gap-2">
+            <input v-model="draft.public_show_response" name="public_show_response" type="checkbox" />
+            {{ t('admin.iqTests.publicShowResponse') }}
+          </label>
+          <label v-if="draft.render_mode === 'svg' || draft.render_mode === 'html'" class="flex items-center gap-2">
+            <input v-model="draft.public_show_artifact" name="public_show_artifact" type="checkbox" />
+            {{ t('admin.iqTests.publicShowArtifact') }}
+          </label>
+          <label class="flex items-center gap-2">
+            <input v-model="draft.public_show_explanation" name="public_show_explanation" type="checkbox" />
+            {{ t('admin.iqTests.publicShowExplanation') }}
+          </label>
+        </div>
+        <p class="text-xs text-gray-600 dark:text-gray-400">{{ t('admin.iqTests.publicDetailConsentHint') }}</p>
+        <p v-if="draft.public_show_response || draft.public_show_artifact" class="text-xs text-amber-800 dark:text-amber-300">
+          {{ t('admin.iqTests.publicContentWarning') }}
+        </p>
+      </fieldset>
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     </form>
     <template #footer>
@@ -161,7 +187,11 @@ const draft = reactive<IQPromptInput>({
   judge_rubric: source?.judge_rubric ?? '',
   pass_score: source?.pass_score ?? 60,
   excellent_score: source?.excellent_score ?? 85,
-  allow_public: source?.allow_public ?? false,
+  allow_public: !props.copy && source?.allow_public === true,
+  public_show_prompt: !props.copy && source?.public_show_prompt === true,
+  public_show_response: !props.copy && source?.public_show_response === true,
+  public_show_artifact: !props.copy && source?.public_show_artifact === true,
+  public_show_explanation: !props.copy && source?.public_show_explanation === true,
   enabled: source?.enabled ?? true,
   sort_order: source?.sort_order ?? 0
 })
@@ -235,6 +265,10 @@ async function save() {
   try {
     await iqTestsAPI.savePrompt({
       ...draft,
+      public_show_prompt: draft.allow_public && draft.public_show_prompt,
+      public_show_response: draft.allow_public && draft.public_show_response,
+      public_show_artifact: draft.allow_public && ['svg', 'html'].includes(draft.render_mode) && draft.public_show_artifact,
+      public_show_explanation: draft.allow_public && draft.public_show_explanation,
       slug: draft.slug || null,
       reasoning_effort: draft.reasoning_effort || null,
       temperature: temperature.value === '' ? null : temperature.value

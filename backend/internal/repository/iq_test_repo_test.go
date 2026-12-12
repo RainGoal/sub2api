@@ -29,7 +29,7 @@ func TestIQTestRepositoryPromptConflicts(t *testing.T) {
 	ctx := context.Background()
 	slug := "existing"
 	mock.ExpectQuery("INSERT INTO iq_test_prompts").
-		WithArgs(slug, "Prompt", "", "custom", "text", "", "Hello", 4096, nil, "", 120, "{}", false, true, 0, nil, false, "", 60.0, 85.0).
+		WithArgs(slug, "Prompt", "", "custom", "text", "", "Hello", 4096, nil, "", 120, "{}", false, true, 0, nil, false, "", 60.0, 85.0, false, false, false, false).
 		WillReturnError(&pq.Error{Code: "23505"})
 	require.ErrorIs(t, repo.CreatePrompt(ctx, &domain.IQTestPrompt{
 		Slug: &slug, Name: "Prompt", Category: "custom", RenderMode: "text", UserPrompt: "Hello",
@@ -193,6 +193,81 @@ func TestIQTestRepositoryCreatesBatchAtomically(t *testing.T) {
 	}
 }
 
+func TestIQQuarantineFlowPublicPromptDetails(t *testing.T) {
+	ctx := t.Context()
+	db := newIQFlowDatabase(t)
+	repo := NewIQTestRepository(db)
+	p := &domain.IQTestPrompt{
+		Name: "Drawing", UserPrompt: "Draw a bird", Category: "svg", RenderMode: "svg",
+		Enabled: true, AllowPublic: true, MaxTokens: 4096, TimeoutSeconds: 120,
+		PassScore: 60, ExcellentScore: 85,
+	}
+	require.NoError(t, repo.CreatePrompt(ctx, p))
+	before, err := repo.GetPrompt(ctx, p.ID)
+	require.NoError(t, err)
+	require.False(t, before.PublicShowArtifact)
+	legacy, err := json.Marshal(before)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO groups(id,name) VALUES(3,'G')`)
+	require.NoError(t, err)
+	s := domain.IQTestSchedule{Name: "Visual", GroupID: 3, PromptID: p.ID, ModelID: "M",
+		CronExpression: "0 * * * *", Enabled: true, PublishToPublic: true, MaxResults: 30}
+	require.NoError(t, repo.CreateSchedule(ctx, &s))
+	// Old, published checks never consented to sharing artwork. Keep one
+	// Run Now result too, which has no scheduled due time and must be excluded.
+	_, err = db.ExecContext(ctx, `INSERT INTO iq_test_runs
+ (trigger_source,prompt_id,prompt_snapshot,target_type,group_id,requested_model,resolved_model,status,
+ auto_score,finished_at,iq_due_at,format_valid,is_public,extracted_artifact,artifact_mime,schedule_id)
+ SELECT 'scheduled',$1,$2::jsonb - ARRAY['public_show_prompt','public_show_response','public_show_artifact','public_show_explanation']::text[],
+ 'group',3,'M','M','success',90,now()-n*interval '1 hour',CASE WHEN n<4 THEN now()-n*interval '1 hour' END,
+ true,true,'<svg/>','image/svg+xml',$3 FROM generate_series(1,4) AS n`, p.ID, string(legacy), s.ID)
+	require.NoError(t, err)
+	p.PublicShowPrompt, p.PublicShowResponse, p.PublicShowArtifact, p.PublicShowExplanation = true, true, true, true
+	require.NoError(t, repo.UpdatePrompt(ctx, p))
+	current, err := repo.GetPrompt(ctx, p.ID)
+	require.NoError(t, err)
+	require.True(t, current.PublicShowPrompt && current.PublicShowResponse && current.PublicShowArtifact && current.PublicShowExplanation)
+	run := &domain.IQTestRun{ID: 10, GroupID: new(int64(3)), PromptID: &p.ID, RequestedModel: "M",
+		ResolvedModel: "M", FinishedAt: new(time.Now()), Decision: &domain.IQDecisionContext{}}
+	compare := func(want bool) {
+		t.Helper()
+		snapshot, err := json.Marshal(current)
+		require.NoError(t, err)
+		run.PromptSnapshot = snapshot
+		ok, err := repo.IQBaselineComparable(ctx, run)
+		require.NoError(t, err)
+		require.Equal(t, want, ok)
+	}
+	compare(true)
+	current.AllowPublic = false
+	compare(true)
+	current.UserPrompt = "Another question"
+	compare(false)
+
+	check := func(want string) {
+		t.Helper()
+		runs, err := repo.ListPublicGroupRuns(ctx, 3, "M", p.ID, 10)
+		require.NoError(t, err)
+		require.Len(t, runs, 3)
+		for _, result := range runs {
+			require.Equal(t, want, result.ExtractedArtifact)
+			require.Equal(t, want == "", result.ArtifactMIME == "")
+		}
+	}
+	check("")
+	_, err = db.ExecContext(ctx, `UPDATE iq_test_runs SET prompt_snapshot=prompt_snapshot || '{"public_show_artifact":true}'::jsonb`)
+	require.NoError(t, err)
+	check("<svg/>")
+	p.PublicShowArtifact = false
+	require.NoError(t, repo.UpdatePrompt(ctx, p))
+	check("")
+	_, err = db.ExecContext(ctx, `UPDATE iq_test_schedules SET publish_to_public=false WHERE id=$1`, s.ID)
+	require.NoError(t, err)
+	runs, err := repo.ListPublicGroupRuns(ctx, 3, "M", p.ID, 10)
+	require.NoError(t, err)
+	require.Empty(t, runs)
+}
+
 func TestIQTestRepositoryEnforcesPublicationAndProjectsPublicFields(t *testing.T) {
 	repo, mock := newIQTestMockRepository(t)
 	ctx := context.Background()
@@ -203,8 +278,8 @@ func TestIQTestRepositoryEnforcesPublicationAndProjectsPublicFields(t *testing.T
 	_, err := repo.ReviewRun(ctx, 4, domain.IQTestReview{IsPublic: &public})
 	require.ErrorIs(t, err, domain.ErrIQTestNotPublishable)
 
-	mock.ExpectQuery("SELECT r.id,r.group_id,r.prompt_id,p.name,r.requested_model,.*JOIN iq_test_prompts p ON p.id=r.prompt_id AND p.allow_public=TRUE.*r.target_type='group'.*r.is_public=TRUE AND r.status='success'").
-		WithArgs(3, "public-model", 2, 10).
+	mock.ExpectQuery("WITH eligible AS .*p.allow_public.*s.publish_to_public.*r.is_public.*r.status='success'.*r.target_type='group'.*r.iq_due_at IS NOT NULL.*SELECT r.id,r.group_id,r.prompt_id,p.name,r.requested_model,").
+		WithArgs("{3}", "public-model", 2, 10).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "group_id", "prompt_id", "name", "requested_model",
 			"extracted_artifact", "artifact_mime", "format_valid", "latency_ms", "first_token_ms", "output_chars",
 			"admin_verdict", "finished_at"}).

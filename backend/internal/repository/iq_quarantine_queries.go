@@ -116,9 +116,12 @@ func (r *IQTestRepository) IQDecisionContext(ctx context.Context, id int64) (*do
 
 func (r *IQTestRepository) IQBaselineComparable(ctx context.Context, run *domain.IQTestRun) (bool, error) {
 	// Use the very history used by L3. Older rows without a verified judge profile cannot justify a relative drop.
+	// Disclosure preferences and an edit timestamp never affect scoring.
+	const displayFields = `ARRAY['updated_at','allow_public','public_show_prompt','public_show_response',
+ 'public_show_artifact','public_show_explanation']::text[]`
 	var ok bool
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*)>=3 AND COALESCE(bool_and(
- prompt_snapshot=$6::jsonb AND resolved_model=$7 AND NOT iq_rejudged
+ (prompt_snapshot - `+displayFields+`) = ($6::jsonb - `+displayFields+`) AND resolved_model=$7 AND NOT iq_rejudged
  AND CASE WHEN $8::bigint>0 THEN judge_status='completed'
  AND COALESCE(iq_context->>'JudgeID','')=$8::bigint::text AND COALESCE(iq_context->>'JudgeModel','')=$9
  AND COALESCE(iq_context->>'JudgeEffort','')=$10 ELSE judge_status='skipped' END),FALSE)

@@ -82,6 +82,44 @@ describe('IQ automatic evaluation', () => {
     wrapper.unmount()
   })
 
+  it('requires explicit consent per public detail and starts copies private', async () => {
+    vi.mocked(iqTestsAPI.savePrompt).mockResolvedValue(source)
+    const shared = { ...source, allow_public: true, public_show_prompt: true, public_show_artifact: true }
+    const wrapper = mount(IQPromptEditor, { props: { source: shared, copy: true }, global })
+    const check = (name: string) => wrapper.get<HTMLInputElement>(`input[name="${name}"]`)
+    expect(check('allow_public').element.checked).toBe(false)
+    expect(wrapper.find('input[name="public_show_response"]').exists()).toBe(false)
+    await check('allow_public').setValue(true)
+    for (const name of ['prompt', 'response', 'artifact', 'explanation']) {
+      expect(check('public_show_' + name).element.checked).toBe(false)
+    }
+    await check('public_show_response').setValue(true)
+    await check('public_show_explanation').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(iqTestsAPI.savePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      allow_public: true, public_show_response: true, public_show_explanation: true,
+      public_show_prompt: false, public_show_artifact: false
+    }), undefined)
+    wrapper.unmount()
+  })
+
+  it('loads previous consent and clears optional fields when sharing is disabled', async () => {
+    vi.mocked(iqTestsAPI.savePrompt).mockResolvedValue(source)
+    const shared = { ...source, allow_public: true, public_show_prompt: true, public_show_artifact: true }
+    const wrapper = mount(IQPromptEditor, { props: { source: shared }, global })
+    expect(wrapper.get<HTMLInputElement>('input[name="public_show_artifact"]').element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('input[name="public_show_response"]').element.checked).toBe(false)
+    await wrapper.get('input[name="allow_public"]').setValue(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(iqTestsAPI.savePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      allow_public: false, public_show_response: false, public_show_explanation: false,
+      public_show_prompt: false, public_show_artifact: false
+    }), source.id)
+    wrapper.unmount()
+  })
+
   it('rejects unquoted JSON strings and keeps artifact controls out of text prompts', async () => {
     const wrapper = mount(IQPromptEditor, { props: { source: { ...source, render_mode: 'text' } }, global })
     expect(wrapper.text()).not.toContain('Require animation')

@@ -207,6 +207,9 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 		RequestedModel: plan.ModelID, TargetType: domain.IQTestTargetGroup, TriggerSource: domain.IQTestTriggerScheduled,
 		GroupID: &plan.GroupID, ScheduleID: &plan.ID,
 	}
+	if scheduled {
+		run.ScheduledAt = plan.NextRunAt
+	}
 	if scheduled && plan.Quarantine != nil && plan.Quarantine.Mode != "off" {
 		flags, e := s.settings.GetIQTestSettings(ctx)
 		if e != nil {
@@ -220,7 +223,7 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 		return fail(err)
 	}
 	if err := s.CreateRun(ctx, run); err != nil {
-		if scheduled && run.Decision != nil && errors.Is(err, domain.ErrIQTestConflict) {
+		if scheduled && errors.Is(err, domain.ErrIQTestConflict) {
 			// A previous instance may have died after reserving this occurrence.
 			// Leave live workers alone, but advance an orphaned occurrence.
 			if time.Since(*plan.NextRunAt) >= 20*time.Minute {

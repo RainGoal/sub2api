@@ -54,6 +54,11 @@ func (r *iqHandlerPromptRepo) GetPrompt(context.Context, int64) (*domain.IQTestP
 	return &r.prompt, nil
 }
 
+func (r *iqHandlerPromptRepo) CreatePrompt(_ context.Context, prompt *domain.IQTestPrompt) error {
+	r.prompt = *prompt
+	return nil
+}
+
 func (r *iqHandlerPromptRepo) UpdatePrompt(_ context.Context, prompt *domain.IQTestPrompt) error {
 	r.prompt = *prompt
 	return nil
@@ -174,6 +179,41 @@ func TestIQTestHandlerJudgeSettingsAndRejudgeResponses(t *testing.T) {
 	call(http.MethodPost, "/runs/2/rejudge", "", http.StatusConflict)
 	call(http.MethodPost, "/runs/3/rejudge", "", http.StatusBadRequest)
 	call(http.MethodPost, "/runs/4/rejudge", "", http.StatusNotFound)
+}
+
+func TestIQTestHandlerPromptDetailConsent(t *testing.T) {
+	repo := &iqHandlerPromptRepo{}
+	svc := service.NewIQTestService(repo, nil, nil, nil, nil, nil)
+	defer svc.Stop()
+	h := NewIQTestHandler(svc, nil)
+	router := gin.New()
+	router.POST("/prompts", h.CreatePrompt)
+	router.PUT("/prompts/:id", h.UpdatePrompt)
+	send := func(create bool, extra string) {
+		t.Helper()
+		method, path, code := http.MethodPut, "/prompts/5", http.StatusOK
+		if create {
+			method, path, code = http.MethodPost, "/prompts", http.StatusCreated
+		}
+		const prefix = `{"name":"Check","user_prompt":"Draw","category":"custom","render_mode":"svg"`
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(prefix+extra+"}")))
+		require.Equal(t, code, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `"public_show_prompt":`)
+	}
+	send(true, `,"allow_public":true`)
+	require.False(t, repo.prompt.PublicShowResponse)
+	send(false, `,"allow_public":true,"public_show_prompt":true,"public_show_response":true,"public_show_artifact":true,"public_show_explanation":true`)
+	send(false, `,"allow_public":true,"public_show_response":false`)
+	require.True(t, repo.prompt.PublicShowPrompt)
+	require.False(t, repo.prompt.PublicShowResponse)
+	require.True(t, repo.prompt.PublicShowArtifact)
+	require.True(t, repo.prompt.PublicShowExplanation)
+	send(false, `,"allow_public":false,"public_show_response":true`)
+	require.False(t, repo.prompt.PublicShowPrompt)
+	require.False(t, repo.prompt.PublicShowResponse)
+	require.False(t, repo.prompt.PublicShowArtifact)
+	require.False(t, repo.prompt.PublicShowExplanation)
 }
 
 func TestIQTestHandlerPromptEditsPreserveOmittedJudgeFields(t *testing.T) {
