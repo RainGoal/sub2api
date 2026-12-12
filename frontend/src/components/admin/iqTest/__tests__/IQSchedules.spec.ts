@@ -156,6 +156,19 @@ describe('IQ schedule management', () => {
     }), schedule.id)
   })
 
+  it('saves independent one-minute checks and five-minute retests unchanged', async () => {
+    const wrapper = mount(IQScheduleEditor, { props: { groups: [group], prompts, source: schedule }, global: global() })
+    await flushPromises()
+    await wrapper.get('[name=iq-mode]').setValue('auto')
+    await wrapper.get('[aria-describedby="iq-cron-hint"]').setValue('* * * * *')
+    await wrapper.get('fieldset input[maxlength="128"]').setValue('*/5 * * * *')
+    await wrapper.get('form').trigger('submit')
+    expect(iqTestsAPI.saveSchedule).toHaveBeenCalledWith(expect.objectContaining({
+      cron_expression: '* * * * *',
+      quarantine: expect.objectContaining({ recovery_cron: '*/5 * * * *' })
+    }), schedule.id)
+  })
+
   it('uses the default retention and guards a pending create from a second submission', async () => {
     let complete: (item: IQSchedule) => void = () => undefined
     vi.mocked(iqTestsAPI.saveSchedule).mockImplementation(() => new Promise(resolve => { complete = resolve }))

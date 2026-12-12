@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -18,13 +19,14 @@ func TestIQQuarantinePolicyValidation(t *testing.T) {
 	require.NoError(t, s.validateIQPolicy(t.Context(), policy))
 	require.Equal(t, domain.IQQuarantinePolicy{Mode: "off", MinAvailable: 1, RecoveryPasses: 2, RecoveryCron: "*/15 * * * *"}, *policy)
 	for _, p := range []domain.IQQuarantinePolicy{
-		{Mode: "unknown"}, {MinAvailable: -1}, {RecoveryPasses: 6}, {RecoveryCron: "*/5 * * * *"}, {RecoveryCron: "0 1 31 2 *"},
+		{Mode: "unknown"}, {MinAvailable: -1}, {RecoveryPasses: 6}, {RecoveryCron: "60 * * * *"}, {RecoveryCron: "0 1 31 2 *"},
 		{Mode: "auto", NotifyReleased: true}, {Emails: []string{"invalid"}}, {Emails: []string{"a@example.test\n"}},
 	} {
 		require.Error(t, s.validateIQPolicy(t.Context(), &p))
 	}
-	p := domain.IQQuarantinePolicy{Mode: "auto", NotifyQuarantined: true, Emails: []string{" a@example.test ", "A@example.test"}}
+	p := domain.IQQuarantinePolicy{Mode: "auto", RecoveryCron: "*/5 * * * *", NotifyQuarantined: true, Emails: []string{" a@example.test ", "A@example.test"}}
 	require.NoError(t, s.validateIQPolicy(t.Context(), &p))
+	require.Equal(t, "*/5 * * * *", p.RecoveryCron)
 	require.Equal(t, []string{"a@example.test"}, p.Emails)
 }
 
@@ -144,6 +146,42 @@ func TestIQQuarantineOnlyAutomaticFinalAccount(t *testing.T) {
 		}
 		require.Equal(t, tc.reason == "degraded", d.NextRunAt != nil)
 	}
+}
+
+type iqRecoveryCronStore struct {
+	*iqDecisionStoreFake
+	q domain.IQQuarantine
+}
+
+func (s *iqRecoveryCronStore) GetIQQuarantine(context.Context, int64) (*domain.IQQuarantine, error) {
+	return &s.q, nil
+}
+
+func (s *iqRecoveryCronStore) ClaimIQRecovery(ctx context.Context, q *domain.IQQuarantine, run *domain.IQTestRun, _ bool, next *time.Time, _ string) error {
+	q.NextRunAt = next
+	return s.CreateRun(ctx, run)
+}
+
+func TestIQQuarantineFiveMinuteRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, repo, _ := makeIQScheduleTestService()
+		defer svc.Stop()
+		accounts, ok := svc.accounts.(iqBatchTestAccounts)
+		require.True(t, ok)
+		accounts.accounts[0].IQQuarantined = true
+		now := time.Now()
+		store := &iqRecoveryCronStore{iqDecisionStoreFake: &iqDecisionStoreFake{iqScheduleTestRepo: repo},
+			q: domain.IQQuarantine{ID: 8, Status: "active", AccountID: accounts.accounts[0].ID, GroupID: repo.plan.GroupID,
+				PromptID: repo.prompt.ID, ModelID: repo.plan.ModelID, RecoveryCron: "*/5 * * * *", Deadline: now.Add(time.Hour),
+				Snapshot: domain.IQQuarantineSnapshot{Prompt: repo.prompt, Decision: domain.IQDecisionContext{UpstreamModel: repo.plan.ModelID}}}}
+		svc.IQTestRepository = store
+		run, err := svc.startIQRecovery(t.Context(), store.q.ID, false)
+		require.NoError(t, err)
+		require.NotNil(t, run)
+		synctest.Wait()
+		require.NotNil(t, store.q.NextRunAt)
+		require.True(t, store.q.NextRunAt.Equal(now.Truncate(5*time.Minute).Add(5*time.Minute)))
+	})
 }
 
 func TestIQQuarantineRecoveryRespectsOtherRestrictions(t *testing.T) {

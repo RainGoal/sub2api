@@ -14,8 +14,6 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const iqScheduleMinInterval = 15 * time.Minute
-
 var (
 	iqScheduleParser     = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 	errIQScheduleRunning = infraerrors.Conflict("IQ_TEST_SCHEDULE_RUNNING", "This benchmark schedule is already running")
@@ -58,56 +56,6 @@ func parseIQSchedule(expression string, loc *time.Location) (*cron.SpecSchedule,
 	return spec, nil
 }
 
-func validateIQScheduleInterval(spec *cron.SpecSchedule, now time.Time) error {
-	const message = "Cron executions must be at least 15 minutes apart"
-	first, last := -1, -1
-	for minute := 0; minute < 24*60; minute++ {
-		if spec.Hour&(uint64(1)<<(minute/60)) == 0 || spec.Minute&(uint64(1)<<(minute%60)) == 0 {
-			continue
-		}
-		if last >= 0 && minute-last < int(iqScheduleMinInterval/time.Minute) {
-			return iqTestBadRequest(message)
-		}
-		if first < 0 {
-			first = minute
-		}
-		last = minute
-	}
-	if 24*60-last+first < int(iqScheduleMinInterval/time.Minute) {
-		// Visit matching calendar days in UTC, where the Gregorian pattern
-		// repeats every 400 years. Only consecutive days can cross midnight.
-		calendar := *spec
-		calendar.Location, calendar.Hour, calendar.Minute = time.UTC, 1, 1
-		day := calendar.Next(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Minute))
-		for !day.IsZero() && day.Year() <= 2400 {
-			next := calendar.Next(day)
-			if next.Sub(day) == 24*time.Hour {
-				return iqTestBadRequest(message)
-			}
-			day = next
-		}
-	}
-	// Offset changes can compress the wall-clock gap. Check real occurrences
-	// around upcoming transitions, including daylight-saving folds.
-	limit := now.AddDate(8, 0, 0)
-	for cursor := now.In(spec.Location); cursor.Before(limit); {
-		_, transition := cursor.ZoneBounds()
-		if transition.IsZero() || !transition.After(cursor) || transition.After(limit) {
-			break
-		}
-		previous := spec.Next(transition.Add(-iqScheduleMinInterval))
-		for !previous.IsZero() && previous.Before(transition.Add(iqScheduleMinInterval)) {
-			next := spec.Next(previous)
-			if !next.IsZero() && next.Sub(previous) < iqScheduleMinInterval {
-				return iqTestBadRequest(message)
-			}
-			previous = next
-		}
-		cursor = transition.In(spec.Location)
-	}
-	return nil
-}
-
 func nextIQScheduleRun(spec *cron.SpecSchedule, after time.Time) *time.Time {
 	next := spec.Next(after.In(spec.Location))
 	if next.IsZero() {
@@ -136,11 +84,7 @@ func (s *IQTestService) validateIQSchedule(ctx context.Context, plan *domain.IQT
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if err := validateIQScheduleInterval(spec, now); err != nil {
-		return err
-	}
-	next := nextIQScheduleRun(spec, now)
+	next := nextIQScheduleRun(spec, time.Now())
 	if next == nil {
 		return iqTestBadRequest("Cron has no upcoming execution")
 	}
@@ -247,7 +191,7 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 	scheduled := dueAt != nil
 	fail := func(err error) (*IQTestRunTask, error) {
 		if scheduled && ctx.Err() == nil {
-			return nil, errors.Join(err, s.finishIQSchedule(ctx, plan, started, true, nil))
+			return nil, errors.Join(err, s.finishIQSchedule(ctx, plan, started, nil))
 		}
 		return nil, err
 	}
@@ -280,7 +224,7 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 			// A previous instance may have died after reserving this occurrence.
 			// Leave live workers alone, but advance an orphaned occurrence.
 			if time.Since(*plan.NextRunAt) >= 20*time.Minute {
-				return nil, s.finishIQSchedule(ctx, plan, started, true, nil)
+				return nil, s.finishIQSchedule(ctx, plan, started, nil)
 			}
 			return nil, nil
 		}
@@ -293,7 +237,7 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 		if runErr == nil && result.Status == domain.IQTestStatusSuccess && plan.PublishToPublic && prompt.AllowPublic {
 			result, runErr = s.publishIQScheduleRun(ctx, result)
 		}
-		err := errors.Join(runErr, s.finishIQSchedule(ctx, plan, started, scheduled, result))
+		err := errors.Join(runErr, s.finishIQSchedule(ctx, plan, started, result))
 		if err != nil && !scheduled {
 			logger.LegacyPrintf("service.iq_test_scheduler", "Run IQ benchmark schedule %d: %v", plan.ID, err)
 		}
@@ -301,7 +245,7 @@ func (s *IQTestService) startIQSchedule(ctx context.Context, id int64, dueAt *ti
 	}), nil
 }
 
-func (s *IQTestService) finishIQSchedule(ctx context.Context, plan *domain.IQTestSchedule, started time.Time, scheduled bool, run *domain.IQTestRun) error {
+func (s *IQTestService) finishIQSchedule(ctx context.Context, plan *domain.IQTestSchedule, started time.Time, run *domain.IQTestRun) error {
 	status := domain.IQTestStatusFailed
 	if run != nil {
 		status = run.Status
@@ -313,12 +257,7 @@ func (s *IQTestService) finishIQSchedule(ctx context.Context, plan *domain.IQTes
 		spec, err := parseIQSchedule(plan.CronExpression, s.scheduleLocation)
 		cronErr = err
 		if err == nil {
-			after := time.Now()
-			if scheduled {
-				// Skip missed occurrences and keep the minimum gap at runtime.
-				after = maxIQScheduleTime(after, started.Truncate(time.Minute).Add(iqScheduleMinInterval-time.Nanosecond))
-			}
-			next = nextIQScheduleRun(spec, after)
+			next = nextIQScheduleRun(spec, time.Now())
 		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -326,13 +265,6 @@ func (s *IQTestService) finishIQSchedule(ctx context.Context, plan *domain.IQTes
 	pruneErr := s.PruneScheduleRuns(saveCtx, plan.ID, plan.MaxResults)
 	updateErr := s.UpdateScheduleAfterRun(saveCtx, plan.ID, started, next, status)
 	return errors.Join(cronErr, pruneErr, updateErr)
-}
-
-func maxIQScheduleTime(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
 }
 
 func (s *IQTestService) publishIQScheduleRun(ctx context.Context, run *domain.IQTestRun) (*domain.IQTestRun, error) {

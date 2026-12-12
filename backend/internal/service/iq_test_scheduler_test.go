@@ -162,18 +162,24 @@ func TestIQScheduleValidation(t *testing.T) {
 	svc, repo, _ := makeIQScheduleTestService()
 	defer svc.Stop()
 	ctx := context.Background()
-	for _, expression := range []string{"* * * * *", "0,10 9 * * *", "0,55 0,23 * * *", "0 9 31 2 *", "0 0 9 * * *", "TZ=UTC 0 9 * * *"} {
+	for _, expression := range []string{"*/0 * * * *", "0 9 31 2 *", "0 0 9 * * *", "TZ=UTC 0 9 * * *"} {
 		plan := repo.plan
 		plan.CronExpression = expression
 		require.True(t, infraerrors.IsBadRequest(svc.CreateSchedule(ctx, &plan)), expression)
 	}
+	for _, expression := range []string{"* * * * *", "0,10 9 * * *", "0,55 0,23 * * *"} {
+		plan := repo.plan
+		plan.CronExpression = expression
+		plan.Quarantine = &domain.IQQuarantinePolicy{Mode: "auto", RecoveryCron: expression}
+		require.NoError(t, svc.UpdateSchedule(ctx, &plan), expression)
+	}
 	plan := repo.plan
-	plan.CronExpression, plan.MaxResults = "*/15 * * * *", 0
+	plan.CronExpression, plan.MaxResults = "*/5 * * * *", 0
 	require.NoError(t, svc.CreateSchedule(ctx, &plan))
 	require.Equal(t, 30, plan.MaxResults)
 	require.NotNil(t, plan.NextRunAt)
 	require.Equal(t, "Asia/Shanghai", plan.NextRunAt.Location().String())
-	require.Zero(t, plan.NextRunAt.Minute()%15)
+	require.Zero(t, plan.NextRunAt.Minute()%5)
 	plan.MaxResults = 201
 	require.True(t, infraerrors.IsBadRequest(svc.UpdateSchedule(ctx, &plan)))
 	plan.MaxResults = 1
@@ -184,6 +190,23 @@ func TestIQScheduleValidation(t *testing.T) {
 	repo.prompt.Enabled, plan.Enabled = true, false
 	require.NoError(t, svc.UpdateSchedule(ctx, &plan))
 	require.Nil(t, plan.NextRunAt)
+}
+
+func TestIQScheduleNextMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, repo, _ := makeIQScheduleTestService()
+		defer svc.Stop()
+		repo.plan.CronExpression = "* * * * *"
+		scheduler := IQTestSchedulerService{tests: svc}
+		now := time.Now()
+		scheduler.scan(t.Context(), now)
+		require.Len(t, repo.runs, 1)
+		require.NotNil(t, repo.plan.NextRunAt)
+		require.True(t, repo.plan.NextRunAt.Equal(now.Truncate(time.Minute).Add(time.Minute)))
+		time.Sleep(time.Minute)
+		scheduler.scan(t.Context(), time.Now())
+		require.Len(t, repo.runs, 2)
+	})
 }
 
 func TestIQSchedulerDueExecution(t *testing.T) {

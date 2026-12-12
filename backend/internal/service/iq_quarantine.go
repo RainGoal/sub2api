@@ -76,11 +76,7 @@ func (s *IQTestService) validateIQPolicy(ctx context.Context, p *domain.IQQuaran
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if err = validateIQScheduleInterval(spec, now); err != nil {
-		return err
-	}
-	if nextIQScheduleRun(spec, now) == nil {
+	if nextIQScheduleRun(spec, time.Now()) == nil {
 		return iqTestBadRequest("Recovery cron has no upcoming execution")
 	}
 	p.Emails, err = NormalizeIQEmails(p.Emails)

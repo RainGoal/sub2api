@@ -82,9 +82,6 @@ func (s *IQTestService) startIQRecovery(ctx context.Context, id int64, manual bo
 	}
 	now := time.Now()
 	next := nextIQScheduleRun(spec, now)
-	if !manual {
-		next = nextIQScheduleRun(spec, now.Truncate(time.Minute).Add(iqScheduleMinInterval-time.Nanosecond))
-	}
 	if !manual && !q.Deadline.After(now) {
 		return nil, store.ClaimIQRecovery(ctx, q, nil, false, next, "timeout")
 	}
