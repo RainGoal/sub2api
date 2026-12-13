@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/marketing"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
@@ -346,6 +347,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	handlerPaymentHandler := handler.NewPaymentHandler(paymentService, paymentConfigService)
 	handlerPaymentInvoiceHandler := handler.NewPaymentInvoiceHandler(paymentInvoiceService, paymentInvoiceConfigService, paymentInvoiceStorageService)
 	handlerPaymentCouponHandler := handler.NewPaymentCouponHandler(paymentCouponService)
+	marketingService := marketing.NewService(db)
+	marketingHandler := handler.NewMarketingHandler(marketingService)
 	paymentWebhookHandler := handler.NewPaymentWebhookHandler(paymentService, registry)
 	availableChannelHandler := handler.NewAvailableChannelHandler(channelService, apiKeyService, settingService)
 	modelPlazaService := service.NewModelPlazaService(channelRepository, groupRepository, pricingService, billingService, modelPricingResolver)
@@ -377,7 +380,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	claudePoolHandler := handler.NewClaudePoolHandler(claudePoolService)
 	idempotencyCleanupService := service.ProvideIdempotencyCleanupService(idempotencyRepository, configConfig)
 	openAIQuotaAutoResetService := service.ProvideOpenAIQuotaAutoResetService(accountRepository, openAIQuotaService, rateLimitService, idempotencyCoordinator, auditLogService, settingService, leaderLockCache)
-	handlers := handler.ProvideHandlers(authHandler, userHandler, mcpoAuthHandler, apiKeyHandler, usageHandler, redeemHandler, subscriptionHandler, announcementHandler, docsHandler, channelMonitorUserHandler, channelMonitorV2Handler, adminHandlers, manager, gatewayHandler, openAIGatewayHandler, handlerSettingHandler, totpHandler, passkeyHandler, handlerPaymentHandler, handlerPaymentInvoiceHandler, handlerPaymentCouponHandler, paymentWebhookHandler, availableChannelHandler, modelPlazaHandler, modelPlazaMonitorHandler, iqPublicHandler, asyncImageHandler, batchImageHandler, videoAssetHandler, studioHandler, handlerSalesHandler, claudePoolHandler, claudePoolService, idempotencyCoordinator, idempotencyCleanupService, openAIQuotaAutoResetService)
+	handlers := handler.ProvideHandlers(authHandler, userHandler, mcpoAuthHandler, apiKeyHandler, usageHandler, redeemHandler, subscriptionHandler, announcementHandler, docsHandler, channelMonitorUserHandler, channelMonitorV2Handler, adminHandlers, manager, gatewayHandler, openAIGatewayHandler, handlerSettingHandler, totpHandler, passkeyHandler, handlerPaymentHandler, handlerPaymentInvoiceHandler, handlerPaymentCouponHandler, marketingHandler, paymentWebhookHandler, availableChannelHandler, modelPlazaHandler, modelPlazaMonitorHandler, iqPublicHandler, asyncImageHandler, batchImageHandler, videoAssetHandler, studioHandler, handlerSalesHandler, claudePoolHandler, claudePoolService, idempotencyCoordinator, idempotencyCleanupService, openAIQuotaAutoResetService)
 	jwtAuthMiddleware := middleware.NewJWTAuthMiddleware(authService, userService, settingService, auditLogService)
 	optionalJWTAuthMiddleware := middleware.NewOptionalJWTAuthMiddleware(authService, userService, settingService, auditLogService)
 	adminAuthMiddleware := middleware.NewAdminAuthMiddleware(authService, userService, settingService, auditLogService)

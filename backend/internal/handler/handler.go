@@ -76,6 +76,7 @@ type Handlers struct {
 	Payment           *PaymentHandler
 	PaymentInvoice    *PaymentInvoiceHandler
 	PaymentCoupon     *PaymentCouponHandler
+	Marketing         *MarketingHandler
 	PaymentWebhook    *PaymentWebhookHandler
 	AvailableChannel  *AvailableChannelHandler
 	ModelPlaza        *ModelPlazaHandler

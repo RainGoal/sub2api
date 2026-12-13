@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/marketing"
 	"github.com/Wei-Shaw/sub2api/internal/requestaudit"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -221,6 +222,7 @@ func ProvideHandlers(
 	paymentHandler *PaymentHandler,
 	paymentInvoiceHandler *PaymentInvoiceHandler,
 	paymentCouponHandler *PaymentCouponHandler,
+	marketingHandler *MarketingHandler,
 	paymentWebhookHandler *PaymentWebhookHandler,
 	availableChannelHandler *AvailableChannelHandler,
 	modelPlazaHandler *ModelPlazaHandler,
@@ -240,6 +242,7 @@ func ProvideHandlers(
 	authHandler.claudePool = claudePool
 	userHandler.claudePool = claudePool
 	passkeyHandler.claudePool = claudePool
+	adminHandlers.User.SetMarketingService(marketingHandler.service)
 	return &Handlers{
 		Auth:              authHandler,
 		User:              userHandler,
@@ -262,6 +265,7 @@ func ProvideHandlers(
 		Payment:           paymentHandler,
 		PaymentInvoice:    paymentInvoiceHandler,
 		PaymentCoupon:     paymentCouponHandler,
+		Marketing:         marketingHandler,
 		PaymentWebhook:    paymentWebhookHandler,
 		AvailableChannel:  availableChannelHandler,
 		ModelPlaza:        modelPlazaHandler,
@@ -298,6 +302,8 @@ var ProviderSet = wire.NewSet(
 	NewPaymentHandler,
 	NewPaymentInvoiceHandler,
 	NewPaymentCouponHandler,
+	marketing.NewService,
+	NewMarketingHandler,
 	NewPaymentWebhookHandler,
 	NewAvailableChannelHandler,
 	NewModelPlazaHandler,

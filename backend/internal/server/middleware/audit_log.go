@@ -114,6 +114,11 @@ const auditCouponIssueCandidatesRoute = "GET /api/v1/admin/payment/coupons/:id/i
 
 // auditSensitiveReads 需要审计的敏感 GET 读取（method+FullPath → 动作名）。
 var auditSensitiveReads = map[string]string{
+	"GET /api/v1/admin/marketing/campaigns":                          "admin.marketing.campaigns.list",
+	"GET /api/v1/admin/marketing/campaigns/:id":                      "admin.marketing.campaigns.read",
+	"GET /api/v1/admin/marketing/campaigns/:id/stats":                "admin.marketing.campaigns.stats",
+	"GET /api/v1/admin/marketing/opt-outs":                           "admin.marketing.opt_outs.list",
+	"GET /api/v1/admin/marketing/assets/:id":                         "admin.marketing.assets.read",
 	"GET /api/v1/admin/payment/coupons":                              "admin.payment.coupons.list",
 	"GET /api/v1/admin/payment/coupons/:id":                          "admin.payment.coupons.read",
 	auditCouponIssueCandidatesRoute:                                  "admin.payment.coupons.issue.candidates.list",
@@ -247,7 +252,9 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 		// 只读取脱敏解析上限内的字节，超出部分与已读部分拼接回填，
 		// 避免大体积导入请求被完整复制进内存两次。
 		var bodyRedacted string
-		if _, omit := auditBodyOmittedRoutes[routeKey]; omit {
+		if strings.HasPrefix(c.FullPath(), "/api/v1/admin/marketing/") || strings.HasPrefix(c.FullPath(), "/api/v1/marketing/") {
+			bodyRedacted = "<marketing body omitted>"
+		} else if _, omit := auditBodyOmittedRoutes[routeKey]; omit {
 			bodyRedacted = "<credential-bearing body omitted>"
 		} else if _, omit := auditPrivateInvoiceBodies[routeKey]; omit {
 			bodyRedacted = "<invoice body omitted>"

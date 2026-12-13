@@ -39,5 +39,5 @@ func (h *UserHandler) Lookup(c *gin.Context) {
 	if response.ErrorFrom(c, err) {
 		return
 	}
-	response.Success(c, adminUserResponse(c, user))
+	h.respondUser(c, user)
 }

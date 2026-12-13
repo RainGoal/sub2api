@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/handler/quotaview"
+	"github.com/Wei-Shaw/sub2api/internal/marketing"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -29,6 +30,7 @@ type UserWithConcurrency struct {
 
 // UserHandler handles admin user management
 type UserHandler struct {
+	marketing             *marketing.Service
 	adminService          service.AdminService
 	concurrencyService    *service.ConcurrencyService
 	userPlatformQuotaRepo service.UserPlatformQuotaRepository // T13 admin quota view
@@ -181,6 +183,18 @@ func (h *UserHandler) List(c *gin.Context) {
 		return
 	}
 
+	var flags map[int64]bool
+	if h.marketing != nil {
+		ids := make([]int64, len(users))
+		for i := range users {
+			ids[i] = users[i].ID
+		}
+		flags, err = h.marketing.OptOutFlags(c.Request.Context(), ids)
+		if response.ErrorFrom(c, err) {
+			return
+		}
+	}
+
 	// Batch get current concurrency (nil map if unavailable)
 	var loadInfo map[int64]*service.UserLoadInfo
 	if len(users) > 0 && h.concurrencyService != nil {
@@ -200,6 +214,7 @@ func (h *UserHandler) List(c *gin.Context) {
 		out[i] = UserWithConcurrency{
 			AdminUser: *dto.UserFromServiceAdmin(&users[i]),
 		}
+		out[i].MarketingOptOut = flags[users[i].ID]
 		if info := loadInfo[users[i].ID]; info != nil {
 			out[i].CurrentConcurrency = info.CurrentConcurrency
 		}
@@ -251,7 +266,21 @@ func (h *UserHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, adminUserResponse(c, user))
+	h.respondUser(c, user)
+}
+
+func (h *UserHandler) SetMarketingService(s *marketing.Service) { h.marketing = s }
+
+func (h *UserHandler) respondUser(c *gin.Context, user *service.User) {
+	out := adminUserResponse(c, user)
+	if full, ok := out.(*dto.AdminUser); ok && full != nil && h.marketing != nil {
+		flags, err := h.marketing.OptOutFlags(c.Request.Context(), []int64{full.ID})
+		if response.ErrorFrom(c, err) {
+			return
+		}
+		full.MarketingOptOut = flags[full.ID]
+	}
+	response.Success(c, out)
 }
 
 // BindAuthIdentity manually binds a canonical auth identity to a user.
@@ -390,7 +419,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.UserFromServiceAdmin(user))
+	h.respondUser(c, user)
 }
 
 // Delete handles deleting a user
