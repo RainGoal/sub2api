@@ -9,8 +9,10 @@ import batchImage from './batchImage'
 import admin from './admin'
 import misc from './misc'
 import sales from './sales'
+import marketing from './marketing'
 
 export default {
+  marketing,
   docsAdmin,
   adminAccessKeys,
   mcp,

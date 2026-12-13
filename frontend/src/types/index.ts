@@ -103,6 +103,7 @@ export interface User {
 }
 
 export interface AdminUser extends User {
+  marketing_opt_out?: boolean
   permissions: string[] // Persisted grants in admin responses
   // 管理员备注（普通用户接口不返回）
   notes: string

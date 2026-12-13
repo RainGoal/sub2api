@@ -599,6 +599,20 @@
             />
           </template>
 
+          <template #cell-marketing_opt_out="{ row }">
+            <button
+              type="button" role="switch"
+              :aria-checked="!!row.marketing_opt_out"
+              :aria-label="t('marketing.optOut') + ' ' + row.email"
+              :title="t('marketing.globalHint')"
+              :disabled="row.marketing_opt_out == null || updatingMarketing.has(row.id)"
+              class="flex h-6 w-11 items-center rounded-full p-1 disabled:opacity-40"
+              :class="row.marketing_opt_out ? 'bg-primary-600' : 'bg-gray-400'"
+              @click.stop="toggleMarketing(row)"
+            >
+              <span class="h-4 w-4 rounded-full bg-white transition-transform" :class="{ 'translate-x-5': row.marketing_opt_out }" />
+            </button>
+          </template>
           <template #cell-status="{ value }">
             <div class="flex items-center gap-1.5">
               <span
@@ -829,6 +843,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useTableSelection } from '@/composables/useTableSelection'
+import { marketing, marketingError } from '@/api/admin/marketing'
 import { formatDateTime } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -932,6 +947,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'usage_antigravity', label: t('admin.users.columns.usageAntigravity'), sortable: false },
   { key: 'concurrency', label: t('admin.users.columns.concurrency'), sortable: true },
   { key: 'status', label: t('admin.users.columns.status'), sortable: true },
+  { key: 'marketing_opt_out', label: t('marketing.optOut'), sortable: false },
   { key: 'last_active_at', label: t('admin.users.columns.lastActive'), sortable: true },
   { key: 'last_used_at', label: t('admin.users.columns.lastUsed'), sortable: true },
   { key: 'created_at', label: t('admin.users.columns.created'), sortable: true },
@@ -1819,6 +1835,23 @@ const handleEdit = (user: AdminUser) => {
 const closeEditModal = () => {
   showEditModal.value = false
   editingUser.value = null
+}
+
+const updatingMarketing = ref(new Set<number>())
+async function toggleMarketing(user: AdminUser) {
+  if (updatingMarketing.value.has(user.id) || user.marketing_opt_out == null) return
+  updatingMarketing.value.add(user.id)
+  try {
+    const result = await marketing.setOptOut([user.id], !user.marketing_opt_out)
+    const row = users.value.find(item => item.id === user.id)
+    if (row) row.marketing_opt_out = result.marketing_opt_out
+    if (loading.value) void loadUsers()
+    appStore.showSuccess(t('marketing.saved'))
+  } catch (error) {
+    appStore.showError(marketingError(error, t))
+  } finally {
+    updatingMarketing.value.delete(user.id)
+  }
 }
 
 const handleToggleStatus = async (user: AdminUser) => {

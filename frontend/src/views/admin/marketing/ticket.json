@@ -1,0 +1,107 @@
+{
+  "name": "新人福利票券",
+  "priority": 10,
+  "starts_at": null,
+  "ends_at": null,
+  "audience": {
+    "type": "new",
+    "registered_from": null,
+    "registered_to": null,
+    "allowlist_enabled": false,
+    "allow_user_ids": [],
+    "exclude_user_ids": []
+  },
+  "trigger": {
+    "type": "first_entry",
+    "paths": [],
+    "delay_ms": 1000
+  },
+  "frequency": {
+    "type": "once",
+    "interval_days": null,
+    "max_impressions": 1
+  },
+  "creative": {
+    "template": "ticket",
+    "title": {
+      "zh-CN": "新人福利",
+      "en-US": "Welcome offer"
+    },
+    "body": {
+      "zh-CN": "加入通知群，了解体验额度领取方式。",
+      "en-US": "Join the community to learn how to request trial credits."
+    },
+    "mask_opacity": 0.5,
+    "animation": "scale",
+    "desktop": {
+      "width": 480,
+      "height": 400,
+      "radius": 16,
+      "asset_id": null,
+      "image_action": null,
+      "elements": [
+        {
+          "id": "group",
+          "type": "qr",
+          "x": 0.35,
+          "y": 0.3,
+          "w": 0.3,
+          "h": 0.36,
+          "action": {
+            "type": "community"
+          }
+        },
+        {
+          "id": "join",
+          "type": "button",
+          "x": 0.15,
+          "y": 0.78,
+          "w": 0.7,
+          "h": 0.12,
+          "label": {
+            "zh-CN": "查看社群",
+            "en-US": "View community"
+          },
+          "action": {
+            "type": "community"
+          }
+        }
+      ]
+    },
+    "mobile": {
+      "width": 320,
+      "height": 400,
+      "radius": 16,
+      "asset_id": null,
+      "image_action": null,
+      "elements": [
+        {
+          "id": "group",
+          "type": "qr",
+          "x": 0.3,
+          "y": 0.3,
+          "w": 0.4,
+          "h": 0.32,
+          "action": {
+            "type": "community"
+          }
+        },
+        {
+          "id": "join",
+          "type": "button",
+          "x": 0.1,
+          "y": 0.78,
+          "w": 0.8,
+          "h": 0.12,
+          "label": {
+            "zh-CN": "查看社群",
+            "en-US": "View community"
+          },
+          "action": {
+            "type": "community"
+          }
+        }
+      ]
+    }
+  }
+}
