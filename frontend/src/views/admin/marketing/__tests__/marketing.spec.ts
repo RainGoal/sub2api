@@ -66,6 +66,9 @@ describe('campaigns', () => {
     expect(marketingError({status:409},k=>k)).toBe('marketing.conflict')
   })
   it('rejects unsafe links and payment routes', () => {
+    for (const url of ['https://%65xample.test/path', 'https://example.test/a%3Fb', 'https://example.test/%00']) {
+      expect(safeTarget({type:'external',url})).toBe(false)
+    }
     for (const url of ['//example.test','javascript:alert(1)','https://a:b@example.test','https://x/?next=evil','https://x/%5c','https://x/#test']) {
       expect(safeTarget({type:'external',url})).toBe(false)
     }

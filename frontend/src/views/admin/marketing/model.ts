@@ -46,7 +46,7 @@ export function safeTarget(target: Target): boolean {
   if (target.type === 'community') return true
   if (target.type === 'internal') return internalPaths.includes(target.url)
   const url = target.url
-  if (target.type !== 'external' || !/^https:\/\/[^/@?#]+(?:\/|$)/i.test(url) || /\s/.test(url)) return false
+  if (target.type !== 'external' || !/^https:\/\/[^/@?#%]+(?:\/|$)/i.test(url) || /\s/.test(url)) return false
   try {
     const parsed = new URL(url)
     return !parsed.username && !parsed.password && !/[\\?#<>\p{Cc}]/u.test(decodeURIComponent(url))
