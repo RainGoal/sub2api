@@ -621,6 +621,18 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, requiresAdmin: true, title: 'Edit article', titleKey: 'docsAdmin.editPage', descriptionKey: 'docsAdmin.description' }
   },
   {
+    path: '/admin/marketing-campaigns',
+    name: 'AdminMarketingCampaigns',
+    component: () => import('@/views/admin/MarketingCampaignsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Marketing campaigns',
+      titleKey: 'marketing.title',
+      descriptionKey: 'marketing.description'
+    }
+  },
+  {
     path: '/admin/announcements',
     name: 'AdminAnnouncements',
     component: () => import('@/views/admin/AnnouncementsView.vue'),
