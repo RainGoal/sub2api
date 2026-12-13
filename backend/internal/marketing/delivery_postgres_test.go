@@ -178,8 +178,11 @@ func TestMarketingPostgres(t *testing.T) {
 	}
 	user = sessions[win]
 	r := results[win]
+	require.EqualValues(t, 30000, r.RemainingMS)
+	now = now.Add(2 * time.Second)
 	again, err := s.Claim(ctx, user, claims[win])
 	require.NoError(t, err)
+	require.EqualValues(t, 28000, again.RemainingMS)
 	require.Equal(t, *r.ID, *again.ID)
 	require.True(t, r.Expires.Equal(*again.Expires))
 	ev := Event{ID: *r.ID, Type: "close"}

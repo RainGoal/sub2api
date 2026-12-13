@@ -40,9 +40,15 @@ type Claim struct {
 	RequestID  string `json:"request_id"`
 }
 type Reservation struct {
-	ID      *string    `json:"delivery_id"`
-	Expires *time.Time `json:"expires_at"`
+	ID          *string    `json:"delivery_id"`
+	Expires     *time.Time `json:"expires_at"`
+	RemainingMS int64      `json:"remaining_ms,omitempty"`
 }
+
+func reservation(id string, expires, now time.Time) Reservation {
+	return Reservation{ID: &id, Expires: &expires, RemainingMS: expires.Sub(now).Milliseconds()}
+}
+
 type Event struct {
 	ID      string  `json:"delivery_id"`
 	Type    string  `json:"type"`
@@ -174,7 +180,7 @@ func (s *Service) Claim(ctx context.Context, user Session, in Claim) (Reservatio
 			if err != nil || c.Version != version || c.Status != "active" || c.audienceReason(u, now) != "eligible" {
 				return none, err
 			}
-			return Reservation{&id, &expires}, nil
+			return reservation(id, expires, now), nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return none, err
@@ -187,7 +193,7 @@ func (s *Service) Claim(ctx context.Context, user Session, in Claim) (Reservatio
 		expires = now.Add(30 * time.Second)
 		_, err = tx.ExecContext(ctx, `INSERT INTO marketing_deliveries(id,user_id,session_id,request_id,campaign_id,version,element_ids,expires_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, user.UserID, user.SID, in.RequestID, in.CampaignID, in.Version, pq.Array(winner.Creative.clickTargets()), expires)
-		return Reservation{&id, &expires}, err
+		return reservation(id, expires, now), err
 	})
 }
 

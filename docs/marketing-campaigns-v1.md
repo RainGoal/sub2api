@@ -94,10 +94,11 @@ U = `/marketing`，全部挂 authenticated 组，沿用 JWT、BackendModeUserGua
 | --- | --- | --- |
 | POST U/resolve | `{"path":"/dashboard","login":true}` | `{candidate:{id,version,delay_ms,creative}}` 或 `{"candidate":null}`，只读 |
 | GET U/assets/:id | 素材 ID，验证关联活动已生效且账号符合该活动受众和名单 | 二进制原图，无权或未知返回 404 |
-| POST U/claim | `{path,login,campaign_id,version,request_id}`，request_id 为每次尝试生成的随机 UUID，重试复用 | `{delivery_id,expires_at}`，无资格或冲突返回 `{"delivery_id":null,"expires_at":null}` |
+| POST U/claim | `{path,login,campaign_id,version,request_id}`，request_id 为每次尝试生成的随机 UUID，重试复用 | `{delivery_id,expires_at,remaining_ms}`，无资格或冲突返回 `{"delivery_id":null,"expires_at":null}` |
 | POST U/events | `{"delivery_id":"opaque","type":"click","element_id":"join"}` | `{"recorded":true}`，重复成功返回 `{"recorded":false}` |
 
 - resolve 后并行预载和等待非负 delay_ms，计时从当前安全入口就绪起算，示例约 1 秒。准备好再 claim。事务内按账号串行，重查会话、活动版本、最高优先级、名单和历史，只允许一个未过期占位。同一账号和 sid 重试已成功的 request_id 返回同一占位，不为重试续期或另发。delivery_id 为不可猜的随机字符串，绑定账号、会话、活动与版本。占位 30 秒，未展示自动失效，不计频控和统计。不同 request_id 并发只能有一个赢家。
+- remaining_ms 为服务端判定时距原占位到期的剩余毫秒数。客户端用单调时钟从本次请求发出时算起，重试仍受首次请求起 30 秒的限制。每轮实际查券开始即暂停营销，直到查券、提醒与飞入结束。登录活动在占位后、展示前被打断，恢复后若无候选，仅同账号、同次登录、同落地页可在占位期满后再查询一次。
 - 展示前再校验路由、前台状态、账号、无更高优先级弹窗和占位有效性。可见首帧立即发送 impression，事务内写唯一事件并将占位转为会话和账号曝光记录。曝光后仍可收同次点击和关闭，不因占位到期丢失。未曝光且占位过期返回 409，跨账号或跨会话返回 404。网络失败用原 delivery_id 重试，禁止重新打开以重发。
 - type 仅 impression、click、close。唯一键 (delivery_id,type)，数据库唯一约束兜底，先处理重复再判断过期。click 必须带有效 element_id（整图用 image，票券自带复制和邀请用 copy、invite，均为保留名），其他事件省略。只有真实用户操作计 click，不把扫码图片加载当点击。主动关闭含系统键和 Esc，跳转、换页及被抢占不算主动关闭。立即关闭不等网络，客户端按曝光、交互顺序发送，未收到曝光的交互返回 409，先重试曝光再补交互。
 - Stats 为 `{summary:Metrics,daily:[{date,...Metrics}]}`，按曝光所在日归属，升序补零。Metrics 含 impressions、clicks、closes、impression_users、click_users、close_users、click_rate、close_rate。人数按对应范围对 user_id 去重，汇总不累加每日人数。比率为点击或关闭次数除以曝光次数，0 到 1，分母为零返回 0。例，同一账号两次曝光，一次点击重试三次，一次主动关闭，统计为 2、1、1，三项人数均为 1，两率均为 0.5。界面明确点击不代表入群。
