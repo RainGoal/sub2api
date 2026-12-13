@@ -41,11 +41,13 @@ func marketingDB(t *testing.T) *sql.DB {
 	})
 	_, err = db.Exec(`CREATE TABLE users(id bigint PRIMARY KEY,email text,created_at timestamptz,deleted_at timestamptz)`)
 	require.NoError(t, err)
-	migration, err := migrations.FS.ReadFile("274_marketing_campaigns.sql")
-	require.NoError(t, err)
 	for range 2 {
-		_, err = db.Exec(string(migration))
-		require.NoError(t, err)
+		for _, name := range []string{"274_marketing_campaigns.sql", "275_marketing_campaigns_deleted_at.sql", "276_marketing_campaign_frequency.sql"} {
+			migration, err := migrations.FS.ReadFile(name)
+			require.NoError(t, err)
+			_, err = db.Exec(string(migration))
+			require.NoError(t, err)
+		}
 	}
 	return db
 }
@@ -124,7 +126,9 @@ func TestMarketingPostgres(t *testing.T) {
 	items, total, err := s.List(ctx, Page{Number: 1, Size: 10}, "active")
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
-	require.Equal(t, c.ID, items[0].ID)
+	require.Equal(t, dupe.ID, items[0].ID)
+	_, err = s.Save(ctx, Edit{ID: c.ID, Version: c.Version, Action: "delete"})
+	require.ErrorIs(t, err, ErrConflict)
 	_, err = s.UserAsset(ctx, Session{2, "A"}, asset.ID)
 	require.ErrorIs(t, err, ErrMissing)
 	img, err := s.UserAsset(ctx, user, asset.ID)
@@ -204,14 +208,25 @@ func TestMarketingPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, candidate)
 	require.Equal(t, dupe.ID, candidate.ID)
+	// A different campaign can reach the same session, but not repeat on another device.
+	other := Claim{Scene: scene, CampaignID: dupe.ID, Version: dupe.Version, RequestID: uuid.NewString()}
+	second, err := s.Claim(ctx, user, other)
+	require.NoError(t, err)
+	require.NotNil(t, second.ID)
+	record(Event{ID: *second.ID, Type: "impression"})
+	for _, session := range sessions {
+		candidate, err = s.Resolve(ctx, session, scene)
+		require.NoError(t, err)
+		require.Nil(t, candidate)
+	}
 	now = now.Add(24 * time.Hour)
 	candidate, err = s.Resolve(ctx, user, scene)
 	require.NoError(t, err)
-	require.Nil(t, candidate)
+	require.NotNil(t, candidate)
+	require.Equal(t, c.ID, candidate.ID)
 	join := "join"
 	record(Event{ID: ev.ID, Type: "click", Element: &join})
 	record(ev)
-	user = sessions[1-win]
 	input.RequestID = uuid.NewString()
 	next, err := s.Claim(ctx, user, input)
 	require.NoError(t, err)
@@ -233,4 +248,14 @@ func TestMarketingPostgres(t *testing.T) {
 	require.Equal(t, "ended", c.Status)
 	_, err = s.Save(ctx, Edit{ID: c.ID, Version: c.Version, Action: "publish"})
 	require.ErrorIs(t, err, ErrConflict)
+	_, err = s.Save(ctx, Edit{ID: c.ID, Version: c.Version - 1, Action: "delete"})
+	require.ErrorIs(t, err, ErrConflict)
+	save(Edit{ID: c.ID, Version: c.Version, Action: "delete"})
+	_, err = s.Get(ctx, c.ID)
+	require.ErrorIs(t, err, ErrMissing)
+	_, total, err = s.List(ctx, Page{Number: 1, Size: 10}, "")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM marketing_deliveries WHERE campaign_id=$1", c.ID).Scan(&count))
+	require.Positive(t, count)
 }

@@ -77,6 +77,27 @@ func TestMarketingEligibility(t *testing.T) {
 	require.Equal(t, "eligible", in.reason(u, start.Add(25*time.Hour), scene, h))
 }
 
+func TestImageOnlyMarketing(t *testing.T) {
+	for _, template := range []string{"poster", "custom", "cutout", "ticket", "notice", "image_text"} {
+		in := ticket(t, time.Now())
+		id := int64(1)
+		in.Creative.Template = template
+		in.Creative.Title, in.Creative.Body = Text{}, Text{}
+		for _, l := range []*Layout{&in.Creative.Desktop, &in.Creative.Mobile} {
+			l.AssetID, l.Elements = &id, []Element{}
+			l.ImageAction = &Action{"external", "https://example.org/"}
+		}
+		switch template {
+		case "poster", "custom", "cutout":
+			require.NoError(t, in.validate(true), template)
+			in.Creative.Title.ZH = "<unsafe>"
+			require.Error(t, in.validate(true))
+		default:
+			require.Error(t, in.validate(true), template)
+		}
+	}
+}
+
 func TestMarketingValidation(t *testing.T) {
 	for _, a := range []Action{{"external", "//example.org"}, {"external", "http://example.org"}, {"external", "https://name@example.org"}, {"external", "https://example.org/?next=x"}, {"external", "https://example.org/%0a"}, {"internal", "/login"}, {"internal", "/dashboard?url=x"}, {"internal", "/payment/result"}, {"community", "javascript:x"}} {
 		require.False(t, a.valid(), a)

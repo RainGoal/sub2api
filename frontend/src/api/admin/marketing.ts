@@ -49,7 +49,7 @@ export interface CampaignInput {
   creative: Creative
 }
 export const statuses = ['draft', 'scheduled', 'active', 'paused', 'ended'] as const
-export type Operation = 'publish' | 'pause' | 'end'
+export type Operation = 'publish' | 'pause' | 'end' | 'delete'
 export interface Campaign extends CampaignInput {
   id: number
   version: number

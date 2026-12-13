@@ -114,8 +114,9 @@ func selectCandidate(ctx context.Context, q queryer, user Session, scene Scene, 
 		return nil, err
 	}
 	var blocked bool
-	err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_deliveries WHERE user_id=$1 AND
- ((session_id=$2 AND impressed_at IS NOT NULL) OR (impressed_at IS NULL AND expires_at>$3)))`, u.id, user.SID, now).Scan(&blocked)
+	// Only competing reservations block all campaigns. Exposure history is per campaign.
+	err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_deliveries WHERE user_id=$1
+ AND impressed_at IS NULL AND expires_at>$2)`, u.id, now).Scan(&blocked)
 	if err != nil || blocked {
 		return nil, err
 	}

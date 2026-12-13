@@ -52,6 +52,24 @@ describe('campaigns', () => {
       expect(preset(key).desktop.asset_id).toBeNull()
     }
   })
+  it.each(['poster','custom','cutout'] as const)('publishes %s with an image and a whole-image link only', async template => {
+    const input = createInput()
+    input.starts_at = timestamp('2026-12-01T00:00')
+    const c = reactive(preset(template))
+    input.creative = c
+    c.desktop.asset_id = 12
+    c.desktop.image_action = {type:'external',url:'https://example.org/'}
+    const wrapper = mount(CreativeEditor,{global,props:{modelValue:c,device:'desktop',lang:'en-US'}})
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(validate(input,true)).toBe('needAssets')
+    await wrapper.findAll('button').find(b=>b.text()===messages.applyMobile)!.trigger('click')
+    expect(c.mobile.asset_id).toBe(12)
+    expect(c.mobile.image_action).toEqual(c.desktop.image_action)
+    expect(validate(input,true)).toBe('')
+    c.template = 'image_text'
+    expect(validate(input,true)).toBe('bilingual')
+  })
+
   it('preserves optimistic versions and copies to a separate draft', async () => {
     const row = { ...createInput(), id: 42, version: 9, status: 'scheduled' } as Campaign
     post.mockResolvedValue({ data: { status: 'draft' } })
@@ -59,6 +77,8 @@ describe('campaigns', () => {
     expect(post).toHaveBeenCalledWith('/admin/marketing/campaigns/42/copy',{ version:9, name:'new' })
     await marketing.status(row,'pause')
     expect(post).toHaveBeenCalledWith('/admin/marketing/campaigns/42/status',{ version:9, action:'pause' })
+    await marketing.status(row,'delete')
+    expect(post).toHaveBeenCalledWith('/admin/marketing/campaigns/42/status',{ version:9, action:'delete' })
     put.mockResolvedValue({ data: row })
     await marketing.save(createInput(row),row)
     expect(put.mock.calls[0][1]).not.toHaveProperty('status')

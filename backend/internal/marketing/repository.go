@@ -46,7 +46,7 @@ const columns = `id,version,name,priority,starts_at,ends_at,audience,trigger_con
 const statusExpr = `CASE WHEN state IN ('draft','ended') THEN state
  WHEN ends_at <= $1 THEN 'ended' WHEN state='paused' THEN 'paused'
  WHEN starts_at > $1 THEN 'scheduled' ELSE 'active' END`
-const active = `state='published' AND starts_at <= $1 AND (ends_at IS NULL OR ends_at > $1)`
+const active = `deleted_at IS NULL AND state='published' AND starts_at <= $1 AND (ends_at IS NULL OR ends_at > $1)`
 
 func scanCampaign(row interface{ Scan(...any) error }, extra ...any) (Campaign, error) {
 	var c Campaign
@@ -70,7 +70,7 @@ func scanCampaign(row interface{ Scan(...any) error }, extra ...any) (Campaign, 
 	return c, nil
 }
 func getCampaign(ctx context.Context, q queryer, id int64, at time.Time) (Campaign, error) {
-	return scanCampaign(q.QueryRowContext(ctx, `SELECT `+columns+","+statusExpr+` FROM marketing_campaigns WHERE id=$2`, at, id))
+	return scanCampaign(q.QueryRowContext(ctx, `SELECT `+columns+","+statusExpr+` FROM marketing_campaigns WHERE id=$2 AND deleted_at IS NULL`, at, id))
 }
 func (s *Service) Get(ctx context.Context, id int64) (Campaign, error) {
 	return getCampaign(ctx, s.db, id, s.now())
@@ -85,13 +85,13 @@ func (s *Service) List(ctx context.Context, p Page, status string) ([]Campaign, 
 	if !slices.Contains([]string{"", "active", "scheduled", "ended", "paused", "draft"}, status) {
 		return nil, 0, Invalid("status")
 	}
-	const filter = ` FROM marketing_campaigns WHERE strpos(lower(name),lower($2))>0 AND ($3='' OR (` + statusExpr + `)=$3)`
+	const filter = ` FROM marketing_campaigns WHERE deleted_at IS NULL AND strpos(lower(name),lower($2))>0 AND ($3='' OR (` + statusExpr + `)=$3)`
 	now := s.now()
 	var total int64
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+filter, now, p.Search, status).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+","+statusExpr+filter+` ORDER BY priority DESC,id LIMIT $4 OFFSET $5`, now, p.Search, status, p.Size, (p.Number-1)*p.Size)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+","+statusExpr+filter+` ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5`, now, p.Search, status, p.Size, (p.Number-1)*p.Size)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -170,7 +170,7 @@ func (s *Service) Save(ctx context.Context, e Edit) (Campaign, error) {
 		state := "draft"
 		if e.ID != 0 {
 			var version int64
-			err := tx.QueryRowContext(ctx, `SELECT version,state FROM marketing_campaigns WHERE id=$1 FOR UPDATE`, e.ID).Scan(&version, &state)
+			err := tx.QueryRowContext(ctx, `SELECT version,state FROM marketing_campaigns WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, e.ID).Scan(&version, &state)
 			if errors.Is(err, sql.ErrNoRows) {
 				return c, ErrMissing
 			}
@@ -193,6 +193,13 @@ func (s *Service) Save(ctx context.Context, e Edit) (Campaign, error) {
 				if c.Status == "ended" {
 					return c, ErrConflict
 				}
+			case e.Action == "delete":
+				if c.Status != "ended" {
+					return c, ErrConflict
+				}
+				err = tx.QueryRowContext(ctx, `UPDATE marketing_campaigns SET state='ended',deleted_at=$1,
+ updated_at=$1,version=version+1 WHERE id=$2 RETURNING version,updated_at`, now, c.ID).Scan(&c.Version, &c.Updated)
+				return c, err
 			case e.Action == "copy":
 				c.ID, c.Name, c.Starts, c.Ends, state = 0, e.Name, nil, nil, "draft"
 			default:

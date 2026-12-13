@@ -58,11 +58,11 @@ Campaign = Input 加 `id,version,status,created_at,updated_at`。version 从 1 �
 
 | 方法与路径 | 参数或请求体 | 成功 data |
 | --- | --- | --- |
-| GET C | page, page_size, search（名称）, status，均可省略 | Page&lt;Campaign&gt;，优先级降序，ID 升序 |
+| GET C | page, page_size, search（名称）, status，均可省略 | Page&lt;Campaign&gt;，创建时间降序，同一时间 ID 降序，不含已删除活动。投放排序不变 |
 | GET C/:id | 无 | Campaign |
 | POST C | Input | Campaign，始终 draft |
 | PUT C/:id | Input 加 version，完整替换，已结束禁止 | Campaign，保持发布意图，生效中修改须通过发布校验 |
-| POST C/:id/status | `{version,action}`，publish 用于草稿发布或暂停恢复，pause 用于已发布，end 用于已发布或暂停 | Campaign |
+| POST C/:id/status | `{version,action}`，publish 用于草稿发布或暂停恢复，pause 用于已发布，end 用于已发布或暂停，delete 仅限已结束（含自然到期） | Campaign，删除返回最后状态，保留曝光、统计和频控记录。版本或状态冲突 409，已删除 404 |
 | POST C/:id/copy | `{version,name}` | 新 ID 草稿，复用内容、素材、规则及活动名单，清空起止时间，无历史 |
 | POST M/resolve-users | `{identifiers:string[]}`，粘贴或文件解析的 ID/邮箱，逐个精确校验 | `{users:[{id,email}],errors:[{identifier,reason}]}`，按 ID 去重，错误 invalid 或 not_found，无写入 |
 | GET M/opt-outs | page, page_size, search（ID 或邮箱） | Page<{id,email}>，仅免打扰账号 |
@@ -80,7 +80,7 @@ Campaign = Input 加 `id,version,status,created_at,updated_at`。version 从 1 �
 
 ## 投放判定与账号频控
 
-1. 服务端从用户 JWT 中间件读取账号和 `ContextKeySessionID`。已核实 `service/auth_service.go` 的 sid 对应 refresh family，刷新沿用。缺 sid 静默跳过，不用前端自造身份。会话上限为同一 (user_id,sid) 跨活动、跨标签页最多一次真实曝光，跨日不重置。不同设备登录仍共用 (user_id,campaign_id) 历史。
+1. 服务端从用户 JWT 中间件读取账号和 `ContextKeySessionID`。缺 sid 静默跳过。会话用于绑定占位和事件。频控按 (user_id,campaign_id) 跨设备计算，同次登录可收到不同活动，跨日可再次匹配每日活动。
 2. 全局 marketing_opt_out 最高（opt_out，含复制和将来活动，不按企业类型批量推断），然后活动排除（excluded）。再校验时间窗口（not_started、ended）、基础人群（audience_mismatch）、白名单（allowlist_empty、not_allowlisted）。只选已发布生效的活动。试投跳过发布状态检查，按相同顺序返回原因。allowlist_enabled=false 忽略白名单，true 时取交集，空集零投放。系统公告等独立运行。
 3. audience.type 为 all、new 或 registered_range。new 要求账号 created_at >= starts_at，registered_range 使用 [registered_from,registered_to)，要求两端有值且递增。使用账号注册时间，不能拿首次访问时间替代。
 4. trigger.type 为 first_entry、login、page。first_entry 指活动生效后账号首次可展示的控制台入口（已鉴权 AppShell 子页，含 /dashboard 和直接深链），成功展示一次即止，搭配 once。login 仅成功登录后的第一次安全落地，含注册直接登录、二步验证完成、OAuth 成功，刷新令牌、恢复缓存和普通跳转不算登录。page 要求当前 route.path 精确匹配非空 paths，其他两类 paths=[]。同次进入可同时匹配多类，失败原因为 trigger_mismatch。
@@ -88,7 +88,9 @@ Campaign = Input 加 `id,version,status,created_at,updated_at`。version 从 1 �
 
 ## 用户接口与事件（新增）
 
-U = `/marketing`，全部挂 authenticated 组，沿用 JWT、BackendModeUserGuard、限流与审计。path 和 login 仅作场景信号，不影响账号权限、频控和登录上限。真实请求不接受 user_id、sid、模拟时间、名单或任意指定的统计值。接口不下发受众、内部名称、名单、统计及失败原因。
+U = `/marketing`，全部挂 authenticated 组，沿用 JWT、BackendModeUserGuard、限流与审计。path 和 login 仅作场景信号，不影响账号权限和频控。真实请求不接受 user_id、sid、模拟时间、名单或任意指定的统计值。接口不下发受众、内部名称、名单、统计及失败原因。
+
+前台安全页面首次就绪、重新进入或恢复可见时检查活动。未命中或弹窗关闭后等待 60 秒再次检查。周期检查不产生登录信号，不中断加载或已打开的弹窗。
 
 | 方法与路径 | 请求 | 成功 data |
 | --- | --- | --- |
@@ -112,6 +114,7 @@ U = `/marketing`，全部挂 authenticated 组，沿用 JWT、BackendModeUserGua
 
 ## 创意、素材和坐标
 
+- 纯图模板 poster、cutout 和 custom 可留空标题与正文，整图链接可选。ticket、notice 和 image_text 发布时仍需完整双语文案。
 - creative.template 固定枚举 ticket（票券分区与社群）、poster（全幅海报）、image_text（图文分栏或上下排）、notice（简约通知）、custom（自定义海报）、cutout（透明异形，保留 alpha）。不同模板有独立布局。内置预设可反复选择，从已存活动只复用 creative 或复制整个活动均可。海报、异形和图文发布须有图。title、body 均为 Text，纯图布局可用作无障碍说明。mask_opacity 在 [0,1]，animation 为 none、fade、scale 或 slide，遵循减少动效偏好。
 - desktop、mobile 独立指定，视口宽度 <= 640 CSS px 选 mobile。两份布局均需保存。width、height 为正整数设计像素，比例由两者决定，radius 为非负像素。画布居中、等比缩小到可用区，预留安全边距及关闭键区域。图片在画布内居中 contain，不裁切，整图铺满时设计比例与图片一致。预览与实投使用同一计算。
 - elements 为 button、qr、hotspot，id 在单布局内唯一，button 和 hotspot 需要双语 label，热点可用作无障碍标签。x,y 从设计画布左上角起，w,h 为宽高，均为相对**画布**的 0 到 1 小数，w,h>0、x+w<=1、y+h<=1。QR 保持正方形。拖动和缩放以实际画布边界逆算，不能包含预览容器边距。例，480×400 在 240×200 下，示例 group 左上为 (84,60)，宽高各 72。层级为系统关闭键、数组后项、前项、image_action。禁止点击冒泡双触发。关闭键在画布裁剪区外独立置顶，始终可见可点，无倒计时，支持键盘和焦点归还。

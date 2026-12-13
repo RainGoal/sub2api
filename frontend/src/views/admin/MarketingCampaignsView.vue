@@ -81,7 +81,7 @@ async function confirm() {
     if (action === 'copy') await marketing.copy(row, name.value.trim())
     else await marketing.status(row, action)
     panel.value = undefined
-    saved()
+    saved(action === 'copy', action === 'delete')
   } catch (e) { problem.value = marketingError(e, t) }
   finally { busy.value = false }
 }
@@ -89,10 +89,15 @@ function closeEditor() {
   mode.value = undefined
   void nextTick(() => opener?.focus())
 }
-function saved() {
+function saved(created = mode.value === 'create' || mode.value === 'reuse', deleted = false) {
   if (mode.value) closeEditor()
-  app.showSuccess(t('marketing.saved'))
-  void load(page.value)
+  if (created) {
+    search.value = ''
+    status.value = ''
+  }
+  app.showSuccess(t(deleted ? 'marketing.deleted' : 'marketing.saved'))
+  const previous = deleted && rows.value.length === 1 && page.value > 1
+  void load(created ? 1 : previous ? page.value - 1 : page.value)
 }
 onMounted(() => load())
 </script>
@@ -142,6 +147,7 @@ onMounted(() => load())
               <button v-if="['draft','paused'].includes(row.status)" @click="promptAction(row,'publish')">{{ t(row.status === 'draft' ? 'marketing.publish' : 'marketing.resume') }}</button>
               <button v-if="['scheduled','active'].includes(row.status)" @click="promptAction(row,'pause')">{{ t('marketing.pause') }}</button>
               <button v-if="!['draft','ended'].includes(row.status)" class="text-red-500" @click="promptAction(row,'end')">{{ t('marketing.end') }}</button>
+              <button v-if="row.status === 'ended'" class="text-red-600 dark:text-red-400" @click="promptAction(row,'delete')">{{ t('marketing.delete') }}</button>
             </fieldset>
           </template>
         </DataTable>
@@ -161,7 +167,7 @@ onMounted(() => load())
         <p v-if="panel === 'publish'">{{ localTime(selected.starts_at).replace('T',' ') }} UTC+8 · {{ t('marketing.' + selected.audience.type) }}</p>
         <p v-if="panel === 'publish' && selected.audience.allowlist_enabled && !selected.audience.allow_user_ids.length" class="text-amber-600">{{ t('marketing.allowlist_empty') }}</p>
         <p v-if="problem" role="alert" class="text-red-500">{{ problem }}</p>
-        <button class="btn btn-primary" :disabled="busy || (panel === 'copy' && !name.trim())" @click="confirm">{{ t('marketing.confirm') }}</button>
+        <button class="btn" :class="panel === 'delete' ? 'btn-danger' : 'btn-primary'" :disabled="busy || (panel === 'copy' && !name.trim())" @click="confirm">{{ t(panel === 'delete' ? 'marketing.delete' : 'marketing.confirm') }}</button>
       </div>
     </BaseDialog>
   </AppLayout>

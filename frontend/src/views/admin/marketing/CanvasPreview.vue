@@ -96,8 +96,10 @@ const frame = computed(() => {
 <template>
   <div class="stage" :style="{backgroundColor:'rgba(15,23,42,' + creative.mask_opacity + ')'}">
     <div :style="frame" class="relative">
-      <button type="button" class="absolute -top-10 right-0 z-10 grid h-8 w-8 place-items-center rounded-full bg-black/70 text-xl text-white"
-        :aria-label="t('marketing.close')" @click="emit('close')">×</button>
+      <button type="button" class="group absolute -top-10 right-0 z-10 grid h-10 w-10 place-items-center rounded-full"
+        :aria-label="t('marketing.close')" @click="emit('close')">
+        <span aria-hidden="true" class="grid h-[26px] w-[26px] place-items-center rounded-full bg-white/80 text-lg leading-none text-gray-900 group-hover:bg-white dark:bg-dark-800/80 dark:text-gray-100 dark:group-hover:bg-dark-800">×</span>
+      </button>
       <div ref="canvas" class="surface" :class="[creative.template, device, creative.animation, {editable}]"
         @pointermove="move" @lostpointercapture="drag = undefined" @pointerup="drag = undefined" @pointercancel="drag = undefined">
         <img v-if="asset && !failed" :src="asset" :alt="creative.title[lang]" class="art" draggable="false" @error="failed = true">

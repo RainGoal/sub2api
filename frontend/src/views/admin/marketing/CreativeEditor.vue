@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marketing, marketingError, templates, type Creative, type Region, type Template } from '@/api/admin/marketing'
-import { addRegion, fit, languages, preset, type Device, type Language } from './model'
+import { addRegion, fit, imageOnly, languages, preset, type Device, type Language } from './model'
 import TargetPicker from './TargetPicker.vue'
 
 const creative = defineModel<Creative>({ required: true })
@@ -20,6 +20,15 @@ watch(layout, () => { selected.value = undefined; error.value = '' })
 function choose(template: Template) {
   if (template === creative.value.template || !window.confirm(t('marketing.replace'))) return
   creative.value = preset(template)
+}
+function reusePoster() {
+  const source = layout.value
+  const target = creative.value[props.device === 'desktop' ? 'mobile' : 'desktop']
+  if (!source.asset_id || (target.asset_id || target.image_action || target.elements.length) && !window.confirm(t('marketing.replacePoster'))) return
+  target.asset_id = source.asset_id
+  target.image_action = source.image_action ? { ...source.image_action } : null
+  target.height = Math.max(1, Math.round(target.width * source.height / source.width))
+  for (const e of target.elements) fit(e, target)
 }
 function dimension(key: typeof sizeFields[number], value: number) {
   const l = layout.value
@@ -47,7 +56,7 @@ async function upload(event: Event) {
     }
     const asset = await marketing.upload(file)
     l.asset_id = asset.id
-    if (['custom','poster','cutout'].includes(creative.value.template)) {
+    if (imageOnly(creative.value.template)) {
       dimension('height', l.width * asset.height / asset.width)
     }
   } catch (e) { error.value = marketingError(e, t) }
@@ -60,12 +69,14 @@ async function upload(event: Event) {
       <button v-for="key in templates" :key="key" :aria-pressed="creative.template === key" class="btn"
         :class="creative.template === key ? 'btn-primary' : 'btn-secondary'" @click="choose(key)">{{ t('marketing.' + key) }}</button>
     </div>
-    <div v-for="key in (['title','body'] as const)" :key="key" class="grid gap-2 sm:grid-cols-2">
-      <label v-for="code in languages" :key="code">{{ t('marketing.' + (key === 'title' ? 'headline' : 'body')) }} · {{ code }}
-        <input v-if="key === 'title'" v-model="creative[key][code]" class="input">
-        <textarea v-else v-model="creative[key][code]" rows="2" class="input" />
-      </label>
-    </div>
+    <template v-if="!imageOnly(creative.template)">
+      <div v-for="key in (['title','body'] as const)" :key="key" class="grid gap-2 sm:grid-cols-2">
+        <label v-for="code in languages" :key="code">{{ t('marketing.' + (key === 'title' ? 'headline' : 'body')) }} · {{ code }}
+          <input v-if="key === 'title'" v-model="creative[key][code]" class="input">
+          <textarea v-else v-model="creative[key][code]" rows="2" class="input" />
+        </label>
+      </div>
+    </template>
     <div class="grid grid-cols-2 gap-3">
       <label>{{ t('marketing.mask') }} · {{ Math.round(creative.mask_opacity * 100) }}%
         <input v-model.number="creative.mask_opacity" type="range" class="block h-10 w-full" min="0" max="1" step="0.01">
@@ -95,6 +106,9 @@ async function upload(event: Event) {
     <div>
       {{ t('marketing.imageAction') }}
       <TargetPicker v-model="layout.image_action" optional />
+      <button v-if="imageOnly(creative.template) && layout.asset_id" type="button" class="btn btn-secondary btn-sm mt-2" @click="reusePoster">
+        {{ t(device === 'desktop' ? 'marketing.applyMobile' : 'marketing.applyDesktop') }}
+      </button>
     </div>
     <div class="flex flex-wrap gap-2 border-t pt-3 dark:border-dark-600">
       <button v-for="type in types" :key="type" class="btn btn-secondary btn-sm" @click="selected = addRegion(type,layout)">+ {{ t('marketing.' + type) }}</button>

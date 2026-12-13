@@ -79,6 +79,10 @@ export function addRegion(type: Region['type'], layout: Layout) {
   return region.id
 }
 
+export function imageOnly(template: Template) {
+  return ['poster', 'custom', 'cutout'].includes(template)
+}
+
 export function validate(input: CampaignInput, publish = false) {
   const { audience: a, trigger, frequency, creative: c, starts_at, ends_at } = input
   if (!input.name.trim() || !Number.isInteger(input.priority)) return 'namePriority'
@@ -91,7 +95,7 @@ export function validate(input: CampaignInput, publish = false) {
   if (!Number.isInteger(trigger.delay_ms) || trigger.delay_ms < 0 ||
     (frequency.type === 'interval' && !positive(frequency.interval_days)) ||
     (frequency.max_impressions !== null && !positive(frequency.max_impressions))) return 'badFrequency'
-  if (publish && languages.some(lang => !c.title[lang]?.trim() || !c.body[lang]?.trim())) return 'bilingual'
+  if (publish && !imageOnly(c.template) && languages.some(lang => !c.title[lang]?.trim() || !c.body[lang]?.trim())) return 'bilingual'
   for (const device of devices) {
     const l = c[device]
     if (!positive(l.width) || !positive(l.height) || !Number.isInteger(l.radius) || l.radius < 0) return 'dimensions'

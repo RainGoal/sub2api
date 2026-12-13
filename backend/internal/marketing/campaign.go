@@ -196,10 +196,11 @@ func (in Input) validate(publish bool) error {
 	if c.MaskOpacity < 0 || c.MaskOpacity > 1 || !slices.Contains([]string{"none", "scale", "fade", "slide"}, c.Animation) {
 		return Invalid("creative.animation")
 	}
-	if !c.Title.valid(publish) {
+	requireText := publish && (c.Template == "ticket" || c.Template == "notice" || c.Template == "image_text")
+	if !c.Title.valid(requireText) {
 		return Invalid("creative.title")
 	}
-	if !c.Body.valid(publish) {
+	if !c.Body.valid(requireText) {
 		return Invalid("creative.body")
 	}
 	needsImage := publish && c.Template != "ticket" && c.Template != "notice"
