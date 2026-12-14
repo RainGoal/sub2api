@@ -27,6 +27,16 @@ func marketingJSON(c *gin.Context, v any) bool {
 	}
 	return true
 }
+func (h *MarketingHandler) Center(c *gin.Context) {
+	var scene marketing.Scene
+	user, ok := marketingSession(c)
+	if !ok || !marketingJSON(c, &scene) {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	result, err := h.service.Center(c.Request.Context(), user, scene)
+	marketingResult(c, result, err)
+}
 func marketingResult(c *gin.Context, result any, err error) {
 	if !response.ErrorFrom(c, err) {
 		response.Success(c, result)

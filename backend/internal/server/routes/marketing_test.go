@@ -50,7 +50,7 @@ func TestMarketingRouteContract(t *testing.T) {
 		require.Equal(t, 401, send(method, "admin/marketing/"+path, "", "").Code, route)
 		require.Equal(t, 403, send(method, "admin/marketing/"+path, "user", "").Code, route)
 	}
-	for _, path := range []string{"resolve", "claim", "events"} {
+	for _, path := range []string{"resolve", "center", "claim", "events"} {
 		require.Equal(t, 401, send("POST", "marketing/"+path, "", "{}").Code)
 		for _, body := range []string{`{"user_id":1}`, `{"sid":"fake"}`, `{"at":"2000"}`, `{"audience":{}}`, `{}{}`} {
 			w := send("POST", "marketing/"+path, "user", body)
@@ -63,6 +63,9 @@ func TestMarketingRouteContract(t *testing.T) {
 	w := send("POST", "marketing/resolve", "user", `{"path":"/dashboard","login":true}`)
 	require.Equal(t, "/api/v1/marketing/resolve", w.Header().Get("X-Audit"))
 	require.JSONEq(t, `{"code":0,"message":"success","data":{"candidate":null}}`, w.Body.String())
+	w = send("POST", "marketing/center", "user", `{"path":"/dashboard","login":true}`)
+	require.Equal(t, "/api/v1/marketing/center", w.Header().Get("X-Audit"))
+	require.JSONEq(t, `{"code":0,"message":"success","data":{"enabled":false,"items":[]}}`, w.Body.String())
 	w = send("POST", "marketing/claim", "user", `{"path":"/dashboard","login":false}`)
 	require.JSONEq(t, `{"code":0,"message":"success","data":{"delivery_id":null,"expires_at":null}}`, w.Body.String())
 	w = send("PUT", "admin/marketing/opt-outs", "admin", `{"user_ids":[1]}`)

@@ -35,11 +35,13 @@ type Candidate struct {
 }
 type Claim struct {
 	Scene
+	Mode       string `json:"mode,omitempty"`
 	CampaignID int64  `json:"campaign_id"`
 	Version    int64  `json:"version"`
 	RequestID  string `json:"request_id"`
 }
 type Reservation struct {
+	ViewOnly    bool       `json:"view_only,omitempty"`
 	ID          *string    `json:"delivery_id"`
 	Expires     *time.Time `json:"expires_at"`
 	RemainingMS int64      `json:"remaining_ms,omitempty"`
@@ -106,40 +108,11 @@ func (s *Service) Simulate(ctx context.Context, in Simulation) (Decision, error)
 }
 
 func selectCandidate(ctx context.Context, q queryer, user Session, scene Scene, now time.Time) (*Candidate, error) {
-	if user.SID == "" || !consolePath(scene.Path) {
-		return nil, nil
-	}
-	u, err := loadAccount(ctx, q, user.UserID)
-	if err != nil || u.optOut {
+	group, err := collect(ctx, q, user, scene, now, true)
+	if err != nil || len(group.Items) == 0 {
 		return nil, err
 	}
-	var blocked bool
-	// Only competing reservations block all campaigns. Exposure history is per campaign.
-	err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_deliveries WHERE user_id=$1
- AND impressed_at IS NULL AND expires_at>$2)`, u.id, now).Scan(&blocked)
-	if err != nil || blocked {
-		return nil, err
-	}
-	rows, err := q.QueryContext(ctx, `SELECT `+columns+`,'active',h.impressions,h.last_seen
- FROM marketing_campaigns c CROSS JOIN LATERAL (
-   SELECT count(*) AS impressions,max(impressed_at) AS last_seen
-   FROM marketing_deliveries WHERE user_id=$2 AND campaign_id=c.id AND impressed_at IS NOT NULL
- ) h WHERE `+active+` ORDER BY priority DESC,id`, now, u.id)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var h history
-		c, err := scanCampaign(rows, &h.count, &h.last)
-		if err != nil {
-			return nil, err
-		}
-		if c.reason(u, now, scene, h) == "eligible" {
-			return &Candidate{c.ID, c.Version, c.Trigger.Delay, c.Creative}, nil
-		}
-	}
-	return nil, rows.Err()
+	return &group.Items[0].Candidate, nil
 }
 func (s *Service) Resolve(ctx context.Context, user Session, scene Scene) (*Candidate, error) {
 	return selectCandidate(ctx, s.db, user, scene, s.now())
@@ -154,6 +127,9 @@ func (s *Service) Claim(ctx context.Context, user Session, in Claim) (Reservatio
 	none := Reservation{}
 	if user.SID == "" {
 		return none, nil
+	}
+	if in.Mode != "" && in.Mode != "auto" && in.Mode != "manual" {
+		return none, Invalid("mode")
 	}
 	if !validUUID(in.RequestID) || in.CampaignID <= 0 || in.Version <= 0 {
 		return none, Invalid("claim")
@@ -186,7 +162,16 @@ func (s *Service) Claim(ctx context.Context, user Session, in Claim) (Reservatio
 		if !errors.Is(err, sql.ErrNoRows) {
 			return none, err
 		}
-		winner, err := selectCandidate(ctx, tx, user, in.Scene, now)
+		var winner *Candidate
+		if in.Mode == "" {
+			winner, err = selectCandidate(ctx, tx, user, in.Scene, now)
+		} else {
+			var viewOnly bool
+			winner, viewOnly, err = centerChoice(ctx, tx, user, in, now)
+			if viewOnly {
+				return Reservation{ViewOnly: true}, nil
+			}
+		}
 		if err != nil || winner == nil || winner.ID != in.CampaignID || winner.Version != in.Version {
 			return none, err
 		}

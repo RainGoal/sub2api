@@ -135,3 +135,14 @@ func TestMarketingAssetValidation(t *testing.T) {
 	_, err = decodeAsset(make([]byte, MaxAssetBytes+1))
 	require.ErrorIs(t, err, ErrTooLarge)
 }
+
+func TestMarketingCard(t *testing.T) {
+	in := ticket(t, time.Now())
+	in.Creative.Card = &Card{Title: Text{ZH: "New"}}
+	require.NoError(t, in.validate(true))
+	in.Creative.Card.Summary.EN = "<unsafe>"
+	require.Error(t, in.validate(true))
+	id := int64(-1)
+	in.Creative.Card = &Card{AssetID: &id}
+	require.Error(t, in.validate(true))
+}

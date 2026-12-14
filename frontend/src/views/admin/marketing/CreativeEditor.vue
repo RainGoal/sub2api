@@ -41,7 +41,31 @@ function coordinate(e: Region, key: typeof fields[number], value: number) {
   e[key] = Math.max(key === 'w' || key === 'h' ? 0.001 : 0, value / 100)
   fit(e, layout.value)
 }
-async function upload(event: Event) {
+const card = computed(() => creative.value.card)
+function ensureCard() {
+  return creative.value.card ??= { title: { 'zh-CN': '', 'en-US': '' }, summary: { 'zh-CN': '', 'en-US': '' }, asset_id: null }
+}
+function setCardText(key: 'title' | 'summary', lang: Language, event: Event) {
+  ensureCard()[key][lang] = (event.target as HTMLInputElement).value
+}
+const thumbnail = ref('')
+watch(() => card.value?.asset_id, async (id, _, cleanup) => {
+  thumbnail.value = ''
+  if (!id) return
+  let cancelled = false
+  let url = ''
+  cleanup(() => {
+    cancelled = true
+    if (url) URL.revokeObjectURL(url)
+  })
+  try {
+    const asset = await marketing.asset(id)
+    if (!cancelled) thumbnail.value = url = URL.createObjectURL(asset)
+  } catch {
+    if (!cancelled) error.value = t('marketing.assetError')
+  }
+}, { immediate: true })
+async function upload(event: Event, isCard = false) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -55,6 +79,10 @@ async function upload(event: Event) {
       return
     }
     const asset = await marketing.upload(file)
+    if (isCard) {
+      ensureCard().asset_id = asset.id
+      return
+    }
     l.asset_id = asset.id
     if (imageOnly(creative.value.template)) {
       dimension('height', l.width * asset.height / asset.width)
@@ -100,9 +128,25 @@ async function upload(event: Event) {
         <input type="file" class="mt-1 block w-full" accept="image/png,image/webp,image/jpeg" @change="upload">
       </label>
       <button v-if="layout.asset_id" class="btn btn-secondary" @click="layout.asset_id = null">{{ t('marketing.remove') }} #{{ layout.asset_id }}</button>
-      <p v-if="busy">{{ t('marketing.loading') }}</p>
-      <p v-if="error" class="text-red-500" role="alert">{{ error }}</p>
     </div>
+    <details class="border-t pt-3 dark:border-dark-600" :open="!!card?.asset_id || undefined">
+      <summary class="cursor-pointer font-medium">{{ t('marketing.card') }}</summary>
+      <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ t('marketing.cardHint') }}</p>
+      <div v-for="key in (['title', 'summary'] as const)" :key="key" class="mt-3 grid gap-2 sm:grid-cols-2">
+        <label v-for="code in languages" :key="code">{{ t(key === 'title' ? 'marketing.cardTitle' : 'marketing.cardSummary') }} · {{ code }}
+          <input class="input" :value="card?.[key][code]" :maxlength="key === 'title' ? 48 : 100" @input="setCardText(key, code, $event)">
+        </label>
+      </div>
+      <label class="mt-3 block">{{ t('marketing.cardImage') }}
+        <input type="file" class="mt-1 block w-full" accept="image/png,image/webp,image/jpeg" @change="upload($event, true)">
+      </label>
+      <div v-if="card?.asset_id" class="mt-2 flex items-center gap-3">
+        <img v-if="thumbnail" :src="thumbnail" alt="" class="h-16 w-24 rounded-md object-contain">
+        <button class="btn btn-secondary btn-sm" type="button" @click="card.asset_id = null">{{ t('marketing.remove') }} #{{ card.asset_id }}</button>
+      </div>
+    </details>
+    <p v-if="busy">{{ t('marketing.loading') }}</p>
+    <p v-if="error" class="text-red-500" role="alert">{{ error }}</p>
     <div>
       {{ t('marketing.imageAction') }}
       <TargetPicker v-model="layout.image_action" optional />

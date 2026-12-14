@@ -23,6 +23,7 @@ export interface Layout {
 export const templates = ['ticket', 'poster', 'image_text', 'notice', 'custom', 'cutout'] as const
 export type Template = typeof templates[number]
 export interface Creative {
+  card?: { title: Text, summary: Text, asset_id: number | null }
   template: Template
   title: Text
   body: Text

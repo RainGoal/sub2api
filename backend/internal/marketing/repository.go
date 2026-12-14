@@ -124,10 +124,14 @@ func references(ctx context.Context, q queryer, in Input) error {
 			return Invalid("audience")
 		}
 	}
-	for _, l := range []Layout{in.Creative.Desktop, in.Creative.Mobile} {
-		if l.AssetID != nil {
+	ids := []*int64{in.Creative.Desktop.AssetID, in.Creative.Mobile.AssetID}
+	if card := in.Creative.Card; card != nil {
+		ids = append(ids, card.AssetID)
+	}
+	for _, id := range ids {
+		if id != nil {
 			var ok bool
-			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_assets WHERE id=$1)`, *l.AssetID).Scan(&ok); err != nil {
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_assets WHERE id=$1)`, *id).Scan(&ok); err != nil {
 				return err
 			}
 			if !ok {

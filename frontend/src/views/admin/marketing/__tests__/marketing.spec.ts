@@ -33,6 +33,18 @@ const resolution = { data: { users: [user], errors: [] } }
 beforeEach(() => vi.resetAllMocks())
 
 describe('campaigns', () => {
+  it('keeps card metadata optional and separate from the uploaded poster', async () => {
+    const c = reactive(preset('cutout'))
+    const wrapper = mount(CreativeEditor, {global, props:{modelValue:c, device:'desktop',lang:'zh-CN'}})
+    expect(c.card).toBeUndefined()
+    await wrapper.get('details input').setValue('领体验金')
+    expect(c.card?.title['zh-CN']).toBe('领体验金')
+    expect(c.title['zh-CN']).toBe('')
+    expect(c.desktop.asset_id).toBeNull()
+    expect(c.mobile.asset_id).toBeNull()
+    expect(c.card?.asset_id).toBeNull()
+  })
+
   it('keeps presets independent and checks both assets on publish', () => {
     const input = createInput()
     expect(input.trigger).toEqual({ type: 'first_entry', paths: [], delay_ms: 1000 })

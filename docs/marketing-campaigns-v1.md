@@ -105,6 +105,12 @@ U = `/marketing`，全部挂 authenticated 组，沿用 JWT、BackendModeUserGua
 - type 仅 impression、click、close。唯一键 (delivery_id,type)，数据库唯一约束兜底，先处理重复再判断过期。click 必须带有效 element_id（整图用 image，票券自带复制和邀请用 copy、invite，均为保留名），其他事件省略。只有真实用户操作计 click，不把扫码图片加载当点击。主动关闭含系统键和 Esc，跳转、换页及被抢占不算主动关闭。立即关闭不等网络，客户端按曝光、交互顺序发送，未收到曝光的交互返回 409，先重试曝光再补交互。
 - Stats 为 `{summary:Metrics,daily:[{date,...Metrics}]}`，按曝光所在日归属，升序补零。Metrics 含 impressions、clicks、closes、impression_users、click_users、close_users、click_rate、close_rate。人数按对应范围对 user_id 去重，汇总不累加每日人数。比率为点击或关闭次数除以曝光次数，0 到 1，分母为零返回 0。例，同一账号两次曝光，一次点击重试三次，一次主动关闭，统计为 2、1、1，三项人数均为 1，两率均为 0.5。界面明确点击不代表入群。
 
+### 多活动投放（兼容原有单项接口）
+
+- 登录用户以 JWT 会话调用 `POST /api/v1/marketing/center`，请求与 resolve 相同。响应 data 为 `{enabled:boolean,items:[{id,version,delay_ms,creative,automatic:boolean}]}`。无有效会话、非控制台路径或营销免打扰返回 enabled=false 和空数组。前端仅在 enabled 且有活动时渲染入口。只返回当前有效且受众匹配的活动，按优先级降序、同级 ID 升序，不返回内部名称或人群。automatic 另受触发、频控及占位约束。回看时重新查询。
+- claim 可额外传 `mode`。省略时沿用单项首选校验。auto 按选中项复查自动触发和频控，manual 在主动选择时复查版本、状态和受众。已达频控的手动回看返回 `{view_only:true,delivery_id:null,expires_at:null}`，不追加曝光。其余成功占位照常上报 events。仅成为主画面的活动上报曝光，切换卡片不构成营销链接点击。未认证 401，非法参数 400 MARKETING_INVALID，其他错误沿用原契约。
+- creative.card 为可选公开信息，含 title、summary（均为双语对象，允许留空）及 asset_id（可空）。不填时沿用主海报或公开文案。自动弹窗关闭后同一浏览器同账号本批活动当天不再主动弹出，新活动独立触发。
+
 ## 弹窗协调与社群
 
 - 在 `src/layouts/AppShell.vue` 与 AnnouncementCenter、CouponArrivalHost 同级协调。优先顺序为必要提示和支付授权保护、重要公告、到账优惠券、营销。等待公告加载及 currentPopup 和退场、券初查及 arrivals、飞入动画结束。现有 `stores/coupons.ts` 的 checking 是私有变量，需最小暴露就绪信号或共享完成通知。不要代替用户确认券或标记公告已读。

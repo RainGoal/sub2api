@@ -112,7 +112,7 @@ func (s *Service) UserAsset(ctx context.Context, user Session, id int64) (Asset,
 	}
 	now := s.now()
 	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+`,'active' FROM marketing_campaigns WHERE `+active+` AND
- (creative->'desktop'->>'asset_id'=$2 OR creative->'mobile'->>'asset_id'=$2)`, now, fmt.Sprint(id))
+ (creative->'desktop'->>'asset_id'=$2 OR creative->'mobile'->>'asset_id'=$2 OR creative->'card'->>'asset_id'=$2)`, now, fmt.Sprint(id))
 	if err != nil {
 		return Asset{}, err
 	}

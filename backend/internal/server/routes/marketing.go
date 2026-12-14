@@ -39,6 +39,7 @@ func registerMarketingUserRoutes(authenticated *gin.RouterGroup, h *handler.Mark
 	}
 	m := authenticated.Group("/marketing")
 	m.POST("/resolve", h.Resolve)
+	m.POST("/center", h.Center)
 	m.POST("/claim", h.Claim)
 	m.POST("/events", h.Record)
 	m.GET("/assets/:id", h.UserAsset)

@@ -48,7 +48,13 @@ type Layout struct {
 	ImageAction *Action   `json:"image_action"`
 	Elements    []Element `json:"elements"`
 }
+type Card struct {
+	Title   Text   `json:"title"`
+	Summary Text   `json:"summary"`
+	AssetID *int64 `json:"asset_id"`
+}
 type Creative struct {
+	Card        *Card   `json:"card,omitempty"`
 	Template    string  `json:"template"`
 	Title       Text    `json:"title"`
 	Body        Text    `json:"body"`
@@ -203,6 +209,9 @@ func (in Input) validate(publish bool) error {
 	if !c.Body.valid(requireText) {
 		return Invalid("creative.body")
 	}
+	if card := c.Card; card != nil && (!card.Title.valid(false) || !card.Summary.valid(false) || (card.AssetID != nil && *card.AssetID <= 0)) {
+		return Invalid("creative.card")
+	}
 	needsImage := publish && c.Template != "ticket" && c.Template != "notice"
 	if !c.Desktop.valid(publish, needsImage) {
 		return Invalid("creative.desktop")
@@ -256,10 +265,17 @@ func (in Input) reason(u account, now time.Time, scene Scene, h history) string 
 	if r := in.audienceReason(u, now); r != "eligible" {
 		return r
 	}
-	t, f := in.Trigger, in.Frequency
+	return in.triggerReason(now, scene, h)
+}
+func (in Input) triggerReason(now time.Time, scene Scene, h history) string {
+	t := in.Trigger
 	if !consolePath(scene.Path) || t.Type == "login" && !scene.Login || t.Type == "page" && !slices.Contains(t.Paths, scene.Path) {
 		return "trigger_mismatch"
 	}
+	return in.frequencyReason(now, h)
+}
+func (in Input) frequencyReason(now time.Time, h history) string {
+	f := in.Frequency
 	if f.Max != nil && h.count >= *f.Max {
 		return "cap_reached"
 	}

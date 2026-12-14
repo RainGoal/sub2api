@@ -259,3 +259,73 @@ func TestMarketingPostgres(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM marketing_deliveries WHERE campaign_id=$1", c.ID).Scan(&count))
 	require.Positive(t, count)
 }
+
+func TestMarketingCenter(t *testing.T) {
+	ctx := t.Context()
+	db := marketingDB(t)
+	s := NewService(db)
+	now := s.now()
+	s.now = func() time.Time { return now }
+	_, err := db.Exec(`INSERT INTO users VALUES (1,'one@example.invalid',$1,NULL),(2,'two@example.invalid',$1,NULL)`, now)
+	require.NoError(t, err)
+	user, scene := Session{1, "A"}, Scene{Path: "/dashboard"}
+	in := ticket(t, now)
+	in.Audience.AllowEnabled = true
+	in.Audience.Allow = []int64{1}
+	asset, err := s.Upload(ctx, testPNG(t, 5))
+	require.NoError(t, err)
+	in.Creative.Card = &Card{Title: Text{ZH: "领取"}, AssetID: &asset.ID}
+	publish := func(priority int) Campaign {
+		in.Priority = priority
+		c, err := s.Save(ctx, Edit{Input: &in})
+		require.NoError(t, err)
+		c, err = s.Save(ctx, Edit{ID: c.ID, Version: c.Version, Action: "publish"})
+		require.NoError(t, err)
+		return c
+	}
+	a, b := publish(1), publish(9)
+	in.Trigger.Type = "login"
+	login := publish(15)
+	list := func(who Session) Center {
+		v, err := s.Center(ctx, who, scene)
+		require.NoError(t, err)
+		return v
+	}
+	center := list(user)
+	require.True(t, center.Enabled)
+	require.Len(t, center.Items, 3)
+	require.Equal(t, login.ID, center.Items[0].ID)
+	require.False(t, center.Items[0].Automatic)
+	require.True(t, center.Items[1].Automatic)
+	require.Equal(t, b.ID, center.Items[1].ID)
+	require.Equal(t, a.ID, center.Items[2].ID)
+	require.Empty(t, list(Session{2, "B"}).Items)
+	_, err = s.UserAsset(ctx, user, asset.ID)
+	require.NoError(t, err)
+	_, err = s.UserAsset(ctx, Session{2, "B"}, asset.ID)
+	require.ErrorIs(t, err, ErrMissing)
+	claim := func(c Campaign, mode string) Reservation {
+		v, err := s.Claim(ctx, user, Claim{Scene: scene, CampaignID: c.ID, Version: c.Version, RequestID: uuid.NewString(), Mode: mode})
+		require.NoError(t, err)
+		return v
+	}
+	require.Nil(t, claim(login, "auto").ID)
+	require.Nil(t, claim(a, "").ID)
+	r := claim(a, "manual")
+	require.NotNil(t, r.ID)
+	require.Nil(t, claim(b, "auto").ID)
+	_, err = s.Record(ctx, user, Event{ID: *r.ID, Type: "impression"})
+	require.NoError(t, err)
+	require.True(t, claim(a, "manual").ViewOnly)
+	require.Nil(t, claim(a, "auto").ID)
+	stats, err := s.Stats(ctx, b.ID, "", "")
+	require.NoError(t, err)
+	require.Zero(t, stats.Summary.Impressions)
+	_, err = s.SetOptOuts(ctx, []int64{1}, true)
+	require.NoError(t, err)
+	require.False(t, list(user).Enabled)
+	require.Empty(t, list(user).Items)
+	require.Equal(t, Reservation{}, claim(a, "manual"))
+	_, err = s.UserAsset(ctx, user, asset.ID)
+	require.ErrorIs(t, err, ErrMissing)
+}
