@@ -982,7 +982,7 @@ func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID 
 
 	// 检查账号是否需要清理粘性会话
 	// Check if sticky session should be cleared
-	if shouldClearStickySessionForGroup(account, requestedModel, groupID) {
+	if shouldClearStickySessionForGroup(account, requestedModel, groupID) || checkTimeoutDispatch(ctx, s.timeoutService, derefGroupID(groupID), account.ID) != nil {
 		_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 		return nil
 	}
@@ -1223,7 +1223,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		if accountID > 0 && !isExcluded(accountID) {
 			account, err := s.getSchedulableAccount(ctx, accountID)
 			if err == nil {
-				clearSticky := shouldClearStickySessionForGroup(account, requestedModel, groupID)
+				clearSticky := shouldClearStickySessionForGroup(account, requestedModel, groupID) || checkTimeoutDispatch(ctx, s.timeoutService, derefGroupID(groupID), account.ID) != nil
 				if clearSticky {
 					_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 				}
@@ -1533,7 +1533,7 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 		if err != nil {
 			return accounts, err
 		}
-		accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, filterIQGroupAccounts(accounts, groupID))
+		accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, filterTimeoutAccounts(ctx, s.timeoutService, groupID, filterIQGroupAccounts(accounts, groupID)))
 		if platform == PlatformGrok {
 			accounts = s.filterGrokFreeQuotaAccountsForOpenAI(ctx, accounts)
 		}
@@ -1551,7 +1551,7 @@ func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, grou
 	if err != nil {
 		return nil, fmt.Errorf("query accounts failed: %w", err)
 	}
-	accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, filterIQGroupAccounts(accounts, groupID))
+	accounts = s.filterOpenAIAccountsBySchedulingThreshold(ctx, filterTimeoutAccounts(ctx, s.timeoutService, groupID, filterIQGroupAccounts(accounts, groupID)))
 	if platform == PlatformGrok {
 		accounts = s.filterGrokFreeQuotaAccountsForOpenAI(ctx, accounts)
 	}

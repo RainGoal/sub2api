@@ -498,6 +498,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/timeout-isolation',
+    name: 'AdminTimeoutIsolation',
+    component: () => import('@/views/admin/TimeoutIsolationView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Timeout Isolation',
+      titleKey: 'admin.timeoutIsolation.title',
+      descriptionKey: 'admin.timeoutIsolation.description'
+    }
+  },
+  {
     path: '/admin/iq-tests',
     name: 'AdminIQTests',
     component: () => import('@/views/admin/IQTestsView.vue'),

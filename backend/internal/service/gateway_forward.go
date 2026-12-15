@@ -93,6 +93,12 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if parsed == nil {
 		return nil, fmt.Errorf("parse request: empty request")
 	}
+	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, parsed.Body.Bytes(), false)
+	defer func() {
+		if result != nil {
+			timed.success(err == nil && !result.ClientDisconnect, result.FirstTokenMs)
+		}
+	}()
 	// API-key mappings and OAuth native IDs are resolved before mimicry.
 	validationModel := parsed.Model
 	if account != nil {
@@ -404,7 +410,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		lastWireBody = wireBody
 
 		// 发送请求
-		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
+		resp, err = s.doTimeoutUpstream(upstreamReq, proxyURL, account, tlsProfile)
 		if err != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()

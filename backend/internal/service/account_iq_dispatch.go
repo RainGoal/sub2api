@@ -27,6 +27,9 @@ type iqDispatchGroupKey struct{}
 // DispatchContext keeps the effective fallback group local to this attempt.
 // The authenticated group remains unchanged for billing and permissions.
 func (s *AccountSelectionResult) DispatchContext(ctx context.Context) context.Context {
+	if s != nil && s.timeoutDispatch != nil {
+		ctx = context.WithValue(ctx, timeoutDispatchKey{}, s.timeoutDispatch)
+	}
 	if s == nil || s.iqDispatchGroupID <= 0 || iqRequestGroupID(ctx) == s.iqDispatchGroupID {
 		return ctx
 	}
@@ -81,11 +84,17 @@ func (u *iqGuardedUpstream) Do(req *http.Request, proxy string, id int64, concur
 	if err := checkIQDispatch(req.Context(), u.repo, id, 0); err != nil {
 		return nil, err
 	}
+	if err := checkSelectedTimeout(req.Context(), id); err != nil {
+		return nil, err
+	}
 	return u.HTTPUpstream.Do(req, proxy, id, concurrency)
 }
 
 func (u *iqGuardedUpstream) DoWithTLS(req *http.Request, proxy string, id int64, concurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
 	if err := checkIQDispatch(req.Context(), u.repo, id, 0); err != nil {
+		return nil, err
+	}
+	if err := checkSelectedTimeout(req.Context(), id); err != nil {
 		return nil, err
 	}
 	return u.HTTPUpstream.DoWithTLS(req, proxy, id, concurrency, profile)

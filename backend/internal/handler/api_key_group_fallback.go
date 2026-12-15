@@ -122,6 +122,7 @@ func (f *apiKeyGroupFallback) PrimarySwitchLimit(requests ...*gin.Context) int {
 // original failure should be returned; errors are diagnostic, not a new replay.
 func (f *apiKeyGroupFallback) Try(c *gin.Context, current *service.APIKey, model string, switchCount *int, cause apiKeyGroupFallbackCause, prepare func(*gin.Context, *service.APIKey) error) (*service.APIKey, error) {
 	if f == nil || !f.enabled || f.used || c == nil || c.Request == nil || c.Writer == nil ||
+		cause.UpstreamErr.IsGroupTimeout() || service.GroupTimeoutPending(c) ||
 		current == nil || current.GroupID == nil || *current.GroupID != f.primaryID ||
 		switchCount == nil || *switchCount >= f.maxSwitches || c.Request.Context().Err() != nil ||
 		c.Writer.Written() || service.GetOpsCyberPolicy(c) != nil || c.Request.Method != http.MethodPost || !apiKeyFallbackHTTPPath(c.Request.URL.Path) ||

@@ -348,10 +348,18 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		return nil, err
 	}
 
-	if err := checkIQDispatch(ctx, s.accountRepo, account.ID, groupID); err != nil {
+	timed := currentTimeoutAttempt(ctx)
+	if timed != nil {
+		timed.unsafe = timed.unsafe || timeoutUnsafeBody(payloadAsJSONBytes(payload))
+	}
+	if err := s.checkWSDispatch(ctx, account.ID, groupID); err != nil {
 		return nil, err
 	}
-	if err := lease.WriteJSONWithContextTimeout(ctx, payload, s.openAIWSWriteTimeout()); err != nil {
+	if err := timed.writeWS(ctx, lease, payload, s.openAIWSWriteTimeout()); err != nil {
+		if isTimeoutDispatchError(err) {
+			lease.MarkBroken()
+			return nil, err
+		}
 		lease.MarkBroken()
 		logOpenAIWSModeInfo(
 			"write_request_fail account_id=%d conn_id=%s cause=%s payload_bytes=%d",
@@ -561,7 +569,11 @@ readLoop:
 					currentReadTimeout = remaining
 				}
 			}
-			message, readErr = lease.ReadMessageWithContextTimeout(upstreamReadCtx, currentReadTimeout)
+			message, readErr = timed.readWS(upstreamReadCtx, lease, currentReadTimeout, !wroteDownstream && !clientDisconnected)
+			if isTimeoutDispatchError(readErr) {
+				lease.MarkBroken()
+				return nil, readErr
+			}
 			if readErr == nil {
 				if documents, repaired := splitOpenAIConcatenatedJSONDocuments(message); repaired {
 					logOpenAIWSModeInfo(

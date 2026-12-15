@@ -19,7 +19,9 @@ import (
 )
 
 // Forward forwards request to OpenAI API
-func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (timeoutResult *OpenAIForwardResult, timeoutErr error) {
+	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, body, false)
+	defer func() { timed.finishOpenAI(timeoutResult, timeoutErr) }()
 	attempt := s.beginCollaborationAttempt(ctx, c, account, body, false)
 	result, err := s.forwardOpenAIRequest(ctx, c, account, body)
 	if err == nil && attempt != nil && attempt.businessFailed {
@@ -942,6 +944,9 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 				wsLastFailureReason,
 				&agentTaskRecoveryTried,
 			)
+			if isTimeoutDispatchError(wsErr) {
+				return nil, wsErr
+			}
 			if wsErr == nil {
 				break
 			}
@@ -1085,7 +1090,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		reasoningEffortValue = *reasoningEffort
 	}
 	firstOutputTimeout := time.Duration(0)
-	if reqStream && account.Platform == PlatformOpenAI {
+	if reqStream && account.Platform == PlatformOpenAI && currentTimeoutAttempt(ctx) == nil {
 		firstOutputTimeout = s.openAIFirstOutputTimeout(reasoningEffortValue)
 	}
 

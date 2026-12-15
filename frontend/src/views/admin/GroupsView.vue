@@ -398,6 +398,14 @@
                 <span class="text-xs">{{ t("admin.iqTests.title") }}</span>
               </button>
               <button
+                type="button"
+                @click="timeoutGroup = row"
+                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+              >
+                <Icon name="clock" size="sm" />
+                <span class="text-xs">{{ t("admin.timeoutIsolation.settings") }}</span>
+              </button>
+              <button
                 v-if="!authStore.isSimpleMode"
                 data-testid="group-duplicate"
                 :title="
@@ -4319,6 +4327,7 @@
       @success="loadGroups"
     />
     <GroupIQTestModal :show="Boolean(iqTestingGroup)" :group="iqTestingGroup" @close="iqTestingGroup = null" />
+    <GroupTimeoutPolicyModal v-if="timeoutGroup" :key="timeoutGroup.id" :group="timeoutGroup" @close="timeoutGroup = null" />
   </AppLayout>
 </template>
 
@@ -4350,6 +4359,7 @@ import {
 import type { Column } from "@/components/common/types";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import GroupIQTestModal from "@/components/admin/iqTest/GroupIQTestModal.vue";
+import GroupTimeoutPolicyModal from "@/components/admin/timeoutIsolation/GroupTimeoutPolicyModal.vue";
 import TablePageLayout from "@/components/layout/TablePageLayout.vue";
 import DataTable from "@/components/common/DataTable.vue";
 import Pagination from "@/components/common/Pagination.vue";
@@ -4890,6 +4900,7 @@ let abortController: AbortController | null = null;
 
 const showCreateModal = ref(false);
 const iqTestingGroup = ref<AdminGroup | null>(null);
+const timeoutGroup = ref<AdminGroup | null>(null);
 const showEditModal = ref(false);
 const showDeleteDialog = ref(false);
 const pendingLiveForm = ref<"create" | "edit" | null>(null);

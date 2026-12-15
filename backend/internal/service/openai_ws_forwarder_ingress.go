@@ -1004,7 +1004,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
 	clientModels := newOpenAIWSClientModels(firstPayload.publicModel)
-	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, publicModel string) (*OpenAIForwardResult, error) {
+	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, publicModel string) (turnResult *OpenAIForwardResult, turnErr error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
@@ -1012,10 +1012,19 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		turnStart := time.Now()
 		clientModels.beginTurn(publicModel)
 		wroteDownstream := false
-		if err := checkIQDispatch(ctx, s.accountRepo, account.ID, groupID); err != nil {
+		_, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, payload, turn > 1)
+		defer func() { timed.finishOpenAI(turnResult, turnErr) }()
+		if timed != nil && requestedReasoningEffort != nil {
+			timed.event.Effort = *requestedReasoningEffort
+		}
+		if err := s.checkWSDispatch(ctx, account.ID, groupID); err != nil {
 			return nil, err
 		}
-		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(payload), s.openAIWSWriteTimeout()); err != nil {
+		if err := timed.writeWS(ctx, lease, json.RawMessage(payload), s.openAIWSWriteTimeout()); err != nil {
+			if isTimeoutDispatchError(err) {
+				lease.MarkBroken()
+				return nil, err
+			}
 			return nil, wrapOpenAIWSIngressTurnError(
 				"write_upstream",
 				fmt.Errorf("write upstream websocket request: %w", err),
@@ -1080,7 +1089,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}, err
 		}
 		for {
-			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, s.openAIWSReadTimeout())
+			upstreamMessage, readErr := timed.readWS(ctx, lease, s.openAIWSReadTimeout(), turn == 1)
+			if isTimeoutDispatchError(readErr) {
+				lease.MarkBroken()
+				return nil, readErr
+			}
 			if readErr != nil {
 				lease.MarkBroken()
 				return nil, wrapOpenAIWSIngressTurnError(
@@ -1923,7 +1936,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if recoverIngressPrevResponseNotFound(relayErr, turn, connID) {
 				continue
 			}
-			if retryIngressTurn(relayErr, turn, connID) {
+			if !isTimeoutDispatchError(relayErr) && retryIngressTurn(relayErr, turn, connID) {
 				continue
 			}
 			finalErr := relayErr

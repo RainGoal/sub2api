@@ -78,7 +78,7 @@ func (s *OpenAIGatewayService) performOpenAIWSGeneratePrewarm(
 	prewarmPayload["generate"] = false
 	prewarmPayloadJSON := payloadAsJSONBytes(prewarmPayload)
 
-	if err := checkIQDispatch(ctx, s.accountRepo, account.ID, groupID); err != nil {
+	if err := s.checkWSDispatch(ctx, account.ID, groupID); err != nil {
 		return err
 	}
 	if err := lease.WriteJSONWithContextTimeout(ctx, prewarmPayload, s.openAIWSWriteTimeout()); err != nil {
@@ -566,7 +566,7 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 	if !account.IsOpenAIApiKey() && s.getOpenAIWSProtocolResolver().Resolve(account).Transport != OpenAIUpstreamTransportResponsesWebsocketV2 {
 		return 0, nil, "", nil
 	}
-	if shouldClearStickySessionForGroup(account, requestedModel, groupID) || !account.IsOpenAI() || !account.IsSchedulable() {
+	if shouldClearStickySessionForGroup(account, requestedModel, groupID) || checkTimeoutDispatch(ctx, s.timeoutService, derefGroupID(groupID), account.ID) != nil || !account.IsOpenAI() || !account.IsSchedulable() {
 		_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)
 		return 0, nil, "", nil
 	}

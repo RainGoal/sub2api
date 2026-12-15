@@ -276,6 +276,7 @@ const (
 )
 
 type openAIWSPassthroughFirstOutputDeadline struct {
+	attempt         *timeoutAttempt
 	timeout         time.Duration
 	startedAt       time.Time
 	requestModel    string
@@ -366,6 +367,7 @@ func (l *openAIWSPassthroughTurnLifecycle) finishTerminalWrite(succeeded bool, o
 
 type openAIWSPassthroughFirstOutputFrameConn struct {
 	inner                 openaiwsv2.FrameConn
+	staged                []timeoutFrame
 	resolveDeadline       func(payload []byte) openAIWSPassthroughFirstOutputDeadline
 	activeReadTimeout     time.Duration
 	shouldObserveActivity func(payload []byte) bool
@@ -375,7 +377,7 @@ type openAIWSPassthroughFirstOutputFrameConn struct {
 	deadlineChanged chan struct{}
 }
 
-func (c *openAIWSPassthroughFirstOutputFrameConn) ReadFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
+func (c *openAIWSPassthroughFirstOutputFrameConn) readFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
 	if c == nil || c.inner == nil {
 		return coderws.MessageText, nil, errOpenAIWSConnClosed
 	}
@@ -471,6 +473,17 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) WriteFrame(ctx context.Context
 	generation := uint64(0)
 	if openAIWSClientJSONFrame(msgType, payload) && strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
 		generation = c.armDeadline(payload)
+		if a := c.deadlineState().deadline.attempt; a != nil {
+			if err := a.start(); err != nil {
+				c.disarmDeadline(generation)
+				return err
+			}
+			c.mu.Lock()
+			c.state.deadline.startedAt = a.event.At
+			c.state.deadline.timeout = a.deadline.Sub(a.event.At)
+			c.mu.Unlock()
+			c.notifyDeadlineChanged()
+		}
 	}
 	if err := c.inner.WriteFrame(ctx, msgType, payload); err != nil {
 		c.disarmDeadline(generation)
@@ -522,6 +535,12 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) observeUpstreamActivity(msgTyp
 	state := c.deadlineState()
 	if state.armed && state.deadline.phase == openAIWSPassthroughDeadlinePhaseActiveRead {
 		c.armActiveReadDeadline()
+		return
+	}
+	if state.deadline.attempt != nil {
+		if !timeoutPrelude("", payload) {
+			c.armActiveReadDeadline()
+		}
 		return
 	}
 	if openAIWSClientJSONFrame(msgType, payload) && openAIWSPassthroughStartsSemanticOutput(payload) {
@@ -950,6 +969,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		return errors.New("openai ws passthrough upstream connection does not support frame relay")
 	}
 	clientModels := newOpenAIWSClientModels(initialRequestModel)
+	var timedTurn atomic.Pointer[timeoutAttempt]
+	var turnNoForTimeout atomic.Int64
 	relayUpstreamFrameConn := &openAIWSPassthroughFirstOutputFrameConn{
 		shouldObserveActivity: func(payload []byte) bool { return !clientModels.isUnrelatedResponse(payload) },
 		inner:                 upstreamFrameConn,
@@ -961,6 +982,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				reasoningEffort = *current
 			}
 			timeout := s.openAIFirstOutputTimeout(reasoningEffort)
+			_, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, payload, turnNoForTimeout.Add(1) > 1)
+			timedTurn.Store(timed)
+			if timed != nil {
+				if reasoningEffort != "" {
+					timed.event.Effort = reasoningEffort
+				}
+				timeout = timed.policy.Limit(timed.event.Effort)
+			}
 			if timeout <= 0 {
 				timeout = s.openAIWSPassthroughIdleTimeout()
 			}
@@ -973,6 +1002,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			return openAIWSPassthroughFirstOutputDeadline{
 				timeout:         timeout,
+				attempt:         timed,
 				startedAt:       time.Now(),
 				requestModel:    model,
 				reasoningEffort: reasoningEffort,
@@ -1110,7 +1140,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 						return payload, nil, err
 					}
 				}
-				if err := checkIQDispatch(ctx, s.accountRepo, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
+				if err := s.checkWSDispatch(ctx, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
 					return payload, nil, err
 				}
 				if hooks != nil && hooks.MapRequestModel != nil {
@@ -1197,7 +1227,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			cancel()
 		},
 	}
-	if err := checkIQDispatch(ctx, s.accountRepo, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
+	if err := s.checkWSDispatch(ctx, account.ID, getOpenAIGroupIDFromContext(c)); err != nil {
 		return err
 	}
 	upstreamFirstMessageSent := false
@@ -1310,6 +1340,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					turnResult.Usage.OutputTokens,
 					turnResult.Usage.CacheReadInputTokens,
 				)
+				timedTurn.Load().finishOpenAI(turnResult, nil)
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turnNo, turnResult, nil)
 				}
@@ -1511,23 +1542,28 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	var firstOutputTimeoutErr *openAIWSPassthroughFirstOutputTimeoutError
 	if errors.As(relayErr, &firstOutputTimeoutErr) {
 		deadline := firstOutputTimeoutErr.deadline
-		// The relay ran over the WebSocket transport, so a missing managed
-		// proxy is an unknown route (http.DefaultClient), not a direct one.
-		wsProxyID, wsProxyName := opsUpstreamWSProxyAttribution(account)
-		failoverErr := s.newOpenAIFirstOutputTimeoutError(
-			ctx,
-			c,
-			account,
-			wsProxyID,
-			wsProxyName,
-			deadline.startedAt,
-			deadline.requestModel,
-			deadline.reasoningEffort,
-			deadline.timeout,
-			"websocket_first_semantic_output",
-			handshakeHeaders,
-		)
-		if turnCount == 0 && !relayExit.WroteDownstream {
+		var failoverErr error
+		if deadline.attempt != nil {
+			failoverErr = deadline.attempt.expired("websocket_first_semantic_output", turnCount == 0 && !relayExit.WroteDownstream)
+		} else {
+			// The relay ran over the WebSocket transport, so a missing managed
+			// proxy is an unknown route (http.DefaultClient), not a direct one.
+			wsProxyID, wsProxyName := opsUpstreamWSProxyAttribution(account)
+			failoverErr = s.newOpenAIFirstOutputTimeoutError(
+				ctx,
+				c,
+				account,
+				wsProxyID,
+				wsProxyName,
+				deadline.startedAt,
+				deadline.requestModel,
+				deadline.reasoningEffort,
+				deadline.timeout,
+				"websocket_first_semantic_output",
+				handshakeHeaders,
+			)
+		}
+		if deadline.attempt != nil || turnCount == 0 && !relayExit.WroteDownstream {
 			relayErr = failoverErr
 		} else {
 			// The handler only retains the initial response.create across

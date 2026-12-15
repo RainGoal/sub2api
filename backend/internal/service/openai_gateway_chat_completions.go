@@ -60,7 +60,9 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	body []byte,
 	promptCacheKey string,
 	defaultMappedModel string,
-) (*OpenAIForwardResult, error) {
+) (timeoutResult *OpenAIForwardResult, timeoutErr error) {
+	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, body, false)
+	defer func() { timed.finishOpenAI(timeoutResult, timeoutErr) }()
 	return s.forwardAsChatCompletions(ctx, c, account, body, promptCacheKey, defaultMappedModel, false)
 }
 

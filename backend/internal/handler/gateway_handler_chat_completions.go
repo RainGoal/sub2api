@@ -244,6 +244,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			default:
 				if fs.LastFailoverErr != nil {
+					if fs.LastFailoverErr.IsGroupTimeout() {
+						h.gatewayService.TimeoutNoCandidate(c)
+					}
 					h.handleCCFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
 				} else {
 					h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "server_error", "All available accounts exhausted")

@@ -578,6 +578,10 @@ func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Cont
 
 // testClaudeAccountConnection tests an Anthropic Claude account's connection
 func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account *Account, modelID string) error {
+	return s.testClaudeConnection(c, account, modelID, nil)
+}
+
+func (s *AccountTestService) testClaudeConnection(c *gin.Context, account *Account, modelID string, probe *timeoutRecoveryProbe) error {
 	ctx := c.Request.Context()
 
 	// Determine the model to use
@@ -587,7 +591,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	}
 
 	// API Key 账号测试连接时也需要应用通配符模型映射。
-	if account.Type == "apikey" {
+	if probe == nil && account.Type == "apikey" {
 		testModelID = account.GetMappedModel(testModelID)
 	}
 
@@ -640,6 +644,9 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
+	if probe != nil {
+		applyIQAnthropicOptions(payload, timeoutProbePrompt, AccountTestOptions{ReasoningEffort: probe.event.Effort, MaxTokens: 128}, false)
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	// Send test_start event
@@ -679,6 +686,10 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 		proxyURL = account.Proxy.URL()
 	}
 
+	if probe != nil {
+		probe.send(s, req, proxyURL, account)
+		return nil
+	}
 	tlsProfile := s.tlsFPProfileService.ResolveTLSProfile(account)
 	tlsProfileName := "disabled"
 	if tlsProfile != nil {
@@ -904,6 +915,10 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 
 // testOpenAIAccountConnection tests an OpenAI account's connection
 func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account *Account, modelID string, prompt string, mode string) error {
+	return s.testOpenAIConnection(c, account, modelID, prompt, mode, nil)
+}
+
+func (s *AccountTestService) testOpenAIConnection(c *gin.Context, account *Account, modelID string, prompt string, mode string, probe *timeoutRecoveryProbe) error {
 	ctx := c.Request.Context()
 	mode = normalizeAccountTestMode(mode)
 
@@ -917,13 +932,18 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// account model mapping. Native remote compaction v2 rides the ordinary
 	// /responses wire and does NOT apply the legacy compact-only mapping
 	// (post-#5641 semantics: compact_model_mapping is /responses/compact-only).
-	testModelID = account.GetMappedModel(testModelID)
+	if probe == nil {
+		testModelID = account.GetMappedModel(testModelID)
+	}
 	if mode == AccountTestModeCompact {
 		return s.testOpenAICompactConnection(c, account, testModelID)
 	}
 
 	// Route to image generation test if an image model is selected
 	if isOpenAIImageModel(testModelID) {
+		if probe != nil {
+			return ErrTimeoutConflict
+		}
 		if accountIQExecution(c) != nil {
 			return s.sendErrorAndEnd(c, "Benchmark requires a text generation model")
 		}
@@ -944,6 +964,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 			return s.sendErrorAndEnd(c, err.Error())
 		}
 		credentialAccount = resolved
+		if probe != nil && !credentialAccount.IsCredentialUsableForShadow() {
+			return ErrTimeoutConflict
+		}
 	}
 
 	// Determine authentication method and API URL
@@ -952,6 +975,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	var isOAuth bool
 
 	if credentialAccount.IsOAuth() {
+		if probe != nil && credentialAccount.IsOpenAIAgentIdentity() {
+			return ErrTimeoutConflict
+		}
 		isOAuth = true
 		// Agent Identity signs each request and does not retain the OAuth token.
 		if !credentialAccount.IsOpenAIAgentIdentity() {
@@ -979,7 +1005,11 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 		}
 		if !openai_compat.ShouldUseResponsesAPI(account.Extra) {
-			return s.testOpenAIChatCompletionsConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken)
+			if probe != nil {
+				probe.chat = true
+				prompt = timeoutProbePrompt
+			}
+			return s.testChatConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken, probe)
 		}
 		apiURL = buildOpenAIResponsesURLForPlatform(credentialAccount.Platform, normalizedBaseURL)
 	} else {
@@ -996,11 +1026,13 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// Create OpenAI Responses API payload. OAuth accounts use ChatGPT Codex
 	// upstream and must apply the same model normalization as real forwarding.
 	upstreamTestModelID := testModelID
-	if isOAuth {
+	if isOAuth && probe == nil {
 		upstreamTestModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth)
-	if execution := accountIQExecution(c); execution != nil {
+	if probe != nil {
+		probe.configure(payload, isOAuth)
+	} else if execution := accountIQExecution(c); execution != nil {
 		applyIQOpenAIResponsesOptions(payload, upstreamTestModelID, isOAuth, execution)
 	}
 	payloadBytes, _ := json.Marshal(payload)
@@ -1070,6 +1102,11 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		proxyURL = account.Proxy.URL()
 	}
 
+	// Recovery owns the stream, deadline and result. Never retry or mutate account health.
+	if probe != nil {
+		probe.send(s, req, proxyURL, account)
+		return nil
+	}
 	var resp *http.Response
 	if accountIQExecution(c) != nil && s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account) {
 		return s.sendErrorAndEnd(c, "OpenAI OAuth plugin accounts require shared plugin state")
@@ -2264,6 +2301,10 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	normalizedBaseURL string,
 	authToken string,
 ) error {
+	return s.testChatConnection(c, account, testModelID, prompt, normalizedBaseURL, authToken, nil)
+}
+
+func (s *AccountTestService) testChatConnection(c *gin.Context, account *Account, testModelID, prompt, normalizedBaseURL, authToken string, probe *timeoutRecoveryProbe) error {
 	ctx := c.Request.Context()
 	apiURL := buildOpenAIChatCompletionsURL(normalizedBaseURL)
 
@@ -2275,6 +2316,13 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 
 	payload := createOpenAIChatCompletionsTestPayload(testModelID, prompt)
 	applyIQChatOptions(payload, accountIQExecution(c))
+	if probe != nil {
+		payload["max_completion_tokens"] = 128
+		payload["stream_options"] = map[string]bool{"include_usage": true}
+		if probe.event.Effort != "" {
+			payload["reasoning_effort"] = probe.event.Effort
+		}
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
@@ -2301,6 +2349,10 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 		proxyURL = account.Proxy.URL()
 	}
 
+	if probe != nil {
+		probe.send(s, req, proxyURL, account)
+		return nil
+	}
 	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) request failed: %s", err.Error()))

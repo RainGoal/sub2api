@@ -594,6 +594,7 @@ type AccountSelectionResult struct {
 	// 调度栈之外做抢槽后终检与准入后粘性绑定。
 	profitGate        *openAIProfitControlGate
 	iqDispatchGroupID int64
+	timeoutDispatch   *TimeoutService
 }
 
 // ProfitGateActive 报告本次选号是否处于利润门之下。
@@ -743,7 +744,7 @@ func (e *UpstreamFailoverError) ShouldReportAccountScheduleFailure() bool {
 	if e == nil {
 		return false
 	}
-	return !e.IsCredentialFailure() || e.Scope == GatewayFailureScopeAccount
+	return !e.IsGroupTimeout() && e.Reason != groupBlockedReason && (!e.IsCredentialFailure() || e.Scope == GatewayFailureScopeAccount)
 }
 
 // sseStreamErrorEventError 表示上游 SSE 流体内出现 event:error 帧。
@@ -779,6 +780,7 @@ func (s *GatewayService) TempUnscheduleRetryableError(ctx context.Context, accou
 
 // GatewayService handles API gateway operations
 type GatewayService struct {
+	timeoutService        *TimeoutService
 	accountRepo           AccountRepository
 	groupRepo             GroupRepository
 	usageLogRepo          UsageLogRepository

@@ -759,6 +759,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					return
 				default: // FailoverExhausted
 					if fs.LastFailoverErr != nil {
+						if fs.LastFailoverErr.IsGroupTimeout() {
+							h.gatewayService.TimeoutNoCandidate(c)
+						}
 						h.handleFailoverExhausted(c, fs.LastFailoverErr, platform, streamStarted)
 					} else {
 						h.handleFailoverExhaustedSimple(c, 502, streamStarted)

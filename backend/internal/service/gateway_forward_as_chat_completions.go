@@ -32,7 +32,13 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	account *Account,
 	body []byte,
 	parsed *ParsedRequest,
-) (*ForwardResult, error) {
+) (timeoutResult *ForwardResult, timeoutErr error) {
+	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, body, false)
+	defer func() {
+		if timeoutResult != nil {
+			timed.success(timeoutErr == nil && !timeoutResult.ClientDisconnect, timeoutResult.FirstTokenMs)
+		}
+	}()
 	startTime := time.Now()
 
 	// 1. Parse Chat Completions request
@@ -135,7 +141,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, forwardedBody, mappedModel)
 
 	// 11. Send request
-	resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+	resp, err := s.doTimeoutUpstream(upstreamReq, proxyURL, account, s.tlsFPProfileService.ResolveTLSProfile(account))
 	if err != nil {
 		if failoverErr := NewChannelMonitorProbeTimeoutFailoverError(c, resp, err); failoverErr != nil {
 			return nil, failoverErr

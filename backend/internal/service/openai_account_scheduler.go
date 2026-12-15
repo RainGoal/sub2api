@@ -552,7 +552,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		clearBinding()
 		return nil, false, nil
 	}
-	if shouldClearStickySessionForGroup(account, req.RequestedModel, req.GroupID) || account.Platform != NormalizeOpenAICompatiblePlatform(req.Platform) || !account.IsOpenAISchedulerCompatible() || !account.IsSchedulable() {
+	if shouldClearStickySessionForGroup(account, req.RequestedModel, req.GroupID) || checkTimeoutDispatch(ctx, s.service.timeoutService, derefGroupID(req.GroupID), account.ID) != nil || account.Platform != NormalizeOpenAICompatiblePlatform(req.Platform) || !account.IsOpenAISchedulerCompatible() || !account.IsSchedulable() {
 		clearBinding()
 		return nil, false, nil
 	}
@@ -2752,7 +2752,7 @@ func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Accou
 }
 
 func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Account, model string, success bool, firstTokenMs *int, observedErr ...error) bool {
-	if account == nil {
+	if account == nil || (!success && len(observedErr) > 0 && isTimeoutDispatchError(observedErr[0])) {
 		return false
 	}
 	accountID := account.ID
@@ -2779,7 +2779,7 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 // ObserveOpenAIAccountHealthFailure records failures that cannot reach the
 // scheduler-result path, for example after semantic response bytes were sent.
 func (s *OpenAIGatewayService) ObserveOpenAIAccountHealthFailure(ctx context.Context, account *Account, observedErr error) bool {
-	if s == nil || s.rateLimitService == nil || account == nil || observedErr == nil {
+	if s == nil || s.rateLimitService == nil || account == nil || observedErr == nil || isTimeoutDispatchError(observedErr) {
 		return false
 	}
 	return s.rateLimitService.ObserveOpenAIAPIKeyHealthFailure(ctx, account, observedErr)

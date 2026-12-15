@@ -126,6 +126,7 @@ func provideCleanup(
 	scheduledTestRunner *service.ScheduledTestRunnerService,
 	iqTestScheduler *service.IQTestSchedulerService,
 	iqTests *service.IQTestService,
+	timeouts *service.TimeoutService,
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
@@ -384,6 +385,12 @@ func provideCleanup(
 			{"ScheduledTestRunnerService", func() error {
 				if scheduledTestRunner != nil {
 					scheduledTestRunner.Stop()
+				}
+				return nil
+			}},
+			{"TimeoutIsolation", func() error {
+				if timeouts != nil {
+					timeouts.Stop()
 				}
 				return nil
 			}},

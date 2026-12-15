@@ -39,6 +39,7 @@ func RegisterAdminRoutes(
 	registerClaudePoolAdminRoutes(admin, h.ClaudePool)
 	registerVideoTaskReviewRoutes(admin, h)
 	registerIQTestRoutes(admin, h.Admin.IQTest)
+	registerTimeoutIsolationRoutes(admin, h.Admin.TimeoutIsolation)
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)

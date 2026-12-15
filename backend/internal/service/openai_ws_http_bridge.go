@@ -435,6 +435,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if s == nil {
 		return nil, errors.New("service is nil")
 	}
+	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, payload, turn > 1)
+	defer func() { timed.finishOpenAI(returnResult, returnErr) }()
 	if s.httpUpstream == nil {
 		return nil, errors.New("openai http upstream is nil")
 	}
@@ -642,7 +644,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		noteBlankStreamUpstreamBody(c, body)
 		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 		if err != nil {
-			if turn == 1 {
+			if turn == 1 || isTimeoutDispatchError(err) {
 				return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, true)
 			}
 			safeErr := sanitizeUpstreamErrorMessage(err.Error())

@@ -832,6 +832,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
     { path: '/admin/iq-tests', label: t('admin.iqTests.title'), icon: ChartIcon },
+    { path: '/admin/timeout-isolation', label: t('admin.timeoutIsolation.title'), icon: ShieldIcon },
     { path: '/admin/upstream-balances', label: t('admin.upstreamBalances.title'), icon: UpstreamBalanceIcon },
     { path: '/admin/video-task-reviews', label: t('admin.videoTaskReviews.title'), icon: VideoReviewIcon },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },

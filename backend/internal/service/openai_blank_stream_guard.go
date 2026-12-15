@@ -86,7 +86,7 @@ type openAIBlankStreamGuard struct {
 }
 
 func (s *OpenAIGatewayService) newBlankStreamGuard(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, start time.Time, reasoning string) *openAIBlankStreamGuard {
-	if s == nil || c == nil || account == nil || !account.IsOpenAI() || resp == nil || resp.Body == nil || isOpenAIResponsesCompactPath(c) {
+	if currentTimeoutAttempt(ctx) != nil || s == nil || c == nil || account == nil || !account.IsOpenAI() || resp == nil || resp.Body == nil || isOpenAIResponsesCompactPath(c) {
 		return nil
 	}
 	value, _ := c.Get(openAIBlankStreamPolicyKey)

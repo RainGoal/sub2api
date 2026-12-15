@@ -15,6 +15,7 @@ import claudePool from './claudePool'
 import invoices from './invoices'
 import coupons from './coupons'
 import iqTests from './iqTests'
+import timeoutIsolation from './timeoutIsolation'
 
 export default {
   ...overview,
@@ -34,4 +35,5 @@ export default {
   ...invoices,
   ...coupons,
   ...iqTests,
+  ...timeoutIsolation,
 }
