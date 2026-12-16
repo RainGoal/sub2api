@@ -57,7 +57,7 @@ func TestOpenAIClientModelNotFoundScope(t *testing.T) {
 				ResponseHeaders: http.Header{"Retry-After": []string{"23"}},
 			}, false)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			require.Equal(t, "23", rec.Header().Get("Retry-After"))
+			require.Empty(t, rec.Header().Get("Retry-After"), "only upstream rate limits should set Retry-After")
 			require.Equal(t, message, c.GetString(service.OpsUpstreamErrorMessageKey))
 			if tc.scoped {
 				message = "The requested model is unavailable."
@@ -100,7 +100,7 @@ func TestOpenAIClientModelFailoverRuleScope(t *testing.T) {
 					} else {
 						require.Equal(t, responseCode, rec.Code)
 					}
-					require.Equal(t, "23", rec.Header().Get("Retry-After"))
+					require.Empty(t, rec.Header().Get("Retry-After"), "only upstream rate limits should set Retry-After")
 					require.True(t, c.GetBool(service.OpsSkipPassthroughKey))
 					if scoped {
 						require.Contains(t, rec.Body.String(), "Upstream request failed")

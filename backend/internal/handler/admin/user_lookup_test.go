@@ -74,7 +74,7 @@ func TestAdminUserLookup(t *testing.T) {
 		{ID: 14, Email: "numeric-first@example.com", Username: "77"},
 		{ID: 15, Email: "numeric-second@example.com", Username: "77"},
 	}}
-	svc := service.NewAdminService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc := service.NewAdminService(nil, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	h := NewUserHandler(svc, nil, nil, nil, nil, nil, nil)
 	r := gin.New()
 	r.GET("/api/v1/admin/users/lookup", h.Lookup)

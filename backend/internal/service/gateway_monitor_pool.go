@@ -15,7 +15,7 @@ func (s *GatewayService) captureMonitorProbePool(ctx context.Context, groupID *i
 	if trace == nil || trace.HasPool() || s.accountRepo == nil {
 		return
 	}
-	platform, forced, err := s.resolvePlatform(ctx, groupID, group, model)
+	ctx, platform, forced, err := s.resolvePlatform(ctx, groupID, group, model)
 	if err != nil {
 		return
 	}

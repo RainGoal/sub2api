@@ -135,7 +135,7 @@ func TestOpenAIWSHTTPBridgeClientModelPrivacy_MultilineAndPublicSnapshot(t *test
 	SetOpenAIClientRequestedModel(c, "previous-turn-public")
 	payload := []byte(`{"type":"response.create","model":"mapped-name","input":"hi"}`)
 	var messages [][]byte
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, func(message []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, nil, func(message []byte) error {
 		messages = append(messages, append([]byte(nil), message...))
 		return nil
 	}, "current-public")
@@ -159,7 +159,7 @@ func TestOpenAIWSHTTPBridgeClientModelPrivacy_ErrorKeepsOriginalOpsMessage(t *te
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	payload := []byte(`{"type":"response.create","model":"mapped-name","input":"hi"}`)
 	var messages [][]byte
-	_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, func(message []byte) error {
+	_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, nil, func(message []byte) error {
 		messages = append(messages, append([]byte(nil), message...))
 		return nil
 	}, "public-name")
@@ -181,7 +181,7 @@ func TestOpenAIWSHTTPBridgeClientModelPrivacy_MalformedKeepsPartialUsage(t *test
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	payload := []byte(`{"type":"response.create","model":"mapped-name","input":"hi"}`)
 	var messages [][]byte
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, func(message []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "billing-name", "", "", "", "", 2, nil, func(message []byte) error {
 		messages = append(messages, append([]byte(nil), message...))
 		return nil
 	}, "public-name")

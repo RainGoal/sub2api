@@ -18,7 +18,7 @@ func TestFallbackBillingCountsUserOnceAndChecksDestinationOverride(t *testing.T)
 	cache := &balanceEligibilityCacheStub{balance: 10}
 	svc := NewBillingCacheService(cache, nil, nil, nil, rpm, repo, &config.Config{}, nil)
 	t.Cleanup(svc.Stop)
-	user := &User{ID: 7, RPMLimit: 1, UserGroupRPMOverride: &zero}
+	user := &User{ID: 7, RPMLimit: 1, UserGroupRPMOverride: &zero, UserGroupRPMOverrideGroupID: 10}
 	primary := &Group{ID: 10, RPMLimit: 10}
 	backup := &Group{ID: 20, RPMLimit: 10}
 	key := &APIKey{ID: 5, User: user, GroupID: &primary.ID, Group: primary}

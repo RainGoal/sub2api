@@ -38,8 +38,8 @@ func TestIQDispatchIsolatesOnlySelectedGroup(t *testing.T) {
 	require.True(t, a.IsSchedulable())
 	require.True(t, shouldClearStickySessionForGroup(a, "", &blocked))
 	require.False(t, shouldClearStickySessionForGroup(a, "", &allowed))
-	require.Empty(t, derefAccounts([]*Account{a}, blocked))
-	require.Len(t, derefAccounts([]*Account{a}, allowed), 1)
+	require.Empty(t, filterIQGroupAccounts(derefSchedulableAccounts([]*Account{a}), &blocked))
+	require.Len(t, filterIQGroupAccounts(derefSchedulableAccounts([]*Account{a}), &allowed), 1)
 	require.Empty(t, filterIQGroupAccounts([]Account{*a}, &blocked))
 	require.Equal(t, []int64{4, 5}, a.GroupIDs)
 	direct := &iqDispatchTransport{}
@@ -95,7 +95,7 @@ func TestIQQuarantineIndependentLimits(t *testing.T) {
 	a := &Account{Status: StatusActive, Schedulable: true, IQQuarantined: true}
 	require.False(t, a.IsSchedulable())
 	require.True(t, shouldClearStickySession(a, ""))
-	require.Empty(t, derefAccounts([]*Account{a}, 0))
+	require.Empty(t, filterIQGroupAccounts(derefSchedulableAccounts([]*Account{a}), nil))
 	a.Schedulable = false
 	a.IQQuarantined = false
 	a.IQManualOverride = true

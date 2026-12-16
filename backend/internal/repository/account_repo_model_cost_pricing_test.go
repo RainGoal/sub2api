@@ -27,9 +27,9 @@ func TestLockAndMergeAccountProbeExtraPreservesCostPricingWithOpenCodeUsage(t *t
 	mock.ExpectQuery(`(?s)SELECT.*extra -> 'model_cost_pricing'.*FOR NO KEY UPDATE`).
 		WithArgs(account.ID, account.Platform, account.Type, string(credentials), nil).
 		WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
-			AddRow(true, false, true, nil, nil, nil, nil, nil, nil, true, "true", openCodeGoSnapshotJSON(), pricing, nil, nil))
+			AddRow(true, false, true, nil, nil, nil, nil, nil, nil, true, "true", openCodeGoSnapshotJSON(), pricing, nil, nil, nil))
 
-	got, err := lockAndMergeAccountProbeExtra(context.Background(), client, account, nil, nil)
+	got, err := lockAndMergeAccountProbeExtra(context.Background(), client, account, service.AccountBillingSettingsUpdate{})
 	require.NoError(t, err)
 	require.Equal(t, "edited", got["custom"])
 	require.Equal(t, true, got[service.OpenCodeGoUsageAutoRefreshExtraKey])
@@ -64,9 +64,9 @@ func TestLockAndMergeAccountProbeExtraPreservesModelCostPricing(t *testing.T) {
 			mock.ExpectQuery(`(?s)SELECT.*extra -> 'model_cost_pricing'.*FOR NO KEY UPDATE`).
 				WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{}`, nil).
 				WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
-					AddRow(true, false, true, nil, nil, nil, nil, nil, nil, false, nil, nil, tt.database, nil, nil))
+					AddRow(true, false, true, nil, nil, nil, nil, nil, nil, false, nil, nil, tt.database, nil, nil, nil))
 			account := &service.Account{ID: 27, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Extra: tt.input}
-			got, err := lockAndMergeAccountProbeExtra(context.Background(), client, account, nil, nil)
+			got, err := lockAndMergeAccountProbeExtra(context.Background(), client, account, service.AccountBillingSettingsUpdate{})
 			require.NoError(t, err)
 			if tt.want == "" {
 				require.NotContains(t, got, service.AccountModelCostPricingExtraKey)

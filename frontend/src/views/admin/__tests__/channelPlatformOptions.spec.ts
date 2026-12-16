@@ -11,7 +11,7 @@ describe('Composite channel platform options', () => {
     expect(source).toContain("const compositePlatforms = computed(() => platformOrder.value.filter(platform => platform !== 'seedance'))")
 
     expect(listPlatformIds()).toEqual(
-      expect.arrayContaining(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go'])
+      expect.arrayContaining(['kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'ollama_cloud'])
     )
   })
 })

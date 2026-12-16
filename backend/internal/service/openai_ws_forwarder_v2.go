@@ -496,6 +496,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if clientDisconnected || clientPayloadErr != nil {
 			return
 		}
+		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
+			message = stripped
+		}
 		if openAIClientPrivacyApplies(account) {
 			updated, err := rewriteOpenAIClientPayload(message, publicModel)
 			if err != nil {
@@ -877,7 +880,7 @@ readLoop:
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
 		}
 
-		c.Data(http.StatusOK, "application/json", finalResponse)
+		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
 	} else {
 		flushStreamWriter(true)
 	}

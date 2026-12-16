@@ -213,7 +213,7 @@ func (s *UpstreamBalanceService) query(ctx context.Context, account *Account, si
 	if err != nil {
 		return fail("invalid_base_url")
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	// Authentication comes from the selected account, never arbitrary overrides.
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(account.GetCredential("api_key")))
 	deleteHeaderAllForms(req.Header, "Accept")

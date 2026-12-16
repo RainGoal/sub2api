@@ -184,7 +184,7 @@ func TestBlankStreamRoutesCancellationDoesNotReplay(t *testing.T) {
 			var output strings.Builder
 			if route == "bridge" {
 				_, err = svc.proxyOpenAIWSHTTPBridgeTurn(ctx, c, account, "test-token", body, len(body), "gpt-5", "", "", "", "", 1,
-					func(event []byte) error { _, _ = output.Write(event); return nil })
+					nil, func(event []byte) error { _, _ = output.Write(event); return nil })
 			} else {
 				_, err = svc.Forward(ctx, c, account, body)
 				recorder, _ := c.Get("collaboration_test_recorder")

@@ -118,7 +118,7 @@ func TestCollaborationHTTPBridgeRecoversAndHonorsShutdownNextTurn(t *testing.T) 
 	c := newCollaborationTestContext(body, 11)
 	var events []string
 	write := func(event []byte) error { events = append(events, string(event)); return nil }
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 1, write)
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 1, nil, write)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.bodies, 2)
@@ -126,7 +126,7 @@ func TestCollaborationHTTPBridgeRecoversAndHonorsShutdownNextTurn(t *testing.T) 
 	settings := enabledCollaborationTestSettings()
 	settings.Enabled = false
 	require.NoError(t, svc.settingService.SetOpenAICollaborationSettings(context.Background(), settings))
-	_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 2, write)
+	_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 2, nil, write)
 	require.Error(t, err)
 	require.Len(t, upstream.bodies, 3)
 	require.Contains(t, string(upstream.bodies[2]), "old-opaque")
@@ -224,7 +224,7 @@ func TestCollaborationBridgeSameTurnDoesNotResetBudget(t *testing.T) {
 	c := newCollaborationTestContext(body, 11)
 	write := func([]byte) error { return nil }
 	for i := 0; i < 2; i++ {
-		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 1, write)
+		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, newOpenAIRejectedFieldTestAccount(), "test-token", body, len(body), "gpt-5", "", "", "", "", 1, nil, write)
 		require.Error(t, err)
 	}
 	require.Len(t, upstream.bodies, 2)

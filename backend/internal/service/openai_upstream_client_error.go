@@ -33,6 +33,22 @@ func isOpenAIDeterministicClientError(statusCode int) bool {
 // input[8].tools[1].tools[2].parameters 的路径），靠 code 判断是否值得重试。归一成
 // {type:"upstream_error", message:"Upstream request failed"} 会把这些信息全部抹掉。
 //
+// upstreamMsg 由调用方传入，调用方已做过 sanitizeUpstreamErrorMessage 与
+// redactAgentIdentitySensitiveBody；这里不重复清洗，也不回落读取原始 body 的
+// message，避免绕开那两道脱敏。
+// writeOpenAIContextLengthExceededError writes the OpenAI Responses shape for a
+// prompt that does not fit the model's context window, so clients can tell it
+// apart from other rejected requests (for example to compact and resend).
+func writeOpenAIContextLengthExceededError(c *gin.Context, statusCode int, message string) {
+	c.JSON(statusCode, gin.H{
+		"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    "context_length_exceeded",
+			"message": message,
+		},
+	})
+}
+
 // upstreamMsg 由调用方完成凭据脱敏和服务端诊断记录。本函数只对最后写给客户端
 // 的副本应用模型身份隐私规则，不覆盖分类、调度和管理员记录所使用的原文。
 func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string, accounts ...*Account) {

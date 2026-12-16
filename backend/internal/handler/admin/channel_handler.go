@@ -59,6 +59,8 @@ type updateChannelRequest struct {
 }
 
 type channelModelPricingRequest struct {
+	CacheWrite12hPrice         *float64                             `json:"cache_write_12h_price" binding:"omitempty,min=0"`
+	UltrafastMultiplier        *float64                             `json:"ultrafast_multiplier" binding:"omitempty,gt=0"`
 	VideoCapabilities          *videoprovider.VideoCapabilityLimits `json:"video_capabilities"`
 	Platform                   string                               `json:"platform" binding:"omitempty,max=50"`
 	Models                     []string                             `json:"models" binding:"required,min=1,max=100"`
@@ -102,6 +104,7 @@ type pricingIntervalRequest struct {
 	OutputPrice          *float64 `json:"output_price"`
 	CacheWritePrice      *float64 `json:"cache_write_price"`
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
+	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
 	InputMultiplier      *float64 `json:"input_multiplier" binding:"omitempty,gt=0"`
 	OutputMultiplier     *float64 `json:"output_multiplier" binding:"omitempty,gt=0"`
@@ -137,6 +140,8 @@ type channelResponse struct {
 }
 
 type channelModelPricingResponse struct {
+	CacheWrite12hPrice         *float64                             `json:"cache_write_12h_price"`
+	UltrafastMultiplier        *float64                             `json:"ultrafast_multiplier"`
 	VideoCapabilities          *videoprovider.VideoCapabilityLimits `json:"video_capabilities,omitempty"`
 	ID                         int64                                `json:"id"`
 	Platform                   string                               `json:"platform"`
@@ -182,6 +187,7 @@ type pricingIntervalResponse struct {
 	OutputPrice          *float64 `json:"output_price"`
 	CacheWritePrice      *float64 `json:"cache_write_price"`
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
+	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
 	InputMultiplier      *float64 `json:"input_multiplier"`
 	OutputMultiplier     *float64 `json:"output_multiplier"`
@@ -285,9 +291,11 @@ func pricingToResponse(p *service.ChannelModelPricing) channelModelPricingRespon
 		OutputPrice:                p.OutputPrice,
 		CacheWritePrice:            p.CacheWritePrice,
 		CacheWrite1hPrice:          p.CacheWrite1hPrice,
+		CacheWrite12hPrice:         p.CacheWrite12hPrice,
 		CacheReadPrice:             p.CacheReadPrice,
 		FastMultiplier:             p.FastMultiplier,
 		FlexMultiplier:             p.FlexMultiplier,
+		UltrafastMultiplier:        p.UltrafastMultiplier,
 		ReasoningEffortMultipliers: p.ReasoningEffortMultipliers,
 		ImageInputPrice:            p.ImageInputPrice,
 		ImageOutputPrice:           p.ImageOutputPrice,
@@ -326,6 +334,7 @@ func intervalToResponse(iv service.PricingInterval) pricingIntervalResponse {
 		OutputPrice:          iv.OutputPrice,
 		CacheWritePrice:      iv.CacheWritePrice,
 		CacheWrite1hPrice:    iv.CacheWrite1hPrice,
+		CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 		CacheReadPrice:       iv.CacheReadPrice,
 		InputMultiplier:      iv.InputMultiplier,
 		OutputMultiplier:     iv.OutputMultiplier,
@@ -361,6 +370,7 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 				OutputPrice:          iv.OutputPrice,
 				CacheWritePrice:      iv.CacheWritePrice,
 				CacheWrite1hPrice:    iv.CacheWrite1hPrice,
+				CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 				CacheReadPrice:       iv.CacheReadPrice,
 				InputMultiplier:      inputMultiplier,
 				OutputMultiplier:     outputMultiplier,
@@ -370,10 +380,11 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 				SortOrder:            iv.SortOrder,
 			})
 		}
-		var fastMultiplier, flexMultiplier *float64
+		var fastMultiplier, flexMultiplier, ultrafastMultiplier *float64
 		if allowChannelMultipliers {
 			fastMultiplier = r.FastMultiplier
 			flexMultiplier = r.FlexMultiplier
+			ultrafastMultiplier = r.UltrafastMultiplier
 		}
 		result = append(result, service.ChannelModelPricing{
 			Platform:                   platform,
@@ -388,9 +399,11 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 			OutputPrice:                r.OutputPrice,
 			CacheWritePrice:            r.CacheWritePrice,
 			CacheWrite1hPrice:          r.CacheWrite1hPrice,
+			CacheWrite12hPrice:         r.CacheWrite12hPrice,
 			CacheReadPrice:             r.CacheReadPrice,
 			FastMultiplier:             fastMultiplier,
 			FlexMultiplier:             flexMultiplier,
+			UltrafastMultiplier:        ultrafastMultiplier,
 			ReasoningEffortMultipliers: r.ReasoningEffortMultipliers,
 			ImageInputPrice:            r.ImageInputPrice,
 			ImageOutputPrice:           r.ImageOutputPrice,
@@ -646,21 +659,12 @@ func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 		"output_price":                 pricing.OutputPricePerToken,
 		"cache_write_price":            cacheWritePrice,
 		"cache_write_1h_price":         cacheWrite1hPrice,
+		"cache_write_12h_price":        pricing.CacheCreation12hPricePerToken,
 		"cache_read_price":             pricing.CacheReadPricePerToken,
 		"reasoning_effort_multipliers": pricing.ReasoningEffortMultipliers,
 		"image_input_price":            pricing.ImageInputPricePerToken,
 		"image_output_price":           pricing.ImageOutputPricePerToken,
 	})
-}
-
-// platformLiteLLMProvider maps a channel platform name to the corresponding
-// LiteLLM provider string used as the key in the pricing catalog (platform list).
-func platformLiteLLMProvider(platform string) (string, bool) {
-	spec, ok := domain.LookupPlatform(platform)
-	if !ok || spec.LiteLLMProvider == "" {
-		return "", false
-	}
-	return spec.LiteLLMProvider, true
 }
 
 // SyncPricingModels 返回 LiteLLM 定价目录中指定平台的最新模型列表
@@ -673,14 +677,14 @@ func (h *ChannelHandler) SyncPricingModels(c *gin.Context) {
 		return
 	}
 
-	provider, ok := platformLiteLLMProvider(platform)
-	if !ok {
+	spec, ok := domain.LookupPlatform(platform)
+	if !ok || spec.LiteLLMProvider == "" {
 		response.ErrorFrom(c, infraerrors.BadRequest("UNSUPPORTED_PLATFORM",
 			fmt.Sprintf("unsupported platform: %s", platform)).
 			WithMetadata(map[string]string{"param": "platform"}))
 		return
 	}
 
-	models := h.pricingService.ListModelNamesByProvider(provider)
+	models := h.pricingService.ListModelNamesForPlatform(spec)
 	response.Success(c, gin.H{"models": models})
 }

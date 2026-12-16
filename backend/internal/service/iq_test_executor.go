@@ -37,11 +37,16 @@ func createAnthropicAccountTestPayload(c *gin.Context, modelID string, isOAuth b
 	if err != nil {
 		return nil, err
 	}
+	applyAnthropicAccountTestOptions(c, payload, isOAuth)
+	return payload, nil
+}
+
+func applyAnthropicAccountTestOptions(c *gin.Context, payload map[string]any, isOAuth bool) {
 	system, _ := payload["system"].([]map[string]any)
 	prompt, opts := accountTestTextOptions(c)
 	applyIQAnthropicOptions(payload, prompt, opts, false)
 	if accountIQExecution(c) == nil {
-		return payload, nil
+		return
 	}
 
 	if isOAuth {
@@ -54,7 +59,6 @@ func createAnthropicAccountTestPayload(c *gin.Context, modelID string, isOAuth b
 	} else if opts.SystemPrompt == "" {
 		payload["system"] = iqDefaultInstructions
 	}
-	return payload, nil
 }
 
 var (
@@ -236,6 +240,8 @@ func applyIQAnthropicOptions(payload map[string]any, prompt string, opts Account
 			content, _ := messages[0]["content"].([]map[string]any)
 			if len(content) > 0 {
 				content[0]["text"] = prompt
+			} else if _, ok := messages[0]["content"].(string); ok {
+				messages[0]["content"] = prompt
 			}
 		}
 	}

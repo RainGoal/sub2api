@@ -16,5 +16,6 @@ func (s *BillingCacheService) CheckFallbackBillingEligibility(ctx context.Contex
 	fallbackUser := *user
 	fallbackUser.RPMLimit = 0
 	fallbackUser.UserGroupRPMOverride = nil
+	fallbackUser.UserGroupRPMOverrideGroupID = 0
 	return s.CheckBillingEligibility(ctx, &fallbackUser, apiKey, group, nil, platform)
 }

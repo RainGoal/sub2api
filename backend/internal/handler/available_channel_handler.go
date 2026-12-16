@@ -69,6 +69,7 @@ type userAvailableGroup struct {
 
 // userSupportedModelPricing 用户可见的定价字段白名单。
 type userSupportedModelPricing struct {
+	CacheWrite12hPrice         *float64                    `json:"cache_write_12h_price"`
 	BillingMode                string                      `json:"billing_mode"`
 	VideoPricingVersion        int                         `json:"video_pricing_version,omitempty"`
 	VideoBillingUnit           service.VideoBillingUnit    `json:"video_billing_unit,omitempty"`
@@ -95,6 +96,7 @@ type userPricingIntervalDTO struct {
 	OutputPrice          *float64 `json:"output_price"`
 	CacheWritePrice      *float64 `json:"cache_write_price"`
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
+	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
 	InputMultiplier      *float64 `json:"input_multiplier"`
 	OutputMultiplier     *float64 `json:"output_multiplier"`
@@ -323,6 +325,7 @@ func toUserPricingIntervals(src []service.PricingInterval) []userPricingInterval
 			OutputPrice:          iv.OutputPrice,
 			CacheWritePrice:      iv.CacheWritePrice,
 			CacheWrite1hPrice:    iv.CacheWrite1hPrice,
+			CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 			CacheReadPrice:       iv.CacheReadPrice,
 			InputMultiplier:      iv.InputMultiplier,
 			OutputMultiplier:     iv.OutputMultiplier,
@@ -354,6 +357,7 @@ func toUserPricing(p *service.ChannelModelPricing) *userSupportedModelPricing {
 		OutputPrice:                p.OutputPrice,
 		CacheWritePrice:            p.CacheWritePrice,
 		CacheWrite1hPrice:          p.CacheWrite1hPrice,
+		CacheWrite12hPrice:         p.CacheWrite12hPrice,
 		CacheReadPrice:             p.CacheReadPrice,
 		ReasoningEffortMultipliers: p.ReasoningEffortMultipliers,
 		ImageInputPrice:            p.ImageInputPrice,

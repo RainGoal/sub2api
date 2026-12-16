@@ -47,7 +47,7 @@ func TestCollaborationCompletedButUndeliveredDoesNotRemember(t *testing.T) {
 			var result *OpenAIForwardResult
 			var err error
 			if transport == "ws_bridge" {
-				result, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-5", "", "", "", "", 1, func(payload []byte) error {
+				result, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-5", "", "", "", "", 1, nil, func(payload []byte) error {
 					if strings.Contains(string(payload), "response.completed") {
 						writer.failedWrites++
 						return io.EOF
@@ -73,7 +73,7 @@ func TestCollaborationCompletedButUndeliveredDoesNotRemember(t *testing.T) {
 			// to omit it proactively in later requests.
 			next := newCollaborationTestContext(body, 11)
 			if transport == "ws_bridge" {
-				_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), next, account, "test-token", body, len(body), "gpt-5", "", "", "", "", 1, func([]byte) error { return nil })
+				_, err = svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), next, account, "test-token", body, len(body), "gpt-5", "", "", "", "", 1, nil, func([]byte) error { return nil })
 			} else {
 				_, err = svc.Forward(context.Background(), next, account, body)
 			}

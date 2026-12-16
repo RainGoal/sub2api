@@ -29,7 +29,9 @@ func newIQExecutorTestService(responses ...*http.Response) (*AccountTestService,
 
 func TestIQExecutorCapturesAnthropicDeltasAndPreservesLegacyPayload(t *testing.T) {
 	const reply = "data: {\"type\":\"content_block_delta\",\"delta\":{\"thinking\":\"thought\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"answer\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
-	svc, _, upstream := newIQExecutorTestService(newJSONResponse(http.StatusOK, reply), newJSONResponse(http.StatusOK, reply))
+	svc, repo, upstream := newIQExecutorTestService(newJSONResponse(http.StatusOK, reply), newJSONResponse(http.StatusOK, reply))
+	// Third-party relays retain the Claude Code probe format.
+	repo.accountsByID[8].Credentials["base_url"] = "https://relay.example.test"
 	var streamed []TestEvent
 	zero := 0.0
 	result, err := svc.RunIQTest(context.Background(), 8, "claude-sonnet-4-6", "benchmark question", AccountTestOptions{
@@ -90,6 +92,7 @@ data: {"type":"message_stop"}
 			require.NoError(t, err)
 			system := gjson.GetBytes(body, "system")
 			if tc.accountType == AccountTypeOAuth {
+				require.Equal(t, "benchmark question", gjson.GetBytes(body, "messages.0.content.0.text").String())
 				require.Equal(t, "Bearer test-token", request.Header.Get("Authorization"))
 				require.Equal(t, claudeCodeSystemPrompt, system.Get("0.text").String())
 				expected := iqCompleteOutputInstructions
@@ -98,6 +101,7 @@ data: {"type":"message_stop"}
 				}
 				require.Equal(t, expected, system.Get("1.text").String())
 			} else {
+				require.Equal(t, "benchmark question", gjson.GetBytes(body, "messages.0.content").String())
 				require.Equal(t, iqDefaultInstructions, system.String())
 			}
 		})
@@ -223,6 +227,47 @@ data: {"type":"response.completed"}
 			require.False(t, legacy.Get("include").Exists())
 			require.False(t, legacy.Get("max_output_tokens").Exists())
 			require.False(t, legacy.Get("temperature").Exists())
+		})
+	}
+}
+
+func TestBedrockProbeSendsCustomIQOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, effort string
+		wantTemperature     bool
+	}{
+		{"thinking", "us.anthropic.claude-sonnet-4-6", "high", false},
+		{"temperature", "us.anthropic.claude-sonnet-4-6", "", true},
+		{"temperature rejected", "us.anthropic.claude-opus-4-8-v1", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, upstream := newIQExecutorTestService(newJSONResponse(http.StatusOK, `{"content":[{"text":"answer"}]}`))
+			account := repo.accountsByID[8]
+			account.Type = AccountTypeBedrock
+			account.Credentials["auth_mode"] = "apikey"
+			account.Credentials["aws_region"] = "us-east-1"
+			c, _ := newTestContext()
+			temperature := 0.25
+			c.Set(accountTestTextPromptKey, "custom question")
+			c.Set(accountTestTextOptionsKey, AccountTestOptions{
+				SystemPrompt: "custom instructions", MaxTokens: 8192,
+				ReasoningEffort: tc.effort, Temperature: &temperature,
+			})
+			require.NoError(t, svc.testBedrockAccountConnection(c, context.Background(), account, tc.model))
+			require.Len(t, upstream.requests, 1)
+			body, err := io.ReadAll(upstream.requests[0].Body)
+			require.NoError(t, err)
+			sent := gjson.ParseBytes(body)
+			require.Equal(t, "custom question", sent.Get("messages.0.content.0.text").String())
+			require.Equal(t, "custom instructions", sent.Get("system").String())
+			require.EqualValues(t, 8192, sent.Get("max_tokens").Int())
+			require.Equal(t, tc.wantTemperature, sent.Get("temperature").Exists())
+			if tc.wantTemperature {
+				require.Equal(t, temperature, sent.Get("temperature").Float())
+			}
+			if tc.effort != "" {
+				require.EqualValues(t, 4096, sent.Get("thinking.budget_tokens").Int())
+			}
 		})
 	}
 }

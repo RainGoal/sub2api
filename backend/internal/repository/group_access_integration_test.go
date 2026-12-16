@@ -65,7 +65,7 @@ func TestAdminGroupAccessGrantsAtomic(t *testing.T) {
 			}
 			users := NewUserRepository(client, integrationDB)
 			groups := newGroupRepositoryWithSQL(client, integrationDB)
-			svc := service.NewAdminService(nil, users, groups, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			svc := service.NewAdminService(nil, users, groups, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, client, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			exclusive := true
 			_, err = svc.UpdateGroup(ctx, group.ID, &service.UpdateGroupInput{IsExclusive: &exclusive, GrantUserIDs: []int64{existing.ID, selected.ID, selected.ID}})
 			if failure == "" {

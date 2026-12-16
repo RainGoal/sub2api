@@ -811,7 +811,7 @@ func (s *OpenAIGatewayService) ForwardSeedanceVideo(ctx context.Context, c *gin.
 	if err != nil {
 		return nil, err
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	forwardContext := c
 	if endpoint == SeedanceVideoEndpointCreate && s.VideoTasksEnabled() {
 		forwardContext = nil
@@ -1014,7 +1014,7 @@ func (s *OpenAIGatewayService) forwardSeedanceVideoContent(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	account.ApplyHeaderOverrides(statusReq.Header)
+	account.ApplyHeaderOverrides(statusReq.Context(), statusReq.Header)
 	statusResp, statusBody, err := s.doSeedanceJSON(ctx, c, account, statusReq)
 	if err != nil {
 		return nil, err
@@ -1041,7 +1041,7 @@ func (s *OpenAIGatewayService) forwardSeedanceVideoContent(ctx context.Context, 
 			contentReq.Header.Set("If-Range", value)
 		}
 	}
-	account.ApplyHeaderOverrides(contentReq.Header)
+	account.ApplyHeaderOverrides(contentReq.Context(), contentReq.Header)
 	proxyURL := accountProxyURL(account)
 	upstreamStart := time.Now()
 	contentResp, err := s.httpUpstream.Do(contentReq, proxyURL, account.ID, account.Concurrency)

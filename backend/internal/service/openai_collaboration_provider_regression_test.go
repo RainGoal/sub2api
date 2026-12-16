@@ -49,7 +49,7 @@ func forwardCollaborationProviderTest(t *testing.T, svc *OpenAIGatewayService, c
 	if route == "bridge" {
 		var events []string
 		write := func(event []byte) error { events = append(events, string(event)); return nil }
-		result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-5", "", "", "", "", turn, write)
+		result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-5", "", "", "", "", turn, nil, write)
 		return result, strings.Join(events, "\n"), err
 	}
 	result, err := svc.Forward(context.Background(), c, account, body)
