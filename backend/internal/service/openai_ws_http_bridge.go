@@ -525,7 +525,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		}
 	}
 
-	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
+	outbound, _, err := account.effortMapper(originalModel, gjson.GetBytes(payload, "model").String()).apply(payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err := prepareOpenAIWSHTTPBridgeBody(account, outbound)
 	if err != nil {
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
 	}

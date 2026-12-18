@@ -1159,13 +1159,13 @@ func getOpenAIReasoningEffortFromReqBody(reqBody map[string]any, requestedModel 
 	// Primary: reasoning.effort
 	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {
 		if effort, ok := reasoning["effort"].(string); ok {
-			return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), true
+			return normalizeForwardedOpenAIEffort(effort, requestedModel), true
 		}
 	}
 
 	// Fallback: some clients may use a flat field.
 	if effort, ok := reqBody["reasoning_effort"].(string); ok {
-		return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), true
+		return normalizeForwardedOpenAIEffort(effort, requestedModel), true
 	}
 
 	return "", false
@@ -2189,12 +2189,15 @@ func isOpenAICodexModel(model string) bool {
 }
 
 func extractOpenAIReasoningEffortFromView(view openAIRequestView, modelCandidates ...string) *string {
-	reasoningEffort := view.ReasoningEffort
+	reasoningEffort := latestResponsesInputEffort(view.body)
+	if reasoningEffort == "" {
+		reasoningEffort = view.ReasoningEffort
+	}
 	if reasoningEffort == "" {
 		reasoningEffort = view.ReasoningEffortTop
 	}
 	if reasoningEffort != "" {
-		normalized := normalizeOpenAIReasoningEffortForModel(reasoningEffort, firstNonEmpty(modelCandidates...))
+		normalized := normalizeForwardedOpenAIEffort(reasoningEffort, firstNonEmpty(modelCandidates...))
 		if normalized == "" {
 			return nil
 		}
@@ -2213,12 +2216,15 @@ func extractOpenAIReasoningEffortFromView(view openAIRequestView, modelCandidate
 // 非空候选；body 未携带 effort 时的模型后缀推导依次尝试每个候选——OAuth 的
 // normalizeCodexModel 会剥掉 upstreamModel 的 effort 后缀，只有原始模型名还留着。
 func extractOpenAIReasoningEffortFromBody(body []byte, modelCandidates ...string) *string {
-	reasoningEffort := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	reasoningEffort := latestResponsesInputEffort(body)
+	if reasoningEffort == "" {
+		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	}
 	if reasoningEffort == "" {
 		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String())
 	}
 	if reasoningEffort != "" {
-		normalized := normalizeOpenAIReasoningEffortForModel(reasoningEffort, firstNonEmpty(modelCandidates...))
+		normalized := normalizeForwardedOpenAIEffort(reasoningEffort, firstNonEmpty(modelCandidates...))
 		if normalized == "" {
 			return nil
 		}
@@ -2237,23 +2243,12 @@ const responsesConfigurationUpdate = "configuration_update"
 // Responses clients can keep the top-level effort fixed for prompt caching.
 // Each input update takes effect from its position until another sets effort.
 func latestResponsesInputEffort(body []byte) string {
-	if !bytes.Contains(body, []byte(responsesConfigurationUpdate)) && !JSONMayEscapePlainASCII(body) {
-		return ""
-	}
-	input := parseRawJSONView(body).Get("input")
-	if !input.IsArray() {
-		return ""
-	}
-	var latest string
-	input.ForEach(func(_, item gjson.Result) bool {
-		if item.Get("type").Str == responsesConfigurationUpdate {
-			if effort := strings.TrimSpace(item.Get("reasoning.effort").Str); effort != "" {
-				latest = effort
-			}
-		}
-		return true
+	var lastRaw string
+	_, latest := latestRecognizedEffortUpdate(body, func(raw string) bool {
+		lastRaw = raw
+		return normalizeOpenAIWireEffort(raw) != ""
 	})
-	return latest
+	return firstNonEmpty(latest, lastRaw)
 }
 
 func explicitRequestedReasoningEffortFromBody(body []byte) string {
@@ -2328,7 +2323,7 @@ func CanonicalRequestedReasoningEffortWithFields(body []byte, reasoningEffort, r
 		raw = strings.TrimSpace(outputConfigEffort)
 	}
 	if raw != "" {
-		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
+		return optionalTrimmedStringPtr(normalizeRequestedOpenAIEffort(raw))
 	}
 	for _, model := range modelCandidates {
 		if value := canonicalReasoningEffortFromModelSuffix(model); value != "" {
@@ -2344,7 +2339,7 @@ func CanonicalRequestedReasoningEffortWithFields(body []byte, reasoningEffort, r
 // later persist "xhigh".
 func CanonicalRequestedReasoningEffort(body []byte, modelCandidates ...string) *string {
 	if raw := explicitRequestedReasoningEffortFromBody(body); raw != "" {
-		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
+		return optionalTrimmedStringPtr(normalizeRequestedOpenAIEffort(raw))
 	}
 	for _, model := range modelCandidates {
 		if value := canonicalReasoningEffortFromModelSuffix(model); value != "" {
@@ -3205,9 +3200,26 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelC
 		}
 	}
 	if raw != "" {
-		return optionalTrimmedStringPtr(normalizeReasoningEffortMappingSource(raw))
+		return optionalTrimmedStringPtr(normalizeRequestedOpenAIEffort(raw))
 	}
 	return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
+}
+
+func normalizeRequestedOpenAIEffort(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "disabled") {
+		return "disabled"
+	}
+	return normalizeReasoningEffortMappingSource(raw)
+}
+
+// Only an explicit outbound field may carry the account-specific target
+// "persistent". Keep client model suffixes and group policy values strict.
+func normalizeForwardedOpenAIEffort(raw, model string) string {
+	effort := normalizeOpenAIWireEffort(raw)
+	if effort == "disabled" || effort == "persistent" {
+		return effort
+	}
+	return normalizeOpenAIReasoningEffortForModel(raw, model)
 }
 
 func normalizeOpenAIReasoningEffortForModel(raw, model string) string {

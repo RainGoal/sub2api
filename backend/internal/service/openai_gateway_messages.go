@@ -347,6 +347,12 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		return nil, err
 	}
 
+	if mapped, changed, mapErr := account.effortMapper(openAIClientRequestedModel(c, originalModel), originalModel, billingModel, upstreamModel).apply(responsesBody); mapErr != nil {
+		return nil, mapErr
+	} else if changed {
+		responsesBody = mapped
+		responsesReq.Reasoning = &apicompat.ResponsesReasoning{Effort: explicitRequestedReasoningEffortFromBody(mapped)}
+	}
 	// 4c. Apply OpenAI fast policy (may filter service_tier or block the request).
 	// Mirrors the Claude anthropic-beta "fast-mode-2026-02-01" filter, but keyed
 	// on the body-level service_tier field (priority/flex).

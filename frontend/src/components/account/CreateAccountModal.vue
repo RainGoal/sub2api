@@ -3965,6 +3965,15 @@
         </button>
       </div>
 
+      <ReasoningEffortPolicyFields
+        v-if="form.platform === 'openai'"
+        ref="effortFields"
+        v-model:mappings="effortMappings"
+        id-prefix="create-account"
+        platform="openai"
+        account-mode
+      />
+
       <!-- OpenAI images: size tier routing -->
       <div
         v-if="form.platform === 'openai'"
@@ -4459,6 +4468,8 @@ import {
 } from '@/components/account/accountModelCostPricing'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import ReasoningEffortPolicyFields from '@/components/admin/group/ReasoningEffortPolicyFields.vue'
+import { reasoningEffortMappingsToAPI, reasoningEffortMappingsToRows } from '@/views/admin/groupsReasoningEffort'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -5184,6 +5195,8 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
+const effortFields = ref<InstanceType<typeof ReasoningEffortPolicyFields> | null>(null)
+const effortMappings = ref(reasoningEffortMappingsToRows())
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5712,6 +5725,7 @@ watch(
       interceptWarmupRequests.value = false
     }
     if (newPlatform !== 'openai') {
+      effortMappings.value = []
       openaiPassthroughEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
@@ -6120,6 +6134,8 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 
 // Methods
 const resetForm = () => {
+  effortMappings.value = []
+  effortFields.value?.resetValidation()
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -6351,6 +6367,9 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     delete extra.images_url_to_b64_json
   }
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
+  if (effortMappings.value.length) {
+    extra.reasoning_effort_mappings = reasoningEffortMappingsToAPI(effortMappings.value)
+  }
 
   return Object.keys(extra).length > 0 ? extra : undefined
 }
@@ -6393,13 +6412,17 @@ const buildAnthropicExtra = (base?: Record<string, unknown>): Record<string, unk
 
 // Helper function to create account with mixed channel warning handling
 const doCreateAccount = async (payload: CreateAccountRequest) => {
-  const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
+      await submitCreateAccount(payload)
+    })
+    if (!canContinue) return
     await submitCreateAccount(payload)
-  })
-  if (!canContinue) {
-    return
+  } finally {
+    submitting.value = false
   }
-  await submitCreateAccount(payload)
 }
 
 // Handle mixed channel warning confirmation
@@ -6484,6 +6507,10 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 
 const handleSubmit = async () => {
   if (submitting.value) return
+  if (form.platform === 'openai' && effortFields.value?.validate() === false) {
+    appStore.showError(t('admin.accounts.reasoningEffortInvalid'))
+    return
+  }
   if (form.platform === 'seedance' && !seedanceMappingValid.value) {
     appStore.showError(t('admin.videoTasks.invalidMapping'))
     return

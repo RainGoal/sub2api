@@ -1760,6 +1760,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"model_rate_limits",
 		service.UpstreamBillingProbeExtraKey,
 		service.AccountModelCostPricingExtraKey,
+		service.AccountReasoningEffortMappingsExtraKey,
 		// Preserve custom capabilities and disabled overrides during candidate filtering.
 		service.VideoModelCapabilitiesExtra,
 		service.GrokMediaEligibleExtraKey,

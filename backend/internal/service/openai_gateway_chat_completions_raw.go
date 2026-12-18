@@ -135,6 +135,10 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		upstreamBody = cappedBody
 	}
 
+	upstreamBody, _, err := account.effortMapper(openAIClientRequestedModel(c, originalModel), originalModel, billingModel, upstreamModel).apply(upstreamBody)
+	if err != nil {
+		return nil, err
+	}
 	// 4. Apply OpenAI fast policy on the CC body
 	if openai.GPT63ModelID(upstreamModel) != "" {
 		normalized, _, err := normalizeGPT6ResponsesSampling(upstreamBody, upstreamModel)

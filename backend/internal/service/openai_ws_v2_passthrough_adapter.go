@@ -831,6 +831,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if accountScoped {
 		firstClientMessage = accountScopedFirst
 	}
+	mappedFirst, _, mapErr := account.effortMapper(initialRequestModel, requestModel, capturedSessionModel).apply(firstClientMessage)
+	if mapErr != nil {
+		return mapErr
+	}
+	firstClientMessage = mappedFirst
 	usageMeta := newOpenAIWSPassthroughUsageMeta(initialRequestModel, firstClientMessage)
 	updatedFirst, firstTierBillingMultiplier, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, capturedSessionModel, firstClientMessage)
 	if policyErr != nil {
@@ -1213,6 +1218,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				} else {
 					payload = next
 				}
+				mapped, _, mapErr := account.effortMapper(requestModelForThisFrame, model).apply(payload)
+				if mapErr != nil {
+					return payload, nil, mapErr
+				}
+				payload = mapped
 			}
 			out, tierBillingMultiplier, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, model, payload)
 			// 多轮 passthrough usage：仅在成功（non-block / non-err）

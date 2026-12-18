@@ -25,6 +25,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	adminhandler "github.com/Wei-Shaw/sub2api/internal/handler/admin"
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
@@ -35,6 +36,22 @@ import (
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
+
+func TestAccountReasoningEffortMappingContract(t *testing.T) {
+	const payload = `{"extra":{"reasoning_effort_mappings":[{"model":"gpt-6.3-astra","match_type":"exact","from":"disabled","to":"persistent"}]}}`
+	var create adminhandler.CreateAccountRequest
+	var update adminhandler.UpdateAccountRequest
+	require.NoError(t, json.Unmarshal([]byte(payload), &create))
+	require.NoError(t, json.Unmarshal([]byte(payload), &update))
+	require.Equal(t, create.Extra, update.Extra)
+	require.Contains(t, create.Extra, "reasoning_effort_mappings")
+	account := dto.AccountFromService(&service.Account{Platform: service.PlatformOpenAI, Extra: create.Extra})
+	encoded, err := json.Marshal(account)
+	require.NoError(t, err)
+	var roundTrip adminhandler.UpdateAccountRequest
+	require.NoError(t, json.Unmarshal(encoded, &roundTrip))
+	require.Equal(t, create.Extra, roundTrip.Extra)
+}
 
 func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)

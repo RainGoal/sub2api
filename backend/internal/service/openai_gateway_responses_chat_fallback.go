@@ -129,6 +129,12 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	if err != nil {
 		return nil, fmt.Errorf("marshal chat completions fallback request: %w", err)
 	}
+	if mapped, changed, mapErr := account.effortMapper(openAIClientRequestedModel(c, originalModel), originalModel, billingModel, upstreamModel).apply(chatBody); mapErr != nil {
+		return nil, mapErr
+	} else if changed {
+		chatBody = mapped
+		reasoningEffort = extractOpenAIReasoningEffortFromBody(chatBody, upstreamModel, billingModel, originalModel)
+	}
 	chatBody, tierBillingMultiplier, err := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, chatBody)
 	if err != nil {
 		var blocked *OpenAIFastBlockedError

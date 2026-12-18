@@ -406,6 +406,34 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.images_url_to_b64_json).toBe(true)
   })
 
+  it('validates OpenAI account effort pairs and submits the model scope once', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    const form = wrapper.get('form#create-account-form')
+    await form.get('input[type="text"]').setValue('mapped')
+    await form.get('input[type="password"]').setValue('test-key')
+    await selectButtonByText(wrapper, 'admin.groups.form.addReasoningEffortMapping')
+    await form.trigger('submit.prevent')
+    expect(createAccountMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('admin.groups.form.fromRequired')
+    await form.get('input[id^="create-account-"][id$="-model"]').setValue(' gpt-6.3-astra ')
+    for (const [field, value] of [['from', 'disabled'], ['to', 'persistent']]) {
+      const select = wrapper.findAllComponents({ name: 'Select' }).find(
+        item => item.attributes('id')?.endsWith(`-${field}`) || String(item.props('id')).endsWith(`-${field}`)
+      )
+      expect(select).toBeDefined()
+      select!.vm.$emit('update:modelValue', value)
+      await flushPromises()
+    }
+    await Promise.all([form.trigger('submit.prevent'), form.trigger('submit.prevent')])
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledTimes(1)
+    expect(createAccountMock.mock.calls[0][0].extra.reasoning_effort_mappings).toEqual([
+      { from: 'disabled', to: 'persistent', model: 'gpt-6.3-astra', match_type: 'exact' }
+    ])
+  })
+
   it('omits image size tiers by default and sends restricted tiers when set', async () => {
     await submitApiKeyAccount('openai')
     expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_image_size_tiers')

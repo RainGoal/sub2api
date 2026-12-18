@@ -268,6 +268,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		body = cappedBody
 		reasoningEffort = extractOpenAIReasoningEffortFromBody(body, policyModel, reqModel)
 	}
+	if mapped, changed, mapErr := account.effortMapper(openAIClientRequestedModel(c, reqModel), reqModel, policyModel, account.GetMappedModel(reqModel)).apply(body); mapErr != nil {
+		return nil, mapErr
+	} else if changed {
+		body = mapped
+		reasoningEffort = extractOpenAIReasoningEffortFromBody(body, policyModel, reqModel)
+	}
 	updatedBody, tierBillingMultiplier, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, policyModel, body)
 	if policyErr != nil {
 		var blocked *OpenAIFastBlockedError

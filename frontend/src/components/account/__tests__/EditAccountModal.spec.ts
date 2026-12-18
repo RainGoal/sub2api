@@ -1712,6 +1712,32 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('images_url_to_b64_json')
   })
 
+  it('loads scoped effort rules and clears them without dropping unrelated extra', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_passthrough: true,
+      reasoning_effort_mappings: [
+        { match_type: 'suffix', model: 'astra', from: 'disabled', to: 'persistent' },
+        { match_type: 'suffix', model: 'astra', from: 'max', to: 'disabled' }
+      ]
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const fields = wrapper.getComponent({ name: 'ReasoningEffortPolicyFields' })
+    expect(fields.props('mappings')).toMatchObject([{
+      match_type: 'suffix', model: 'astra',
+      pairs: [{ from: 'disabled', to: 'persistent' }, { from: 'max', to: 'disabled' }]
+    }])
+    await fields.get('button[aria-label="admin.groups.form.removeReasoningEffortMapping"]').trigger('click')
+    const form = wrapper.get('form#edit-account-form')
+    await Promise.all([form.trigger('submit.prevent'), form.trigger('submit.prevent')])
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0][1].extra).toMatchObject({
+      openai_passthrough: true, reasoning_effort_mappings: []
+    })
+  })
+
   it('writes restricted image size tiers into extra', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()

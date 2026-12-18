@@ -376,6 +376,12 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			responsesReq.Reasoning.Effort = gjson.GetBytes(responsesBody, "reasoning.effort").String()
 		}
 	}
+	if mapped, changed, mapErr := account.effortMapper(openAIClientRequestedModel(c, originalModel), originalModel, billingModel, upstreamModel).apply(responsesBody); mapErr != nil {
+		return nil, mapErr
+	} else if changed {
+		responsesBody = mapped
+		responsesReq.Reasoning = &apicompat.ResponsesReasoning{Effort: explicitRequestedReasoningEffortFromBody(mapped)}
+	}
 	responsesBody, _, err = normalizeGPT6ResponsesSampling(responsesBody, upstreamModel)
 	if err != nil {
 		return nil, err

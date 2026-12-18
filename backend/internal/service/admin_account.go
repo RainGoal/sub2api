@@ -569,6 +569,9 @@ func normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(platform, accountType
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if err := normalizeAccountReasoningEffortExtra(input.Platform, accountExtra); err != nil {
+		return nil, err
+	}
 	if err := NormalizeAccountModelCostPricingExtra(input.Platform, accountExtra); err != nil {
 		return nil, err
 	}
@@ -798,6 +801,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		return nil, err
 	}
 	if err := protectVideoTaskAccount(ctx, s.accountRepo, account, false, input.Credentials, input.Type); err != nil {
+		return nil, err
+	}
+	if err := normalizeAccountReasoningEffortExtra(account.Platform, input.Extra); err != nil {
 		return nil, err
 	}
 	if err := NormalizeAccountModelCostPricingExtra(account.Platform, input.Extra); err != nil {
@@ -1263,12 +1269,16 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	_, hasModelCostPricing := updates[AccountModelCostPricingExtraKey]
 	_, hasVideoCapabilities := updates[VideoModelCapabilitiesExtra]
 	_, hasVideoSupplier := updates[VideoSupplierNameExtra]
-	if hasLongContextBilling || hasModelCostPricing || hasVideoCapabilities || hasVideoSupplier {
+	_, hasEffortMappings := updates[AccountReasoningEffortMappingsExtraKey]
+	if hasLongContextBilling || hasModelCostPricing || hasVideoCapabilities || hasVideoSupplier || hasEffortMappings {
 		account, err := loadAccount()
 		if err != nil {
 			return err
 		}
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
+			return err
+		}
+		if err := normalizeAccountReasoningEffortExtra(account.Platform, updates); err != nil {
 			return err
 		}
 		if err := NormalizeAccountModelCostPricingExtra(account.Platform, updates); err != nil {
@@ -1392,11 +1402,15 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			}
 		}
 	}
-	if hasModelCostPricing {
+	_, hasEffortMappings := input.Extra[AccountReasoningEffortMappingsExtraKey]
+	if hasModelCostPricing || hasEffortMappings {
 		for _, accountID := range input.AccountIDs {
 			account, ok := targetsByID[accountID]
 			if !ok {
 				return nil, ErrAccountNotFound
+			}
+			if err := normalizeAccountReasoningEffortExtra(account.Platform, input.Extra); err != nil {
+				return nil, err
 			}
 			if err := NormalizeAccountModelCostPricingExtra(account.Platform, input.Extra); err != nil {
 				return nil, err

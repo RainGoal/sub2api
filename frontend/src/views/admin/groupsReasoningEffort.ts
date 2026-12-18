@@ -35,6 +35,10 @@ export const reasoningEffortOverLimitDowngrade = "downgrade";
 export const reasoningEffortOverLimitDeny = "deny";
 export const reasoningEffortMappingDeny = "deny";
 
+const accountSources: readonly string[] = [...openAIReasoningEffortSourceValues, "disabled"];
+const accountTargets: readonly string[] = [...openAIReasoningEffortValues, "persistent", "disabled"];
+type MappingPlatform = GroupPlatform | "openai-account";
+
 const reasoningEffortValuesForPlatform = (
   platform: GroupPlatform,
 ): readonly string[] =>
@@ -58,8 +62,11 @@ export function reasoningEffortOptionsForPlatform(platform: GroupPlatform) {
 }
 
 export function reasoningEffortSourceOptionsForPlatform(
-  platform: GroupPlatform,
+  platform: MappingPlatform,
 ) {
+  if (platform === "openai-account") {
+    return accountSources.map((value) => ({ value, label: value }));
+  }
   return (supportsReasoningEffortPolicyPlatform(platform)
     ? openAIReasoningEffortSourceValues
     : []
@@ -67,8 +74,11 @@ export function reasoningEffortSourceOptionsForPlatform(
 }
 
 export function reasoningEffortTargetOptionsForPlatform(
-  platform: GroupPlatform,
+  platform: MappingPlatform,
 ) {
+  if (platform === "openai-account") {
+    return accountTargets.map((value) => ({ value, label: value }));
+  }
   const options = reasoningEffortOptionsForPlatform(platform);
   if (options.length === 0) return options;
   return [
@@ -90,10 +100,13 @@ export function normalizeReasoningEffortForPlatform(
 }
 
 export function normalizeReasoningEffortSourceForPlatform(
-  platform: GroupPlatform,
+  platform: MappingPlatform,
   value: string | null | undefined,
 ): string {
   const normalized = value?.trim().toLowerCase() ?? "";
+  if (platform === "openai-account") {
+    return accountSources.includes(normalized) ? normalized : "";
+  }
   return supportsReasoningEffortPolicyPlatform(platform) &&
     normalized === "none"
     ? "none"
@@ -101,10 +114,13 @@ export function normalizeReasoningEffortSourceForPlatform(
 }
 
 export function normalizeReasoningEffortTargetForPlatform(
-  platform: GroupPlatform,
+  platform: MappingPlatform,
   value: string | null | undefined,
 ): string {
   const normalized = value?.trim().toLowerCase() ?? "";
+  if (platform === "openai-account") {
+    return accountTargets.includes(normalized) ? normalized : "";
+  }
   return supportsReasoningEffortPolicyPlatform(platform) &&
     normalized === reasoningEffortMappingDeny
     ? reasoningEffortMappingDeny
@@ -205,7 +221,7 @@ function mappingScopeKey(
 
 export function reasoningEffortMappingsToRows(
   mappings?: ReasoningEffortMapping[] | null,
-  platform: GroupPlatform = "openai",
+  platform: MappingPlatform = "openai",
 ): ReasoningEffortMappingRow[] {
   const groups: ReasoningEffortMappingRow[] = [];
   const indexByScope = new Map<string, number>();
@@ -264,7 +280,7 @@ export function reasoningEffortMappingsToAPI(
 
 export function validateReasoningEffortMappings(
   rows: ReasoningEffortMappingRow[],
-  platform: GroupPlatform = "openai",
+  platform: MappingPlatform = "openai",
 ): ReasoningEffortMappingErrors {
   const errors: ReasoningEffortMappingErrors = {};
   const scopeGroups = new Map<string, ReasoningEffortMappingRow[]>();

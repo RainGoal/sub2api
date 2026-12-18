@@ -242,6 +242,9 @@ func NewAccountService(accountRepo AccountRepository, groupRepo GroupRepository,
 
 // Create 创建账号
 func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (*Account, error) {
+	if err := normalizeAccountReasoningEffortExtra(req.Platform, req.Extra); err != nil {
+		return nil, err
+	}
 	if req.Platform == PlatformTypeSafe && req.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -371,6 +374,9 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 		extra := make(map[string]any, len(*req.Extra))
 		for key, value := range *req.Extra {
 			extra[key] = value
+		}
+		if err := normalizeAccountReasoningEffortExtra(account.Platform, extra); err != nil {
+			return nil, err
 		}
 		delete(extra, OllamaCloudUsageSessionExtraKey)
 		delete(extra, OllamaCloudUsageAutoRefreshExtraKey)

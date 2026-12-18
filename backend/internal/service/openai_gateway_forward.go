@@ -46,6 +46,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 	}
+	var effortMapper accountEffortMapper
 	if account.IsOpenAI() {
 		requested := gjson.GetBytes(body, "model").String()
 		compact := isOpenAIResponsesCompactPath(c) && !shouldForwardOpenAIResponsesViaRawChatCompletions(account)
@@ -55,6 +56,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 				model = fallback
 			}
 		}
+		effortMapper = account.effortMapper(openAIClientRequestedModel(c, requested), requested, model)
 		normalized, err := normalizeGPT63ResponsesRequest(body, model)
 		if err != nil {
 			if StopOpenAICompactSSEKeepaliveCommitted(c) || (c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")) {
@@ -67,11 +69,13 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		}
 		body = normalized
 	}
-	filteredBody, filterErr := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
-	if filterErr != nil {
-		return nil, filterErr
+	if effortMapper.target("none") == "" {
+		filteredBody, filterErr := filterOpenAIResponsesNoneReasoningEffortForAccount(account, body)
+		if filterErr != nil {
+			return nil, filterErr
+		}
+		body = filteredBody
 	}
-	body = filteredBody
 	clearGrokResponsesClientToolMapping(c)
 	clearOpenAIResponsesClientToolMapping(c)
 	clearOpenAIResponsesNamespaceNames(c)
@@ -512,7 +516,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Upstream model resolved: %s -> %s (account: %s, type: %s, isCodexCLI: %v)", billingModel, upstreamModel, account.Name, account.Type, isCodexCLI)
 		}
 	}
-	if requestView.ReasoningEffort == "minimal" {
+	if requestView.ReasoningEffort == "minimal" && effortMapper.target("minimal") == "" {
 		markPatchSet("reasoning.effort", "none")
 		logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Normalized reasoning.effort: minimal -> none (account: %s)", account.Name)
 	}
@@ -842,6 +846,13 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		return nil, policyErr
 	} else if changed {
 		body = cappedBody
+		requestView = newOpenAIRequestView(body)
+		reqBody = nil
+	}
+	if mapped, changed, mapErr := effortMapper.apply(body); mapErr != nil {
+		return nil, mapErr
+	} else if changed {
+		body = mapped
 		requestView = newOpenAIRequestView(body)
 		reqBody = nil
 	}

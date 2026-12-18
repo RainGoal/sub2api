@@ -2328,6 +2328,15 @@
         </button>
       </div>
 
+      <ReasoningEffortPolicyFields
+        v-if="account?.platform === 'openai'"
+        ref="effortFields"
+        v-model:mappings="effortMappings"
+        id-prefix="edit-account"
+        platform="openai"
+        account-mode
+      />
+
       <!-- OpenAI images: size tier routing -->
       <div
         v-if="account?.platform === 'openai'"
@@ -3624,6 +3633,8 @@ import {
 } from '@/components/account/accountModelCostPricing'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import ReasoningEffortPolicyFields from '@/components/admin/group/ReasoningEffortPolicyFields.vue'
+import { reasoningEffortMappingsToAPI, reasoningEffortMappingsToRows } from '@/views/admin/groupsReasoningEffort'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -4481,6 +4492,8 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
+const effortFields = ref<InstanceType<typeof ReasoningEffortPolicyFields> | null>(null)
+const effortMappings = ref(reasoningEffortMappingsToRows())
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5010,6 +5023,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
 	openAIImageSizeTiers.value = readOpenAIImageSizeTiers(extra)
+  const mappings = newAccount.extra?.reasoning_effort_mappings
+  effortMappings.value = reasoningEffortMappingsToRows(Array.isArray(mappings) ? mappings : [], 'openai-account')
+  effortFields.value?.resetValidation()
 	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
 	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
 	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
@@ -6056,6 +6072,10 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 
 const handleSubmit = async () => {
   if (!props.account || submitting.value) return
+  if (props.account.platform === 'openai' && effortFields.value?.validate() === false) {
+    appStore.showError(t('admin.accounts.reasoningEffortInvalid'))
+    return
+  }
   if (props.account.platform === 'seedance' && !seedanceMappingValid.value) {
     appStore.showError(t('admin.videoTasks.invalidMapping'))
     return
@@ -6758,6 +6778,9 @@ const handleSubmit = async () => {
         }
 		}
 		applyOpenAIImageSizeTiersToExtra(newExtra, openAIImageSizeTiers.value)
+      if (effortMappings.value.length || currentExtra.reasoning_effort_mappings !== undefined) {
+        newExtra.reasoning_effort_mappings = reasoningEffortMappingsToAPI(effortMappings.value)
+      }
 		if (autoPause5hThreshold.value != null && autoPause5hThreshold.value > 0) {
 			newExtra.auto_pause_5h_threshold = autoPause5hThreshold.value / 100
 		} else {
@@ -6981,6 +7004,7 @@ const handleSubmit = async () => {
       delete sanitizedExtra.codex_auto_reset_credit_state
     }
 
+    submitting.value = true
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
       await submitUpdateAccount(accountID, updatePayload)
     })
@@ -6991,6 +7015,8 @@ const handleSubmit = async () => {
     await submitUpdateAccount(accountID, updatePayload)
   } catch (error: any) {
     appStore.showError(error.message || t('admin.accounts.failedToUpdate'))
+  } finally {
+    submitting.value = false
   }
 }
 

@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-4">
-    <div>
+    <div v-if="!accountMode">
       <label :for="`${idPrefix}-max-effort`" class="input-label">
         {{ t("admin.groups.form.maxReasoningEffort") }}
       </label>
@@ -17,7 +17,7 @@
       <p class="input-hint">{{ t("admin.groups.form.maxReasoningEffortHint") }}</p>
     </div>
 
-    <div>
+    <div v-if="!accountMode">
       <label :for="`${idPrefix}-over-limit`" class="input-label">
         {{ t("admin.groups.form.maxReasoningEffortOverLimit") }}
       </label>
@@ -40,7 +40,7 @@
             {{ t("admin.groups.form.reasoningEffortMappings") }}
           </label>
           <p class="input-hint mb-0">
-            {{ t("admin.groups.form.reasoningEffortMappingsHint") }}
+            {{ accountMode ? t("admin.accounts.reasoningEffortHint") : t("admin.groups.form.reasoningEffortMappingsHint") }}
           </p>
         </div>
         <button
@@ -53,6 +53,9 @@
         </button>
       </div>
 
+      <p v-if="showValidation && tooManyMappings" role="alert" class="mb-2 text-xs text-red-600 dark:text-red-400">
+        {{ t("admin.accounts.reasoningEffortLimit") }}
+      </p>
       <div v-if="mappings.length > 0" class="space-y-2">
         <div
           v-for="group in mappings"
@@ -230,8 +233,9 @@ import {
 const props = defineProps<{
   idPrefix: string;
   platform: GroupPlatform;
-  maxEffort: string;
-  overLimit: string;
+  accountMode?: boolean;
+  maxEffort?: string;
+  overLimit?: string;
   mappings: ReasoningEffortMappingRow[];
 }>();
 
@@ -243,14 +247,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const showValidation = ref(false);
+const mappingPlatform = computed(() => props.accountMode ? "openai-account" : props.platform);
+const tooManyMappings = computed(() =>
+  props.accountMode && props.mappings.reduce((n, row) => n + row.pairs.length, 0) > 64,
+);
 const reasoningEffortOptions = computed(() =>
   reasoningEffortOptionsForPlatform(props.platform),
 );
 const reasoningEffortSourceOptions = computed(() =>
-  reasoningEffortSourceOptionsForPlatform(props.platform),
+  reasoningEffortSourceOptionsForPlatform(mappingPlatform.value),
 );
 const reasoningEffortTargetOptions = computed(() =>
-  reasoningEffortTargetOptionsForPlatform(props.platform).map((option) =>
+  reasoningEffortTargetOptionsForPlatform(mappingPlatform.value).map((option) =>
     option.value === reasoningEffortMappingDeny
       ? {
           ...option,
@@ -284,7 +292,7 @@ const overLimitOptions = computed(() => [
   },
 ]);
 const validationErrors = computed(() =>
-  validateReasoningEffortMappings(props.mappings, props.platform),
+  validateReasoningEffortMappings(props.mappings, mappingPlatform.value),
 );
 
 const asString = (value: string | number | boolean | null): string =>
@@ -389,7 +397,7 @@ const mappingErrorText = (
 
 const validate = (): boolean => {
   showValidation.value = true;
-  return Object.keys(validationErrors.value).length === 0;
+  return !tooManyMappings.value && Object.keys(validationErrors.value).length === 0;
 };
 
 const resetValidation = () => {

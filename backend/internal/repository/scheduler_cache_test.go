@@ -10,6 +10,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSchedulerAccountReasoningEffortRoundTrip(t *testing.T) {
+	const key = service.AccountReasoningEffortMappingsExtraKey
+	account := service.Account{ID: 1, Platform: service.PlatformOpenAI, Extra: map[string]any{
+		key: []service.ReasoningEffortMapping{{Model: "astra", MatchType: "suffix", From: "disabled", To: "persistent"}},
+	}}
+	full, meta, err := marshalSchedulerCacheAccount(account)
+	require.NoError(t, err)
+	for _, payload := range [][]byte{full, meta} {
+		var restored service.Account
+		require.NoError(t, json.Unmarshal(payload, &restored))
+		require.Equal(t, []any{map[string]any{"model": "astra", "match_type": "suffix", "from": "disabled", "to": "persistent"}}, restored.Extra[key])
+	}
+}
+
 func TestFilterSchedulerCredentialsKeepsSubscriptionPlanType(t *testing.T) {
 	filtered := filterSchedulerCredentials(map[string]any{
 		"plan_type":     "plus",

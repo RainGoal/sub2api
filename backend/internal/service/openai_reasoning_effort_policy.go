@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -277,6 +276,10 @@ func requestModelMatchesReasoningEffortMapping(requestModel, matchType, mappingM
 }
 
 func selectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, requestModel string) (ReasoningEffortMapping, bool) {
+	return selectEffortMappingForModels(mappings, from, normalizeReasoningEffortMappingSource, requestModel)
+}
+
+func selectEffortMappingForModels(mappings []ReasoningEffortMapping, from string, source func(string) string, models ...string) (ReasoningEffortMapping, bool) {
 	type candidate struct {
 		mapping       ReasoningEffortMapping
 		matchStrength int
@@ -285,7 +288,7 @@ func selectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 	}
 	candidates := make([]candidate, 0, len(mappings))
 	for i, mapping := range mappings {
-		if normalizeReasoningEffortMappingSource(mapping.From) != from {
+		if source(mapping.From) != from {
 			continue
 		}
 		model := strings.TrimSpace(mapping.Model)
@@ -293,7 +296,14 @@ func selectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 		if err != nil {
 			continue
 		}
-		if !requestModelMatchesReasoningEffortMapping(requestModel, matchType, model) {
+		matched := false
+		for _, requestModel := range models {
+			if requestModelMatchesReasoningEffortMapping(requestModel, matchType, model) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			continue
 		}
 		strength := 1
@@ -628,50 +638,21 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 		changed = true
 	}
 
-	if bytes.Contains(result, []byte(responsesConfigurationUpdate)) || JSONMayEscapePlainASCII(result) {
-		input := parseRawJSONView(result).Get("input")
-		if input.IsArray() {
-			// Codex CLI durably appends configuration_update items to input[] across
-			// turns without removing prior updates until compaction. Evaluate only the
-			// latest recognized update so superseded historical entries neither lock
-			// out a compliant turn under deny nor mutate prompt-cache prefixes under
-			// downgrade, while trailing empty/unrecognized strings cannot shadow an
-			// active disallowed effort.
-			lastIdx := -1
-			lastEffort := ""
-			idx := 0
-			input.ForEach(func(_, item gjson.Result) bool {
-				curIdx := idx
-				idx++
-				if item.Get("type").Str != responsesConfigurationUpdate {
-					return true
-				}
-				field := item.Get("reasoning.effort")
-				if !field.Exists() || field.Type != gjson.String {
-					return true
-				}
-				original := strings.TrimSpace(field.String())
-				if original == "" {
-					return true
-				}
-				if normalizeReasoningEffortMappingSource(original) != "" || isGPT63PersistentEffort(requestModel, original) {
-					lastIdx = curIdx
-					lastEffort = original
-				}
-				return true
-			})
-			if lastIdx >= 0 {
-				effective, mutated, err := evaluateEffort(lastEffort)
-				if err != nil {
-					return body, false, err
-				}
-				if mutated {
-					updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
-					if err == nil {
-						result = updated
-						changed = true
-					}
-				}
+	// Only the last recognized update is active. Keep older prompt-cache
+	// prefixes intact and ignore trailing empty or unrecognized values.
+	lastIdx, lastEffort := latestRecognizedEffortUpdate(result, func(raw string) bool {
+		return normalizeReasoningEffortMappingSource(raw) != "" || isGPT63PersistentEffort(requestModel, raw)
+	})
+	if lastIdx >= 0 {
+		effective, mutated, err := evaluateEffort(lastEffort)
+		if err != nil {
+			return body, false, err
+		}
+		if mutated {
+			updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
+			if err == nil {
+				result = updated
+				changed = true
 			}
 		}
 	}

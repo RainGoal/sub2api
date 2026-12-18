@@ -1195,6 +1195,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				upstreamPayload = listPayload
 			}
 		}
+		mappedPayload, _, mapErr := account.effortMapper(originalModel, publicModel, gjson.GetBytes(upstreamPayload, "model").String()).apply(upstreamPayload)
+		if mapErr != nil {
+			return nil, mapErr
+		}
+		upstreamPayload = mappedPayload
 		_, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, payload, turn > 1)
 		defer func() { timed.finishOpenAI(turnResult, turnErr) }()
 		if timed != nil && requestedReasoningEffort != nil {
@@ -1263,7 +1268,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				UpstreamResponseModel: responseModelObserver.Model(), UpstreamResponseModelConflict: responseModelObserver.Conflict(),
 				UpstreamResponseServiceTier: responseModelObserver.ServiceTier(),
 				ServiceTier:                 resolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, extractOpenAIServiceTierFromBody(payload)),
-				ReasoningEffort:             ApplyThinkingEnabledFallback(extractOpenAIReasoningEffortFromBody(payload, mappedModel, originalModel), payload, mappedModel),
+				ReasoningEffort:             ApplyThinkingEnabledFallback(extractOpenAIReasoningEffortFromBody(upstreamPayload, mappedModel, originalModel), upstreamPayload, mappedModel),
 				RequestedReasoningEffort:    requestedReasoningEffort, Stream: reqStream, OpenAIWSMode: true,
 				ImageCount: imageCounter.Count(), ImageOutputSizes: imageCounter.Sizes(),
 				ImageSize: imageSizeTier, ImageInputSize: imageInputSize, BillingModel: imageBillingModel,
@@ -1547,7 +1552,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					UpstreamResponseModelConflict: responseModelObserver.Conflict(),
 					UpstreamResponseServiceTier:   responseModelObserver.ServiceTier(),
 					ServiceTier:                   resolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, extractOpenAIServiceTierFromBody(payload)),
-					ReasoningEffort:               ApplyThinkingEnabledFallback(extractOpenAIReasoningEffortFromBody(payload, mappedModel, originalModel), payload, mappedModel),
+					ReasoningEffort:               ApplyThinkingEnabledFallback(extractOpenAIReasoningEffortFromBody(upstreamPayload, mappedModel, originalModel), upstreamPayload, mappedModel),
 					RequestedReasoningEffort:      requestedReasoningEffort,
 					Stream:                        reqStream,
 					OpenAIWSMode:                  true,
