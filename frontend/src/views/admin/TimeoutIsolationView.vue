@@ -12,6 +12,12 @@
         </button>
       </header>
 
+      <div v-if="result?.stats.protected_count !== undefined" class="flex gap-1 border-b border-gray-200 dark:border-dark-700">
+        <button v-for="tab in ['cases', 'protection'] as const" :key="tab" type="button" :data-tab="tab"
+          class="border-b-2 px-3 py-2 font-medium" :disabled="busy" :aria-pressed="view === tab"
+          :class="view === tab ? 'border-primary-500 text-primary-700 dark:text-primary-300' : 'border-transparent text-gray-600 dark:text-gray-400'"
+          @click="switchTab(tab)">{{ label(tab) }}</button>
+      </div>
       <form class="flex flex-wrap items-end gap-3" @submit.prevent="search">
         <label class="min-w-0 flex-1 sm:max-w-44">
           <span class="input-label">{{ label('groupId') }}</span>
@@ -21,7 +27,15 @@
           <span class="input-label">{{ label('accountId') }}</span>
           <input v-model.number="draft.account_id" type="number" name="account_id" class="input" min="1" />
         </label>
-        <label class="w-full sm:w-auto">
+        <label v-if="view === 'protection'" class="w-full sm:w-auto">
+          <span class="input-label">{{ label('decision') }}</span>
+          <select v-model="decision" name="decision" class="input">
+            <option :value="undefined">{{ t('common.all') }}</option>
+            <option value="min_available">{{ label('protected') }}</option>
+            <option value="capacity_unknown">{{ label('unknownCapacity') }}</option>
+          </select>
+        </label>
+        <label v-else class="w-full sm:w-auto">
           <span class="input-label">{{ label('isolationStatus') }}</span>
           <select v-model="draft.status" name="status" class="input">
             <option :value="undefined">{{ t('common.all') }}</option>
@@ -34,12 +48,35 @@
 
       <p v-if="loading" role="status" class="py-6 text-center">{{ t('common.loading') }}</p>
       <p v-else-if="error" role="alert" class="text-red-700 dark:text-red-400">{{ error }}</p>
+      <template v-else-if="view === 'protection' && protection">
+        <p v-if="!protection.items.length" class="py-6 text-center text-gray-600 dark:text-gray-400">{{ label('noProtection') }}</p>
+        <article v-for="row in protection.items" :key="row.id" class="card space-y-3 break-words p-4">
+          <header class="flex flex-wrap items-center gap-2">
+            <span :class="row.reason === 'min_available' ? 'badge-primary' : 'badge-warning'">
+              {{ label(row.reason === 'min_available' ? 'protected' : 'unknownCapacity') }}
+            </span>
+            <strong>{{ row.account_name }} #{{ row.account_id }}</strong>
+            <span class="text-gray-600 dark:text-gray-400">{{ row.group_name }} #{{ row.group_id }}</span>
+            <time class="text-xs text-gray-500 sm:ml-auto dark:text-gray-400">{{ formatDateTime(row.at) }}</time>
+          </header>
+          <p v-if="row.remaining != null">{{ label('keptHint', {
+            model: row.limited_model || row.model, remaining: row.remaining, min: row.min_available
+          }) }}</p>
+          <p v-else>{{ label('unknownHint') }}</p>
+          <p class="text-xs text-gray-600 dark:text-gray-400">
+            {{ label('trigger') }} · {{ row.model }} · {{ label('minAvailable') }} {{ row.min_available }}
+            <span v-if="row.endpoint"> · {{ row.endpoint }}</span> · {{ label('revision') }} {{ row.revision }}
+          </p>
+        </article>
+        <Pagination v-if="protection.total > protection.page_size" :total="protection.total" :page="protection.page"
+          :page-size="protection.page_size" :show-page-size-selector="false" @update:page="changePage" />
+      </template>
       <template v-else-if="result">
-        <dl class="card grid grid-cols-2 gap-4 p-4 sm:grid-cols-4 xl:grid-cols-7">
-          <div v-for="metric in metrics" :key="metric" class="min-w-0">
+        <dl class="card grid grid-cols-2 gap-4 p-4 sm:grid-cols-4 xl:grid-cols-9">
+          <div v-for="metric in visibleMetrics" :key="metric" class="min-w-0">
             <dt class="text-xs text-gray-600 dark:text-gray-400">{{ label('stats.' + metric) }}</dt>
             <dd class="mt-1 break-words text-lg font-semibold tabular-nums">
-              {{ metric === 'probe_cost' ? cost(result.stats[metric]) : n(result.stats[metric]) }}
+              {{ metric === 'probe_cost' ? cost(result.stats[metric]) : n(result.stats[metric] ?? 0) }}
               <span v-if="metric === 'saved' && result.stats.switches" class="text-xs font-medium text-emerald-700 dark:text-emerald-300">
                 {{ percent(result.stats.saved, result.stats.switches) }}
               </span>
@@ -127,7 +164,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
-  timeoutIsolationAPI, type TimeoutAction, type TimeoutCase, type TimeoutFilter, type TimeoutPage, type TimeoutStatus
+  timeoutIsolationAPI, type TimeoutAction, type TimeoutCase, type TimeoutFilter, type TimeoutPage, type TimeoutStatus,
+  type ProtectionPage, type ProtectionReason
 } from '@/api/admin/timeoutIsolation'
 import TimeoutTimeline from '@/components/admin/timeoutIsolation/TimeoutTimeline.vue'
 import { useTimeoutLabels } from '@/components/admin/timeoutIsolation/useTimeoutLabels'
@@ -143,14 +181,19 @@ const app = useAppStore()
 const route = useRoute()
 const statuses = ['active', 'paused', 'manual', 'released'] as const
 const badges = { active: 'badge-warning', paused: 'badge-gray', manual: 'badge-danger', released: 'badge-primary' }
-const metrics = ['timeouts', 'switches', 'saved', 'isolated', 'recovered', 'relapses', 'probe_cost'] as const
+const metrics = ['timeouts', 'switches', 'saved', 'isolated', 'recovered', 'relapses', 'protected_count', 'capacity_unknown_count', 'probe_cost'] as const
 const draft = ref<Omit<TimeoutFilter, 'page' | 'page_size'>>({
   group_id: Number(route.query.group_id) || undefined,
   account_id: Number(route.query.account_id) || undefined
 })
 const filter = ref<TimeoutFilter>({ page: 1, page_size: 20 })
+const view = ref<'cases' | 'protection'>('cases')
+const decision = ref<ProtectionReason>()
+const protection = ref<ProtectionPage>()
+let appliedDecision: ProtectionReason | undefined
 const keyword = ref('')
 const result = ref<TimeoutPage>()
+const visibleMetrics = computed(() => metrics.filter(metric => result.value?.stats[metric] !== undefined))
 const selected = ref<number>()
 const pending = ref<{ id: number; action: TimeoutAction }>()
 const loading = ref(false)
@@ -179,9 +222,16 @@ function actions(status: TimeoutStatus): TimeoutAction[] {
   return status === 'manual' ? ['retest', 'release'] : []
 }
 
+function switchTab(next: 'cases' | 'protection') {
+  if (busy.value || view.value === next) return
+  view.value = next
+  search()
+}
+
 function search() {
   if (busy.value) return
   keyword.value = ''
+  appliedDecision = decision.value
   void load({
     group_id: draft.value.group_id || undefined, account_id: draft.value.account_id || undefined,
     status: draft.value.status, page: 1, page_size: filter.value.page_size
@@ -189,6 +239,7 @@ function search() {
 }
 
 function reset() {
+  decision.value = undefined
   draft.value = {}
   search()
 }
@@ -203,6 +254,19 @@ async function load(params: TimeoutFilter) {
   loading.value = true
   error.value = ''
   try {
+    if (view.value === 'protection') {
+      const { group_id, account_id, page, page_size } = params
+      const query = { group_id, account_id, page, page_size, reason: appliedDecision }
+      const data = await timeoutIsolationAPI.protection(query)
+      const last = Math.max(1, Math.ceil(data.total / page_size))
+      if (last < page) {
+        filter.value = { ...params, page: last }
+        protection.value = await timeoutIsolationAPI.protection({ ...query, page: last })
+      } else {
+        protection.value = data
+      }
+      return
+    }
     let data = await timeoutIsolationAPI.list(params)
     const last = Math.max(1, Math.ceil(data.total / params.page_size))
     if (last < params.page) {

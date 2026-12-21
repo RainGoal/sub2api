@@ -12,7 +12,8 @@ import (
 )
 
 func ProvideTimeoutService(store TimeoutStore, accounts AccountRepository, gateway *GatewayService, openai *OpenAIGatewayService, tester *AccountTestService, settings *SettingService, cfg *config.Config, mail *EmailService) *TimeoutService {
-	s := &TimeoutService{store: store, accounts: accounts, gateway: gateway, tester: tester, settings: settings, cfg: cfg, stop: make(chan struct{}), mail: mail}
+	s := &TimeoutService{store: store, accounts: accounts, gateway: gateway, openai: openai, tester: tester, settings: settings, cfg: cfg, stop: make(chan struct{}), mail: mail}
+	s.capacity = newTimeoutCapacityChecks()
 	gateway.timeoutService = s
 	openai.timeoutService = s
 	s.Start()
@@ -23,7 +24,7 @@ func (p TimeoutPolicy) validate(loc *time.Location) error {
 	if p.GroupID < 1 || p.Revision < 0 || p.TimeoutSeconds < 1 || p.TimeoutSeconds > 3600 || p.HighTimeoutSeconds < 1 || p.HighTimeoutSeconds > 3600 || p.MaxSwitches < 0 || p.MaxSwitches > 100 || p.TotalSeconds < 1 || p.TotalSeconds > 86400 {
 		return ErrTimeoutInvalid
 	}
-	if p.Threshold < 1 || p.Threshold > 100000 || p.WindowMinutes < 1 || p.WindowMinutes > 525600 || p.CooldownMinutes < 0 || p.CooldownMinutes > 525600 {
+	if p.MinAvailable < 0 || p.MinAvailable > 100000 || p.Threshold < 1 || p.Threshold > 100000 || p.WindowMinutes < 1 || p.WindowMinutes > 525600 || p.CooldownMinutes < 0 || p.CooldownMinutes > 525600 {
 		return ErrTimeoutInvalid
 	}
 	switch p.RecoveryMode {

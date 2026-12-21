@@ -82,7 +82,10 @@ func (f *timeoutFixture) record(e service.TimeoutEvent) *service.TimeoutCase {
 	f.Helper()
 	c, err := f.Record(f.ctx, e)
 	require.NoError(f, err)
-	return c
+	if c == nil {
+		return nil
+	}
+	return c.Case
 }
 
 func (f *timeoutFixture) blocked(want bool) {
@@ -202,7 +205,11 @@ func checkTimeoutStorePostgres(t *testing.T, db *sql.DB) {
 			return only
 		}
 		c := run(func(r service.TimeoutStore, i int) (*service.TimeoutCase, error) {
-			return r.Record(f.ctx, f.event(fmt.Sprint(i%3)))
+			result, err := r.Record(f.ctx, f.event(fmt.Sprint(i%3)))
+			if result == nil {
+				return nil, err
+			}
+			return result.Case, err
 		}, false)
 		require.Equal(t, 3, c.Failures)
 		_, err := f.Claim(f.ctx, c.ID, false)
@@ -231,6 +238,7 @@ func checkTimeoutStorePostgres(t *testing.T, db *sql.DB) {
 		require.ErrorIs(t, err, service.ErrTimeoutConflict)
 	})
 	checkTimeoutLifecycle(t, db)
+	checkTimeoutProtection(t, db)
 }
 
 func checkTimeoutLifecycle(t *testing.T, db *sql.DB) {

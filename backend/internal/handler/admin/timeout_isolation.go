@@ -15,8 +15,10 @@ import (
 )
 
 type timeoutAdmin interface {
+	BaseAvailable(context.Context, int64) (int, error)
 	Policy(context.Context, int64) (service.TimeoutPolicy, error)
 	SavePolicy(context.Context, service.TimeoutPolicy, int64) (service.TimeoutPolicy, error)
+	ProtectionEvents(context.Context, service.TimeoutFilter, string) ([]service.TimeoutProtectionEvent, int64, error)
 	Cases(context.Context, service.TimeoutFilter) ([]service.TimeoutCase, int64, service.TimeoutStats, error)
 	Case(context.Context, int64) (*service.TimeoutCase, error)
 	Change(context.Context, int64, string, int64) error
@@ -58,7 +60,21 @@ func (h *TimeoutIsolationHandler) ReadPolicy(c *gin.Context) {
 		return
 	}
 	p, err := h.svc.Policy(c.Request.Context(), id)
-	timeoutResult(c, p, err)
+	if err != nil {
+		timeoutResult(c, nil, err)
+		return
+	}
+	result := struct {
+		service.TimeoutPolicy
+		BaseAvailable *int `json:"base_available"`
+	}{TimeoutPolicy: p}
+	if n, err := h.svc.BaseAvailable(c.Request.Context(), id); err == nil {
+		result.BaseAvailable = &n
+	} else if errors.Is(err, service.ErrTimeoutNotFound) {
+		timeoutResult(c, nil, err)
+		return
+	}
+	timeoutResult(c, result, nil)
 }
 
 func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
@@ -66,10 +82,14 @@ func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
 	if !ok {
 		return
 	}
-	p := service.TimeoutPolicy{}
+	var input struct {
+		service.TimeoutPolicy
+		Minimum       json.RawMessage `json:"min_available"`
+		BaseAvailable *int            `json:"base_available"` // Read-only. Ignore on a full GET/PUT round trip.
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || p.GroupID != id {
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.GroupID != id {
 		response.BadRequest(c, "Invalid timeout isolation policy")
 		return
 	}
@@ -78,28 +98,69 @@ func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
 		response.Unauthorized(c, "Missing admin identity")
 		return
 	}
+	p := input.TimeoutPolicy
+	if input.Minimum == nil {
+		// A client predating the floor must not disable it on a full PUT.
+		// SavePolicy checks revision again inside its transaction.
+		prev, err := h.svc.Policy(c.Request.Context(), id)
+		if err != nil {
+			timeoutResult(c, nil, err)
+			return
+		}
+		if prev.Revision != p.Revision {
+			timeoutResult(c, nil, service.ErrTimeoutConflict)
+			return
+		}
+		p.MinAvailable = prev.MinAvailable
+	} else if string(input.Minimum) == "null" || json.Unmarshal(input.Minimum, &p.MinAvailable) != nil || p.MinAvailable < 0 || p.MinAvailable > 100000 {
+		timeoutResult(c, nil, service.ErrTimeoutInvalid)
+		return
+	}
 	saved, err := h.svc.SavePolicy(c.Request.Context(), p, subject.UserID)
 	timeoutResult(c, saved, err)
 }
 
-func (h *TimeoutIsolationHandler) List(c *gin.Context) {
+func timeoutFilters(c *gin.Context) (service.TimeoutFilter, bool) {
 	page, size := response.ParsePagination(c)
-	f := service.TimeoutFilter{Status: c.Query("status"), Page: min(page, 1000000), PageSize: min(size, 100)}
-	switch f.Status {
-	case "", "active", "paused", "manual", "released":
-	default:
-		response.BadRequest(c, "Invalid isolation status")
-		return
-	}
+	f := service.TimeoutFilter{Page: min(page, 1000000), PageSize: min(size, 100)}
 	for key, dest := range map[string]*int64{"group_id": &f.GroupID, "account_id": &f.AccountID} {
 		if v := c.Query(key); v != "" {
 			id, err := strconv.ParseInt(v, 10, 64)
 			if err != nil || id < 1 {
 				response.BadRequest(c, "Invalid isolation filter")
-				return
+				return f, false
 			}
 			*dest = id
 		}
+	}
+	return f, true
+}
+
+func (h *TimeoutIsolationHandler) ProtectionEvents(c *gin.Context) {
+	f, ok := timeoutFilters(c)
+	if !ok {
+		return
+	}
+	reason := c.Query("reason")
+	if reason != "" && reason != "min_available" && reason != "capacity_unknown" {
+		response.BadRequest(c, "Invalid protection reason")
+		return
+	}
+	items, total, err := h.svc.ProtectionEvents(c.Request.Context(), f, reason)
+	timeoutResult(c, gin.H{"items": items, "total": total, "page": f.Page, "page_size": f.PageSize}, err)
+}
+
+func (h *TimeoutIsolationHandler) List(c *gin.Context) {
+	f, ok := timeoutFilters(c)
+	if !ok {
+		return
+	}
+	f.Status = c.Query("status")
+	switch f.Status {
+	case "", "active", "paused", "manual", "released":
+	default:
+		response.BadRequest(c, "Invalid isolation status")
+		return
 	}
 	rows, total, stats, err := h.svc.Cases(c.Request.Context(), f)
 	timeoutResult(c, gin.H{"items": rows, "total": total, "stats": stats, "page": f.Page, "page_size": f.PageSize}, err)

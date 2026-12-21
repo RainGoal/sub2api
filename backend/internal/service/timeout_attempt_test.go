@@ -36,7 +36,7 @@ func (s *timeoutDispatchStore) BlockedAccounts(_ context.Context, group int64) (
 	}
 	return s.blocked, nil
 }
-func (s *timeoutDispatchStore) Record(_ context.Context, e TimeoutEvent) (*TimeoutCase, error) {
+func (s *timeoutDispatchStore) Record(_ context.Context, e TimeoutEvent) (*TimeoutRecord, error) {
 	s.events = append(s.events, e)
 	return nil, nil
 }

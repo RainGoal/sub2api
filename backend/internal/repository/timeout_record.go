@@ -26,7 +26,7 @@ func insertTimeoutEvent(ctx context.Context, tx *sql.Tx, e service.TimeoutEvent,
 	return id, err
 }
 
-func (r *timeoutStore) Record(ctx context.Context, e service.TimeoutEvent) (*service.TimeoutCase, error) {
+func (r *timeoutStore) Record(ctx context.Context, e service.TimeoutEvent) (*service.TimeoutRecord, error) {
 	if e.RequestID == "" {
 		return nil, service.ErrTimeoutInvalid
 	}
@@ -96,7 +96,7 @@ func (r *timeoutStore) Record(ctx context.Context, e service.TimeoutEvent) (*ser
 
 // At is the upstream attempt's start, not the time its result was persisted.
 // Late results cannot contribute to another round or become its first success.
-func recordTimeoutResult(ctx context.Context, tx *sql.Tx, p service.TimeoutPolicy, e service.TimeoutEvent) (*service.TimeoutCase, error) {
+func recordTimeoutResult(ctx context.Context, tx *sql.Tx, p service.TimeoutPolicy, e service.TimeoutEvent) (*service.TimeoutRecord, error) {
 	var latest int64
 	var released *time.Time
 	var followup, recovered bool
@@ -137,7 +137,14 @@ func recordTimeoutResult(ctx context.Context, tx *sql.Tx, p service.TimeoutPolic
 	if err != nil || failures < p.Threshold {
 		return nil, err
 	}
-	return startTimeoutCase(ctx, tx, p, e, failures, since, recovered)
+	if p.MinAvailable > 0 {
+		return &service.TimeoutRecord{Review: &service.TimeoutReview{Event: e, EventID: id, LatestCase: latest}}, nil
+	}
+	c, err := startTimeoutCase(ctx, tx, p, e, failures, since, recovered)
+	if err != nil {
+		return nil, err
+	}
+	return &service.TimeoutRecord{Case: c}, nil
 }
 
 func startTimeoutCase(ctx context.Context, tx *sql.Tx, p service.TimeoutPolicy, e service.TimeoutEvent, failures int, since time.Time, relapse bool) (*service.TimeoutCase, error) {

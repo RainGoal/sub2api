@@ -25,6 +25,10 @@ type MonitorProbePoolSnapshot struct {
 	FilteredDisabled         []MonitorProbeAccount `json:"filtered_disabled"`
 	FilteredModelUnsupported []MonitorProbeAccount `json:"filtered_model_unsupported"`
 	FilteredCooldown         []MonitorProbeAccount `json:"filtered_cooldown"`
+	TimeoutChecked           *bool                 `json:"timeout_checked,omitempty"`
+	AfterTimeout             *int                  `json:"after_timeout,omitempty"`
+	FilteredTimeout          []MonitorProbeAccount `json:"filtered_timeout,omitempty"`
+	TimeoutExhausted         bool                  `json:"timeout_exhausted,omitempty"`
 }
 
 type MonitorProbeAccount struct {

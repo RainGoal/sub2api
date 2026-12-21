@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,8 +89,22 @@ func beginTimeoutAttempt(ctx context.Context, c *gin.Context, svc *TimeoutServic
 			effort = *v
 		}
 	}
+	public, _ := ctx.Value(ctxkey.Model).(string)
+	if original, ok := RequestedPublicModelFromContext(ctx); ok {
+		public = original
+	}
+	if public == "" || newTurn {
+		public = model
+	}
+	var endpoint OpenAIEndpointCapability
+	if account.IsOpenAICompatible() {
+		endpoint = OpenAIEndpointCapabilityChatCompletions
+		if c.Request != nil && c.Request.URL != nil && strings.Contains(c.Request.URL.Path, "/responses") {
+			endpoint = OpenAIEndpointCapabilityResponses
+		}
+	}
 	a := &timeoutAttempt{service: svc, request: r, client: ctx, policy: p, unsafe: timeoutUnsafeBody(body), laterTurn: newTurn, event: TimeoutEvent{
-		GroupID: groupID, AccountID: account.ID, Revision: p.Revision, RequestID: r.id, Model: model, Effort: effort,
+		PublicModel: public, Endpoint: endpoint, GroupID: groupID, AccountID: account.ID, Revision: p.Revision, RequestID: r.id, Model: model, Effort: effort,
 	}}
 	return context.WithValue(ctx, timeoutAttemptKey{}, a), a
 }

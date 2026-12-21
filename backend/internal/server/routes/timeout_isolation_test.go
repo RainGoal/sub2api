@@ -15,7 +15,7 @@ func TestTimeoutIsolationRejectsRestrictedPrincipal(t *testing.T) {
 	r := gin.New()
 	registerTimeoutIsolationRoutes(r.Group("/admin"), admin.NewTimeoutIsolationHandler(nil))
 	for _, p := range []struct{ method, path string }{
-		{"GET", "/groups/4"}, {"PUT", "/groups/4"}, {"GET", "/cases"}, {"GET", "/cases/1"}, {"POST", "/cases/1/release"},
+		{"GET", "/groups/4"}, {"PUT", "/groups/4"}, {"GET", "/cases"}, {"GET", "/protection-events"}, {"GET", "/cases/1"}, {"POST", "/cases/1/release"},
 	} {
 		req := httptest.NewRequest(p.method, "/admin/timeout-isolation"+p.path, nil)
 		req = req.WithContext(adminaccess.WithPrincipal(req.Context(), &adminaccess.Principal{KeyID: "restricted"}))

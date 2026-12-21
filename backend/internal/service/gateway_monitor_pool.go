@@ -64,6 +64,7 @@ func captureMonitorProbePool(ctx context.Context, trace *ProbeTraceCollector, re
 	group := derefGroupID(groupID)
 	sort.Slice(accounts, func(i, j int) bool { return accounts[i].ID < accounts[j].ID })
 	pool := MonitorProbePoolSnapshot{}
+	var eligible []MonitorProbeAccount
 	for i := range accounts {
 		account := &accounts[i]
 		mixedAntigravity := mixed && account.Platform == PlatformAntigravity && account.IsMixedSchedulingEnabled()
@@ -91,9 +92,10 @@ func captureMonitorProbePool(ctx context.Context, trace *ProbeTraceCollector, re
 			appendMonitorProbePoolEntry(&pool.FilteredCooldown, account, group, reason)
 		default:
 			pool.EligibleAccounts++
+			eligible = append(eligible, monitorProbeAccountPoolEntry(account, group, "timeout_isolation"))
 		}
 	}
-	trace.SetPool(group, pool)
+	trace.setPoolCandidates(group, pool, eligible)
 }
 
 func monitorProbePoolAccountReason(ctx context.Context, account *Account, model string, modelSupported bool) string {

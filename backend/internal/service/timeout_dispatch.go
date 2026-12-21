@@ -52,6 +52,16 @@ func filterTimeoutAccounts(ctx context.Context, svc *TimeoutService, groupID *in
 		return accounts
 	}
 	blocked, err := svc.BlockedAccounts(ctx, *groupID)
+	if trace := ProbeTraceFromContext(ctx); trace != nil {
+		exhausted := len(accounts) > 0
+		for i := range accounts {
+			if !blocked[accounts[i].ID] {
+				exhausted = false
+				break
+			}
+		}
+		trace.timeoutFilter(*groupID, blocked, exhausted, err)
+	}
 	if err != nil {
 		return nil
 	}

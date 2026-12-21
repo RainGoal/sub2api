@@ -53,6 +53,23 @@ async function openPolicy() {
 }
 
 describe('group timeout policy', () => {
+  it('supports a zero minimum and rejects fractions even with manual recovery', async () => {
+    get.mockResolvedValueOnce({ data: { ...policy, enabled: true, min_available: 2, base_available: 1, recovery_mode: 'manual' } })
+    const wrapper = mount(GroupTimeoutPolicyModal, { global, props: { group: { id: 7, name: 'G' } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('candidate count (1)')
+    const minimum = wrapper.get('[name=min_available]')
+    await minimum.setValue('1.5')
+    await wrapper.get('form').trigger('submit')
+    expect(put).not.toHaveBeenCalled()
+    await minimum.setValue('0')
+    put.mockResolvedValueOnce({ data: {} })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(put).toHaveBeenCalledWith('/admin/timeout-isolation/groups/7', expect.objectContaining({ min_available: 0 }))
+    expect(put.mock.calls[0][1]).not.toHaveProperty('base_available')
+  })
+
   it('preserves zero switches, revision and off-page overrides, and deletes inherited entries', async () => {
     const wrapper = await openPolicy()
     expect(get).toHaveBeenCalledWith('/admin/timeout-isolation/groups/7')
@@ -99,10 +116,34 @@ describe('group timeout policy', () => {
 })
 
 describe('timeout isolation monitoring', () => {
+  it('shows separate historical protection decisions with no recovery actions', async () => {
+    const event = { ...row, at: row.started_at, reason: 'min_available', remaining: 0, revision: 1,
+      limited_model: 'sol', min_available: 2 }
+    get.mockResolvedValueOnce({ data: { ...data, stats: { ...stats, protected_count: 1, capacity_unknown_count: 1 } } }).mockResolvedValueOnce({ data: {
+      ...data, items: [event, { ...event, id: 20, reason: 'capacity_unknown', remaining: null }]
+    } })
+    const wrapper = mount(TimeoutIsolationView, { global })
+    await flushPromises()
+    await wrapper.get('[data-tab=protection]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('0 accounts for sol')
+    expect(wrapper.text()).toContain('Capacity could not be verified')
+    expect(wrapper.find('[data-action]').exists()).toBe(false)
+    get.mockResolvedValueOnce({ data: { ...data, items: [], total: 0 } })
+    await wrapper.get('[name=decision]').setValue('capacity_unknown')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(get).toHaveBeenLastCalledWith('/admin/timeout-isolation/protection-events', {
+      params: expect.objectContaining({ group_id: 7, reason: 'capacity_unknown', page: 1 })
+    })
+    expect(wrapper.text()).toContain('No matching records')
+  })
+
   it('uses applied filters, prevents duplicate actions and shows other blockers after release', async () => {
     get.mockResolvedValueOnce({ data }).mockResolvedValueOnce({ data })
     const wrapper = mount(TimeoutIsolationView, { global })
     await flushPromises()
+    expect(wrapper.find('[data-tab=protection]').exists()).toBe(false)
     expect(wrapper.text()).toContain('50%')
     await wrapper.get('[name=account_id]').setValue(3)
     await wrapper.get('form').trigger('submit')

@@ -58,9 +58,11 @@ func (r *timeoutStore) List(ctx context.Context, f service.TimeoutFilter) ([]ser
 		return nil, 0, stats, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE kind='timeout'),count(*) FILTER(WHERE kind='switch'),
-        count(*) FILTER(WHERE kind='saved'),COALESCE(sum(cost) FILTER(WHERE kind IN ('probe_pass','probe_fail')),0)
+        count(*) FILTER(WHERE kind='saved'),
+        count(*) FILTER(WHERE kind='isolation_skipped' AND reason='min_available'),
+        count(*) FILTER(WHERE kind='isolation_skipped' AND reason='capacity_unknown'),COALESCE(sum(cost) FILTER(WHERE kind IN ('probe_pass','probe_fail')),0)
         FROM group_timeout_events c`+filter, f.GroupID, f.AccountID).
-		Scan(&stats.Timeouts, &stats.Switches, &stats.Saved, &stats.ProbeCost)
+		Scan(&stats.Timeouts, &stats.Switches, &stats.Saved, &stats.ProtectedCount, &stats.CapacityUnknownCount, &stats.ProbeCost)
 	if err != nil {
 		return nil, 0, stats, err
 	}

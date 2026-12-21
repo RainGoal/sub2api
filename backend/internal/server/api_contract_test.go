@@ -53,6 +53,28 @@ func TestAccountReasoningEffortMappingContract(t *testing.T) {
 	require.Equal(t, create.Extra, roundTrip.Extra)
 }
 
+func TestTimeoutProtectionResponseContract(t *testing.T) {
+	data, err := json.Marshal(service.DefaultTimeoutPolicy(8))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"min_available":0`)
+	// A verified zero and an unknown remaining count must be distinct on the wire.
+	for _, remaining := range []*int{nil, new(0)} {
+		event := service.TimeoutProtectionEvent{GroupID: 8, AccountID: 10, Revision: 4,
+			TimeoutProtectionDetail: service.TimeoutProtectionDetail{Minimum: 2, Remaining: remaining, TriggerID: 12}}
+		data, err = json.Marshal(event)
+		require.NoError(t, err)
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal(data, &fields))
+		require.Contains(t, fields, "remaining")
+		require.EqualValues(t, 2, fields["min_available"])
+		if remaining == nil {
+			require.Nil(t, fields["remaining"])
+		} else {
+			require.EqualValues(t, 0, fields["remaining"])
+		}
+	}
+}
+
 func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	now := time.Date(2026, 12, 7, 3, 4, 5, 0, time.UTC)
@@ -60,6 +82,8 @@ func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
 		now: now,
 		diagnostic: &domain.MonitorProbeDiagnostic{
 			Version: 1, ProbeID: "internal-probe", CauseCode: "error_all_candidates_failed",
+			PoolSnapshot: &domain.MonitorProbePoolSnapshot{EligibleAccounts: 2, TimeoutChecked: new(true), AfterTimeout: new(1),
+				FilteredTimeout: []domain.MonitorProbeAccount{{AccountID: 55, AccountName: "Filtered account", Reason: "timeout_isolation"}}},
 			Attempts: []domain.MonitorProbeAttempt{{AccountID: 42, AccountName: "Internal account", StatusCode: 503, Outcome: domain.MonitorProbeOutcomeUpstreamError}},
 		},
 	}
@@ -91,6 +115,11 @@ func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
 	require.Equal(t, 1, result.Data.Summary.ErrorCount)
 	require.Equal(t, 1, result.Data.AccountAttribution[0].ErrorImpactCount)
 	require.Equal(t, "internal-probe", result.Data.Items[0].Diagnostic.ProbeID)
+	pool := result.Data.Items[0].Diagnostic.PoolSnapshot
+	require.NotNil(t, pool)
+	require.Equal(t, 2, pool.EligibleAccounts)
+	require.Equal(t, 1, *pool.AfterTimeout)
+	require.Equal(t, "timeout_isolation", pool.FilteredTimeout[0].Reason)
 	require.Nil(t, result.Data.Items[1].Diagnostic)
 
 	rec = httptest.NewRecorder()
@@ -120,6 +149,7 @@ func TestChannelMonitorDiagnosticAPIContract(t *testing.T) {
 		require.NotContains(t, rec.Body.String(), "diagnostic")
 		require.NotContains(t, rec.Body.String(), "Internal account")
 		require.NotContains(t, rec.Body.String(), "internal-probe")
+		require.NotContains(t, rec.Body.String(), "Filtered account")
 	}
 
 	rec = httptest.NewRecorder()

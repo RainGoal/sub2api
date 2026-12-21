@@ -171,6 +171,23 @@ describe('MonitorDiagnosticsDrawer', () => {
 })
 
 describe('MonitorDiagnosticDetail', () => {
+  it('distinguishes an exhausted timeout pool from an old or incomplete snapshot', async () => {
+    const pool = { ...diagnostic.pool_snapshot!, eligible_accounts: 1 }
+    const d = { ...diagnostic, attempts: [], final_http_status: 503, cause_code: 'error_timeout_isolation' }
+    const wrapper = mount(MonitorDiagnosticDetail, {
+      props: { diagnostic: { ...d, pool_snapshot: { ...pool, after_timeout: 0, timeout_checked: true,
+        filtered_timeout: [{ account_id: 7, account_name: 'Spare', priority: 1, reason: 'timeout_isolation' }] } } },
+      global: globalOptions(),
+    })
+    expect(wrapper.text()).toContain('Timeout isolation removed all candidates')
+    expect(wrapper.text()).toContain('0 eligible')
+    expect(wrapper.text()).toContain('Isolated for timeouts in this group')
+    await wrapper.setProps({ diagnostic: { ...d, pool_snapshot: pool } })
+    expect(wrapper.text()).toContain('Older snapshot')
+    await wrapper.setProps({ diagnostic: { ...d, pool_snapshot: { ...pool, timeout_checked: false } } })
+    expect(wrapper.text()).toContain('Timeout isolation unknown')
+  })
+
   it('shows attempts by sequence and distinguishes timeout HTTP 504 from an upstream failure', () => {
     const wrapper = mount(MonitorDiagnosticDetail, {
       props: { diagnostic },

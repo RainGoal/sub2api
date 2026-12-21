@@ -21,6 +21,7 @@ func registerTimeoutIsolationRoutes(router *gin.RouterGroup, h *admin.TimeoutIso
 	})
 	g.GET("/groups/:id", h.ReadPolicy)
 	g.PUT("/groups/:id", h.SavePolicy)
+	g.GET("/protection-events", h.ProtectionEvents)
 	g.GET("/cases", h.List)
 	g.GET("/cases/:id", h.Detail)
 	g.POST("/cases/:id/:action", h.Change)

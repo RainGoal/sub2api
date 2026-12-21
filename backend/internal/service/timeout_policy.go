@@ -3,9 +3,10 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 var (
@@ -18,6 +19,7 @@ type TimeoutPolicy struct {
 	GroupID            int64            `json:"group_id"`
 	Revision           int64            `json:"revision"`
 	Enabled            bool             `json:"enabled"`
+	MinAvailable       int              `json:"min_available"`
 	Isolate            bool             `json:"isolate"`
 	Notify             bool             `json:"notify"`
 	TimeoutSeconds     int              `json:"timeout_seconds"`
@@ -67,20 +69,22 @@ func (p TimeoutPolicy) Limit(effort string) time.Duration {
 }
 
 type TimeoutEvent struct {
-	GroupID       int64     `json:"group_id"`
-	AccountID     int64     `json:"account_id"`
-	Revision      int64     `json:"revision"`
-	AttemptID     int64     `json:"attempt_id"`
-	NextAccountID int64     `json:"next_account_id"`
-	ElapsedMS     int64     `json:"elapsed_ms"`
-	RequestID     string    `json:"request_id"`
-	Kind          string    `json:"kind"`
-	Model         string    `json:"model"`
-	Effort        string    `json:"effort"`
-	Phase         string    `json:"phase"`
-	Reason        string    `json:"reason"`
-	Cost          *float64  `json:"cost"`
-	At            time.Time `json:"at"`
+	PublicModel   string                   `json:"-"`
+	Endpoint      OpenAIEndpointCapability `json:"-"`
+	GroupID       int64                    `json:"group_id"`
+	AccountID     int64                    `json:"account_id"`
+	Revision      int64                    `json:"revision"`
+	AttemptID     int64                    `json:"attempt_id"`
+	NextAccountID int64                    `json:"next_account_id"`
+	ElapsedMS     int64                    `json:"elapsed_ms"`
+	RequestID     string                   `json:"request_id"`
+	Kind          string                   `json:"kind"`
+	Model         string                   `json:"model"`
+	Effort        string                   `json:"effort"`
+	Phase         string                   `json:"phase"`
+	Reason        string                   `json:"reason"`
+	Cost          *float64                 `json:"cost"`
+	At            time.Time                `json:"at"`
 }
 
 type TimeoutCase struct {
@@ -116,20 +120,26 @@ type TimeoutFilter struct {
 }
 
 type TimeoutStats struct {
-	Timeouts  int64   `json:"timeouts"`
-	Switches  int64   `json:"switches"`
-	Saved     int64   `json:"saved"`
-	Isolated  int64   `json:"isolated"`
-	Recovered int64   `json:"recovered"`
-	Relapses  int64   `json:"relapses"`
-	ProbeCost float64 `json:"probe_cost"`
+	ProtectedCount       int64   `json:"protected_count"`
+	CapacityUnknownCount int64   `json:"capacity_unknown_count"`
+	Timeouts             int64   `json:"timeouts"`
+	Switches             int64   `json:"switches"`
+	Saved                int64   `json:"saved"`
+	Isolated             int64   `json:"isolated"`
+	Recovered            int64   `json:"recovered"`
+	Relapses             int64   `json:"relapses"`
+	ProbeCost            float64 `json:"probe_cost"`
 }
 
 type TimeoutStore interface {
 	Policy(ctx context.Context, groupID int64) (TimeoutPolicy, error)
 	SavePolicy(ctx context.Context, p TimeoutPolicy, actor int64) (TimeoutPolicy, error)
 	Blocked(ctx context.Context, groupID, accountID int64) (bool, error)
-	Record(ctx context.Context, event TimeoutEvent) (*TimeoutCase, error)
+	Record(ctx context.Context, event TimeoutEvent) (*TimeoutRecord, error)
+	BaseAvailable(context.Context, int64) (int, error)
+	MonitorScopes(context.Context, int64) ([]TimeoutScope, error)
+	DecideIsolation(context.Context, TimeoutReview, *TimeoutCapacity) (*TimeoutCase, error)
+	ProtectionEvents(context.Context, TimeoutFilter, string) ([]TimeoutProtectionEvent, int64, error)
 	List(ctx context.Context, f TimeoutFilter) ([]TimeoutCase, int64, TimeoutStats, error)
 	Get(ctx context.Context, id int64) (*TimeoutCase, error)
 	Action(ctx context.Context, id int64, action string, actor int64) (*TimeoutCase, error)
@@ -139,9 +149,11 @@ type TimeoutStore interface {
 }
 
 type TimeoutService struct {
+	capacity timeoutCapacityChecks
 	store    TimeoutStore
 	accounts AccountRepository
 	gateway  *GatewayService
+	openai   *OpenAIGatewayService
 	tester   *AccountTestService
 	settings *SettingService
 	cfg      *config.Config
@@ -181,7 +193,14 @@ func (s *TimeoutService) Record(ctx context.Context, e TimeoutEvent) error {
 	if s == nil || s.store == nil || e.GroupID <= 0 || e.AccountID <= 0 {
 		return nil
 	}
-	c, err := s.store.Record(ctx, e)
+	result, err := s.store.Record(ctx, e)
+	if err != nil || result == nil {
+		return err
+	}
+	c := result.Case
+	if result.Review != nil {
+		c, err = s.reviewTimeout(ctx, *result.Review)
+	}
 	if err == nil && c != nil {
 		s.notify(ctx, c)
 	}

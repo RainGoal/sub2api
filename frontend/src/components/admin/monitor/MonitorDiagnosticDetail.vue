@@ -72,7 +72,12 @@
             total: diagnostic.pool_snapshot.total_accounts,
           }) }}
           <template v-if="diagnostic.pool_snapshot.eligible_accounts != null">
-            · {{ text('eligible', { count: diagnostic.pool_snapshot.eligible_accounts }) }}
+            · {{ text('beforeIsolation', { count: diagnostic.pool_snapshot.eligible_accounts }) }}
+            <template v-if="diagnostic.pool_snapshot.after_timeout != null">
+              · {{ text('isolated', { count: diagnostic.pool_snapshot.eligible_accounts - diagnostic.pool_snapshot.after_timeout }) }}
+              · {{ text('eligible', { count: diagnostic.pool_snapshot.after_timeout }) }}
+            </template>
+            <template v-else> · {{ text(diagnostic.pool_snapshot.timeout_checked === false ? 'unknownIsolation' : 'legacyIsolation') }}</template>
           </template>
         </span>
       </summary>
@@ -100,6 +105,7 @@ const filteredAccounts = computed(() => {
     ...(pool?.filtered_disabled ?? []),
     ...(pool?.filtered_model_unsupported ?? []),
     ...(pool?.filtered_cooldown ?? []),
+    ...(pool?.filtered_timeout ?? []),
   ]
 })
 

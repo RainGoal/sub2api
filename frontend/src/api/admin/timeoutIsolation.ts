@@ -12,6 +12,7 @@ export interface TimeoutPolicy {
   max_switches: number
   total_seconds: number
   isolate: boolean
+  min_available?: number
   window_minutes: number
   threshold: number
   cooldown_minutes: number
@@ -76,7 +77,35 @@ export interface TimeoutFilter {
   page_size: number
 }
 
+export type ProtectionReason = 'min_available' | 'capacity_unknown'
+
+export interface ProtectionEvent {
+  id: number
+  trigger_id: number
+  group_id: number
+  group_name: string
+  account_id: number
+  account_name: string
+  at: string
+  reason: ProtectionReason
+  model: string
+  limited_model?: string
+  endpoint?: string
+  min_available: number
+  remaining: number | null
+  revision: number
+}
+
+export interface ProtectionPage {
+  items: ProtectionEvent[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export interface TimeoutStats {
+  protected_count?: number
+  capacity_unknown_count?: number
   timeouts: number
   switches: number
   saved: number
@@ -95,11 +124,14 @@ export interface TimeoutPage {
 }
 
 export const timeoutIsolationAPI = {
-  async policy(groupId: number): Promise<TimeoutPolicy> {
-    return (await apiClient.get<TimeoutPolicy>(path + '/groups/' + groupId)).data
+  async policy(groupId: number) {
+    return (await apiClient.get<TimeoutPolicy & { base_available?: number | null }>(path + '/groups/' + groupId)).data
   },
   async save(policy: TimeoutPolicy): Promise<TimeoutPolicy> {
     return (await apiClient.put<TimeoutPolicy>(path + '/groups/' + policy.group_id, policy)).data
+  },
+  async protection(params: Omit<TimeoutFilter, 'status'> & { reason?: ProtectionReason }): Promise<ProtectionPage> {
+    return (await apiClient.get<ProtectionPage>(path + '/protection-events', { params })).data
   },
   async list(params: TimeoutFilter): Promise<TimeoutPage> {
     return (await apiClient.get<TimeoutPage>(path + '/cases', { params })).data

@@ -18,6 +18,10 @@ export interface MonitorProbePoolSnapshot {
   schedulable_accounts: number
   model_supported_accounts: number
   eligible_accounts?: number
+  timeout_checked?: boolean
+  after_timeout?: number
+  filtered_timeout?: MonitorProbeAccount[] | null
+  timeout_exhausted?: boolean
   filtered_disabled?: MonitorProbeAccount[] | null
   filtered_model_unsupported?: MonitorProbeAccount[] | null
   filtered_cooldown?: MonitorProbeAccount[] | null

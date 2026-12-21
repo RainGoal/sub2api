@@ -43,6 +43,7 @@ type ProbeTraceCollector struct {
 	store          *ProbeTraceStore
 	attemptTimeout time.Duration
 	trace          probeTrace
+	eligible       []MonitorProbeAccount
 }
 
 // BeginChannelMonitorProbe is called after API key authentication and before
@@ -84,6 +85,10 @@ func (c *ProbeTraceCollector) HasPool() bool {
 }
 
 func (c *ProbeTraceCollector) SetPool(groupID int64, snapshot MonitorProbePoolSnapshot) {
+	c.setPoolCandidates(groupID, snapshot, nil)
+}
+
+func (c *ProbeTraceCollector) setPoolCandidates(groupID int64, snapshot MonitorProbePoolSnapshot, eligible []MonitorProbeAccount) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.trace.PoolSnapshot != nil {
@@ -92,8 +97,40 @@ func (c *ProbeTraceCollector) SetPool(groupID int64, snapshot MonitorProbePoolSn
 	snapshot.FilteredDisabled = limitMonitorProbeAccounts(snapshot.FilteredDisabled)
 	snapshot.FilteredModelUnsupported = limitMonitorProbeAccounts(snapshot.FilteredModelUnsupported)
 	snapshot.FilteredCooldown = limitMonitorProbeAccounts(snapshot.FilteredCooldown)
+	if groupID > 0 {
+		snapshot.TimeoutChecked = new(bool)
+	}
+	c.eligible = eligible
 	c.trace.GroupID = groupID
 	c.trace.PoolSnapshot = &snapshot
+	c.publish()
+}
+
+// Annotate only the initial scheduling pass. A retry can have different
+// exclusions, and the historical snapshot must not be recomputed on read.
+func (c *ProbeTraceCollector) timeoutFilter(group int64, blocked map[int64]bool, exhausted bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pool := c.trace.PoolSnapshot
+	if c.trace.GroupID != group || pool == nil || pool.AfterTimeout != nil || len(c.trace.Attempts) != 0 || c.eligible == nil {
+		return
+	}
+	defer func() { c.eligible = nil }()
+	if err != nil {
+		return
+	}
+	remaining := pool.EligibleAccounts
+	for _, a := range c.eligible {
+		if blocked[a.AccountID] {
+			remaining--
+			if len(pool.FilteredTimeout) < MonitorProbeAccountLimit {
+				pool.FilteredTimeout = append(pool.FilteredTimeout, a)
+			}
+		}
+	}
+	pool.TimeoutChecked = new(true)
+	pool.AfterTimeout = &remaining
+	pool.TimeoutExhausted = exhausted && remaining == 0 && pool.EligibleAccounts > 0
 	c.publish()
 }
 
@@ -266,6 +303,9 @@ func classifyProbeDiagnostic(status, checkerCause string, d *domain.MonitorProbe
 	case "error_challenge_mismatch":
 		return checkerCause, "The response did not match the probe challenge."
 	}
+	if pool := d.PoolSnapshot; pool != nil && pool.TimeoutExhausted && len(d.Attempts) == 0 && d.FinalHTTPStatus == http.StatusServiceUnavailable {
+		return "error_timeout_isolation", "Group timeout isolation removed all candidates before forwarding."
+	}
 	if pool := d.PoolSnapshot; pool != nil && pool.EligibleAccounts == 0 && len(d.Attempts) == 0 {
 		if pool.ModelSupportedAccounts == 0 && len(pool.FilteredModelUnsupported) > 0 {
 			return "error_model_coverage_gap", "Available accounts do not support the probe model."
@@ -282,7 +322,14 @@ func classifyProbeDiagnostic(status, checkerCause string, d *domain.MonitorProbe
 }
 
 func probeCandidatesExhausted(d *domain.MonitorProbeDiagnostic) bool {
-	if d.PoolSnapshot == nil || d.PoolSnapshot.EligibleAccounts == 0 {
+	if d.PoolSnapshot == nil {
+		return false
+	}
+	count := d.PoolSnapshot.EligibleAccounts
+	if d.PoolSnapshot.AfterTimeout != nil {
+		count = *d.PoolSnapshot.AfterTimeout
+	}
+	if count == 0 {
 		return false
 	}
 	failed := make(map[int64]struct{})
@@ -294,5 +341,5 @@ func probeCandidatesExhausted(d *domain.MonitorProbeDiagnostic) bool {
 			failed[attempt.AccountID] = struct{}{}
 		}
 	}
-	return len(failed) >= d.PoolSnapshot.EligibleAccounts
+	return len(failed) >= count
 }

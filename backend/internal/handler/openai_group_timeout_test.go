@@ -30,7 +30,7 @@ func (s *groupTimeoutHandlerStore) Policy(_ context.Context, id int64) (service.
 func (s *groupTimeoutHandlerStore) Blocked(context.Context, int64, int64) (bool, error) {
 	return false, nil
 }
-func (s *groupTimeoutHandlerStore) Record(_ context.Context, e service.TimeoutEvent) (*service.TimeoutCase, error) {
+func (s *groupTimeoutHandlerStore) Record(_ context.Context, e service.TimeoutEvent) (*service.TimeoutRecord, error) {
 	s.events = append(s.events, e)
 	return nil, nil
 }

@@ -36,6 +36,18 @@
                 required :min="field.min" :max="field.max" />
             </label>
           </div>
+          <div v-if="policy.min_available !== undefined" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+            <label class="flex flex-wrap items-center gap-2 font-medium">
+              {{ label('minAvailable') }}
+              <input v-model.number="policy.min_available" name="min_available" type="number" class="input w-24"
+                min="0" max="100000" step="1" required aria-describedby="timeout-floor-hint" />
+            </label>
+            <p id="timeout-floor-hint" class="mt-2 text-xs leading-5 text-gray-600 dark:text-gray-400">{{ label('floorHint') }}</p>
+            <p v-if="baseAvailable != null && policy.min_available > baseAvailable"
+              class="mt-2 text-xs text-amber-800 dark:text-amber-300" role="status">
+              {{ label('floorWarning', { count: baseAvailable }) }}
+            </p>
+          </div>
         </section>
 
         <section class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-700">
@@ -121,6 +133,7 @@ const recovery = [
   { key: 'max_minutes', max: 525600 }
 ] as const
 const policy = ref<TimeoutPolicy>()
+const baseAvailable = ref<number | null>()
 let original: TimeoutPolicy
 const error = ref('')
 const conflict = ref(false)
@@ -128,6 +141,9 @@ const saving = ref(false)
 const loading = ref(false)
 const invalid = computed(() => {
   const p = policy.value
+  if (p?.min_available !== undefined && (!Number.isInteger(p.min_available) || p.min_available < 0 || p.min_available > 100000)) {
+    return label('invalidFloor')
+  }
   if (!p || p.recovery_mode !== 'auto') return ''
   if (p.recovery_cron.trim().split(/\s+/).length !== 5) return label('invalidCron')
   if (p.max_probes < p.passes) return label('invalidProbes')
@@ -142,7 +158,8 @@ async function load() {
   error.value = ''
   conflict.value = false
   try {
-    const data = await timeoutIsolationAPI.policy(props.group.id)
+    const { base_available, ...data } = await timeoutIsolationAPI.policy(props.group.id)
+    baseAvailable.value = base_available
     original = data
     policy.value = { ...data, overrides: { ...data.overrides } }
   } catch (err) {
