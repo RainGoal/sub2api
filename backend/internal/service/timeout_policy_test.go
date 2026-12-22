@@ -32,6 +32,7 @@ func TestTimeoutPolicyBindingOverrides(t *testing.T) {
 func TestTimeoutPolicyRejectsUnreachableRecovery(t *testing.T) {
 	for _, mutate := range []func(*TimeoutPolicy){
 		func(p *TimeoutPolicy) { p.MaxSwitches = -1 },
+		func(p *TimeoutPolicy) { p.LargeRequestReplayMode = "always" },
 		func(p *TimeoutPolicy) { p.HighTimeoutSeconds = -1 },
 		func(p *TimeoutPolicy) { p.Overrides[-1] = "allow" },
 		func(p *TimeoutPolicy) { p.Overrides[111] = "yes" },

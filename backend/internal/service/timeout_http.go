@@ -17,22 +17,25 @@ import (
 // Run before any protocol adapter can commit headers, prelude bytes or usage.
 // Reinsert exactly the consumed bytes for the original parser after success.
 func timeoutHTTP(req *http.Request, svc *TimeoutService, id int64, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	return timeoutHTTPRoute(req, svc, id, false, send)
+}
+
+func timeoutHTTPRoute(req *http.Request, svc *TimeoutService, id int64, plugin bool, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	ctx := req.Context()
-	if err := checkTimeoutDispatch(ctx, svc, 0, id); err != nil {
-		return nil, err
-	}
 	a := currentTimeoutAttempt(ctx)
+	if a == nil || !a.replay.Active() {
+		if err := checkTimeoutDispatch(ctx, svc, 0, id); err != nil {
+			return nil, err
+		}
+	} else if a.event.AccountID != id || svc != a.service {
+		return nil, a.replay.block("route_changed")
+	}
 	if a == nil || a.event.AccountID != id {
 		return send(req)
 	}
-	if req.GetBody != nil && !a.unsafe {
-		if body, err := req.GetBody(); err == nil {
-			wire, readErr := io.ReadAll(io.LimitReader(body, openAIFirstOutputStageMaxBytes+1))
-			_ = body.Close()
-			a.unsafe = readErr != nil || len(wire) > openAIFirstOutputStageMaxBytes || timeoutUnsafeBody(wire)
-		} else {
-			a.unsafe = true
-		}
+	wire := a.inspectWire(req, plugin)
+	if err := a.checkReplayDispatch(ctx, wire); err != nil {
+		return nil, err
 	}
 	if err := a.start(); err != nil {
 		return nil, err
@@ -40,6 +43,10 @@ func timeoutHTTP(req *http.Request, svc *TimeoutService, id int64, send func(*ht
 	wireCtx, cancel := context.WithCancel(ctx)
 	stopClient := context.AfterFunc(a.client, cancel)
 	timer := time.AfterFunc(time.Until(a.deadline), cancel)
+	if e := a.replaySwitch; e != nil {
+		defer a.flushReplaySwitch()
+		recordReplayDecision(*e, a.policy.LargeRequestReplayMode, a.replay.target, "switch", "started")
+	}
 	resp, err := send(req.WithContext(wireCtx))
 	timedOut := !timer.Stop() || !time.Now().Before(a.deadline)
 	if timedOut || err != nil || resp == nil || resp.Body == nil || a.client.Err() != nil {
@@ -49,7 +56,7 @@ func timeoutHTTP(req *http.Request, svc *TimeoutService, id int64, send func(*ht
 			_ = resp.Body.Close()
 		}
 		if timedOut {
-			return nil, a.expired("response_headers", true)
+			return nil, a.expiredWire("response_headers", true, wire, resp == nil)
 		}
 		if a.client.Err() != nil {
 			return nil, a.client.Err()
@@ -72,7 +79,8 @@ func timeoutHTTP(req *http.Request, svc *TimeoutService, id int64, send func(*ht
 			stopClient()
 			cancel()
 			if timedOut {
-				return nil, a.expired("semantic_output", true)
+				closeBody()
+				return nil, a.expiredWire("semantic_output", true, wire, wire.json != nil && readErr != nil && replaySafePrelude(prefix.Bytes()))
 			}
 			return nil, a.client.Err()
 		}

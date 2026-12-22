@@ -21,6 +21,24 @@
             </label>
           </div>
           <p class="text-xs text-gray-600 dark:text-gray-400">{{ label('switchHint') }}</p>
+          <div v-if="policy.large_request_replay_mode !== undefined"
+            class="grid gap-2 rounded-lg bg-gray-50 p-3 sm:grid-cols-3 sm:items-center sm:gap-4 dark:bg-dark-800">
+            <label>
+              <span class="input-label">{{ label('largeReplay') }}</span>
+              <select v-model="policy.large_request_replay_mode" class="input" name="large_request_replay_mode"
+                aria-describedby="timeout-replay-hint">
+                <option value="legacy">{{ label('replayLegacy') }}</option>
+                <option value="observe">{{ label('replayObserve') }}</option>
+                <option value="enabled">{{ label('replayEnabled') }}</option>
+              </select>
+            </label>
+            <div id="timeout-replay-hint" class="space-y-1 text-xs leading-5 text-gray-600 sm:col-span-2 dark:text-gray-400">
+              <p>{{ label('replayHint') }}</p>
+              <p v-if="!policy.enabled || !policy.max_switches" role="status" class="text-amber-800 dark:text-amber-300">
+                {{ label('replayInactive') }}
+              </p>
+            </div>
+          </div>
         </section>
 
         <section class="space-y-3 border-t border-gray-200 pt-4 dark:border-dark-700">

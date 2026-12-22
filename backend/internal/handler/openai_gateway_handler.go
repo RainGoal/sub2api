@@ -717,6 +717,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	requireCompact := legacyCompact
 
 	maxAccountSwitches := service.EffectiveMonitorProbeMaxAccountSwitches(c.Request.Context(), h.maxAccountSwitches)
+	replay := service.NewResponsesTimeoutReplay(sessionHashBody)
+	defer replay.Close()
 	switchCount := 0
 	firstOutputTimeoutSwitchCount := 0
 	profitVetoCount := 0
@@ -1047,7 +1049,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = compositePoolAttemptContext(forwardCtx, account)
 			}
-			result, err := h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
+			result, err := h.gatewayService.ForwardResponses(forwardCtx, c, account, attemptBody, replay, switchCount < maxAccountSwitches)
 			return result, probeAttempt.finish(c, forwardCtx, apiKey.GroupID, account, err)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
@@ -1165,7 +1167,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, nil), false, nil, err)
 					}
-					if !failoverErr.ShouldRetryNextAccount() {
+					// A large timeout replay may only continue through the same
+					// group's timeout policy. Never stack pool or transport retries.
+					if !failoverErr.ShouldRetryNextAccount() || (replay.Active() && !failoverErr.IsGroupTimeout()) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
@@ -1196,7 +1200,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 							continue
 						}
 					}
-					h.gatewayService.RecordOpenAIAccountSwitch()
+					if !replay.Active() {
+						h.gatewayService.RecordOpenAIAccountSwitch()
+					}
 					failedAccountIDs[account.ID] = struct{}{}
 					lastFailoverErr = failoverErr
 					if switchCount >= groupFallback.PrimarySwitchLimit() && tryGroupFallback(apiKeyGroupFallbackCause{UpstreamErr: failoverErr, ProfitVetoed: profitVetoCount > 0}) {

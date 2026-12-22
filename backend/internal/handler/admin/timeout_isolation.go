@@ -85,6 +85,7 @@ func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
 	var input struct {
 		service.TimeoutPolicy
 		Minimum       json.RawMessage `json:"min_available"`
+		ReplayMode    json.RawMessage `json:"large_request_replay_mode"`
 		BaseAvailable *int            `json:"base_available"` // Read-only. Ignore on a full GET/PUT round trip.
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
@@ -99,8 +100,16 @@ func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
 		return
 	}
 	p := input.TimeoutPolicy
-	if input.Minimum == nil {
-		// A client predating the floor must not disable it on a full PUT.
+	if input.ReplayMode != nil && (json.Unmarshal(input.ReplayMode, &p.LargeRequestReplayMode) != nil || !p.ValidReplayMode()) {
+		timeoutResult(c, nil, service.ErrTimeoutInvalid)
+		return
+	}
+	if input.Minimum != nil && (string(input.Minimum) == "null" || json.Unmarshal(input.Minimum, &p.MinAvailable) != nil || p.MinAvailable < 0 || p.MinAvailable > 100000) {
+		timeoutResult(c, nil, service.ErrTimeoutInvalid)
+		return
+	}
+	if input.Minimum == nil || input.ReplayMode == nil {
+		// Preserve settings omitted by older clients on a full PUT.
 		// SavePolicy checks revision again inside its transaction.
 		prev, err := h.svc.Policy(c.Request.Context(), id)
 		if err != nil {
@@ -111,10 +120,12 @@ func (h *TimeoutIsolationHandler) SavePolicy(c *gin.Context) {
 			timeoutResult(c, nil, service.ErrTimeoutConflict)
 			return
 		}
-		p.MinAvailable = prev.MinAvailable
-	} else if string(input.Minimum) == "null" || json.Unmarshal(input.Minimum, &p.MinAvailable) != nil || p.MinAvailable < 0 || p.MinAvailable > 100000 {
-		timeoutResult(c, nil, service.ErrTimeoutInvalid)
-		return
+		if input.Minimum == nil {
+			p.MinAvailable = prev.MinAvailable
+		}
+		if input.ReplayMode == nil {
+			p.LargeRequestReplayMode = prev.LargeRequestReplayMode
+		}
 	}
 	saved, err := h.svc.SavePolicy(c.Request.Context(), p, subject.UserID)
 	timeoutResult(c, saved, err)

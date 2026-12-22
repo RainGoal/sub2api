@@ -10,6 +10,7 @@ export interface TimeoutPolicy {
   timeout_seconds: number
   high_timeout_seconds: number
   max_switches: number
+  large_request_replay_mode?: 'legacy' | 'observe' | 'enabled'
   total_seconds: number
   isolate: boolean
   min_available?: number

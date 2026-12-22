@@ -34,6 +34,7 @@ func (s *timeoutAdminStub) Policy(_ context.Context, id int64) (service.TimeoutP
 	p := service.DefaultTimeoutPolicy(id)
 	p.Revision = 1
 	p.MinAvailable = 2
+	p.LargeRequestReplayMode = service.TimeoutReplayObserve
 	return p, nil
 }
 func (s *timeoutAdminStub) ProtectionEvents(_ context.Context, f service.TimeoutFilter, reason string) ([]service.TimeoutProtectionEvent, int64, error) {
@@ -62,8 +63,21 @@ func TestTimeoutProtectionAPI(t *testing.T) {
 	require.Contains(t, response.Body.String(), `"min_available":2`)
 	require.Equal(t, 200, put(""))
 	require.Equal(t, 2, stub.saved[0].MinAvailable)
+	require.Equal(t, service.TimeoutReplayObserve, stub.saved[0].LargeRequestReplayMode)
 	require.Equal(t, 200, put(`,"min_available":0`))
 	require.Zero(t, stub.saved[1].MinAvailable)
+	require.Equal(t, service.TimeoutReplayObserve, stub.saved[1].LargeRequestReplayMode)
+	require.Contains(t, response.Body.String(), `"large_request_replay_mode":"observe"`)
+	for _, mode := range []string{"legacy", "observe", "enabled"} {
+		require.Equal(t, 200, put(`,"large_request_replay_mode":"`+mode+`"`))
+		got := stub.saved[len(stub.saved)-1]
+		require.Equal(t, mode, got.LargeRequestReplayMode)
+		require.Equal(t, 2, got.MinAvailable)
+	}
+	for _, bad := range []string{"null", `""`, `"ENABLED"`, "true", "1"} {
+		require.Equal(t, 400, put(`,"large_request_replay_mode":`+bad))
+	}
+	require.Equal(t, 409, send("PUT", "/groups/8", `{"group_id":8,"revision":0,"min_available":0}`).Code)
 	for _, bad := range []string{"null", "-1", "100001", "1.2", `"3"`} {
 		require.Equal(t, 400, put(`,"min_available":`+bad))
 	}

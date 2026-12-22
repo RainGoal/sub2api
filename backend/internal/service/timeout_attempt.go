@@ -30,16 +30,20 @@ type timeoutRequest struct {
 }
 
 type timeoutAttempt struct {
-	service    *TimeoutService
-	request    *timeoutRequest
-	client     context.Context
-	policy     TimeoutPolicy
-	event      TimeoutEvent
-	deadline   time.Time
-	unsafe     bool
-	frames     [][]byte
-	outputSeen bool
-	laterTurn  bool
+	service      *TimeoutService
+	request      *timeoutRequest
+	client       context.Context
+	policy       TimeoutPolicy
+	event        TimeoutEvent
+	deadline     time.Time
+	unsafe       bool
+	frames       [][]byte
+	outputSeen   bool
+	laterTurn    bool
+	replay       *ResponsesTimeoutReplay
+	input        []byte
+	canSwitch    bool
+	replaySwitch *TimeoutEvent
 }
 
 func currentTimeoutAttempt(ctx context.Context) *timeoutAttempt {
@@ -141,6 +145,9 @@ func (a *timeoutAttempt) start() error {
 	if !r.deadline.IsZero() && !now.Before(r.deadline) {
 		return groupTimeoutError(false)
 	}
+	if a.replay.Active() && (r.pending == nil || r.pending.AttemptID != a.replay.source.AttemptID) {
+		return groupTimeoutError(false)
+	}
 	if r.pending != nil {
 		if r.pending.AccountID == a.event.AccountID || r.switches >= a.policy.MaxSwitches {
 			return groupTimeoutError(false)
@@ -151,7 +158,12 @@ func (a *timeoutAttempt) start() error {
 		r.switches++
 		r.pending = nil
 		r.switched = &e
-		a.record(e)
+		if a.replay.Active() {
+			// Keep I/O out of the interval between final checks and send.
+			a.replaySwitch = &e
+		} else {
+			a.record(e)
+		}
 	}
 	r.attempts++
 	a.event.AttemptID = r.attempts
@@ -188,23 +200,57 @@ func (a *timeoutAttempt) record(e TimeoutEvent) {
 }
 
 func (a *timeoutAttempt) expired(phase string, canReplay bool) error {
+	return a.expiredWire(phase, canReplay, timeoutWire{}, false)
+}
+
+func (a *timeoutAttempt) expiredWire(phase string, canReplay bool, w timeoutWire, outputSafe bool) error {
 	if err := a.client.Err(); err != nil {
 		return err
 	}
 	r := a.request
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	e := a.event
 	e.ElapsedMS = time.Since(e.At).Milliseconds()
 	e.Phase = phase
 	e.Kind = "timeout"
-	retry := canReplay && !a.unsafe && !a.laterTurn && r.switches < a.policy.MaxSwitches && (r.deadline.IsZero() || time.Now().Before(r.deadline))
+	short := a.deadline.Before(e.At.Add(a.policy.Limit(e.Effort)))
+	extended := a.replay != nil && (w.size > timeoutReplayReadLimit || w.reason == "fallback_too_large" || (w.reason == "body_unavailable" && a.unsafe) || a.replay.Active())
+	reason := ""
+	if extended {
+		allowed := r.hasSwitchBudget(a.policy)
+		r.mu.Unlock()
+		a.flushReplaySwitch()
+		switch {
+		case short:
+			reason = "total_budget"
+		case !allowed:
+			reason = "switch_limit"
+		case canReplay && !a.laterTurn:
+			reason = a.evaluateReplay(e, w, outputSafe)
+		default:
+			reason = "unsafe_replay"
+		}
+		r.mu.Lock()
+	}
+	defer r.mu.Unlock()
+	if err := a.client.Err(); err != nil {
+		return err
+	}
+	if extended && !r.deadline.IsZero() && !time.Now().Before(r.deadline) {
+		reason = "total_budget"
+	}
+	unsafe := a.unsafe
+	if extended {
+		unsafe = reason != "eligible"
+		recordReplayDecision(e, a.policy.LargeRequestReplayMode, w.replayWireInfo, "timeout", reason)
+	}
+	retry := canReplay && !unsafe && !a.laterTurn && r.hasSwitchBudget(a.policy)
 	switch {
-	case a.deadline.Before(e.At.Add(a.policy.Limit(e.Effort))):
+	case short:
 		// A shortened last attempt cannot establish that this account timed out.
 		e.Kind = "blocked"
 		e.Reason = "total_budget"
-	case a.unsafe || a.laterTurn || !canReplay:
+	case unsafe || a.laterTurn || !canReplay:
 		e.Reason = "unsafe_replay"
 	case !retry:
 		e.Reason = "switch_limit"
@@ -234,6 +280,9 @@ func (a *timeoutAttempt) success(ok bool, ms *int) {
 		saved.Kind = "saved"
 		saved.ElapsedMS = e.ElapsedMS
 		a.record(saved)
+		if a.replay.Active() {
+			recordReplayDecision(saved, a.policy.LargeRequestReplayMode, a.replay.target, "saved", "success")
+		}
 		r.switched = nil
 	}
 }

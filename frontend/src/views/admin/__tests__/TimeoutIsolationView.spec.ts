@@ -53,6 +53,27 @@ async function openPolicy() {
 }
 
 describe('group timeout policy', () => {
+  it('displays the saved replay mode, explains inactive limits and submits the new choice', async () => {
+    get.mockResolvedValueOnce({ data: { ...policy, large_request_replay_mode: 'observe' } })
+    const wrapper = mount(GroupTimeoutPolicyModal, { global, props: { group: { id: 7, name: 'G' } } })
+    await flushPromises()
+    const mode = wrapper.get<HTMLSelectElement>('[name=large_request_replay_mode]')
+    expect(mode.element.value).toBe('observe')
+    expect(mode.findAll('option').map(o => o.element.value)).toEqual(['legacy', 'observe', 'enabled'])
+    expect(wrapper.text()).toContain('cannot switch accounts')
+    await wrapper.get('[name=enabled]').setValue(true)
+    expect(wrapper.text()).not.toContain('cannot switch accounts')
+    await mode.setValue('enabled')
+    await wrapper.get('[name=max_switches]').setValue('0')
+    expect(wrapper.text()).toContain('cannot switch accounts')
+    expect(wrapper.text()).toContain('may still charge')
+    put.mockResolvedValueOnce({ data: {} })
+    await wrapper.get('form').trigger('submit')
+    expect(put).toHaveBeenCalledWith('/admin/timeout-isolation/groups/7', expect.objectContaining({
+      large_request_replay_mode: 'enabled', revision: 15, max_switches: 0
+    }))
+  })
+
   it('supports a zero minimum and rejects fractions even with manual recovery', async () => {
     get.mockResolvedValueOnce({ data: { ...policy, enabled: true, min_available: 2, base_available: 1, recovery_mode: 'manual' } })
     const wrapper = mount(GroupTimeoutPolicyModal, { global, props: { group: { id: 7, name: 'G' } } })
@@ -75,6 +96,7 @@ describe('group timeout policy', () => {
     expect(get).toHaveBeenCalledWith('/admin/timeout-isolation/groups/7')
     expect(adminAPI.accounts.list).toHaveBeenCalledWith(1, 10, expect.objectContaining({ group: '7', lite: '1' }))
     expect(wrapper.text()).toContain('existing global rules')
+    expect(wrapper.find('[name=large_request_replay_mode]').exists()).toBe(false)
     await wrapper.get('[name=enabled]').setValue(true)
     await wrapper.get('[name=max_switches]').setValue('0')
     await wrapper.get('[name=override-3]').setValue('')

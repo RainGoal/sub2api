@@ -58,14 +58,19 @@ func applyCodexRequestCompression(req *http.Request, account *Account) error {
 		return nil
 	}
 
-	bodyReader, err := req.GetBody()
-	if err != nil {
-		return fmt.Errorf("read codex request body for compression: %w", err)
-	}
-	body, err := io.ReadAll(bodyReader)
-	_ = bodyReader.Close()
-	if err != nil {
-		return fmt.Errorf("read codex request body for compression: %w", err)
+	var body []byte
+	if view := responsesJSONView(req); view != nil {
+		body = view.data
+	} else {
+		bodyReader, err := req.GetBody()
+		if err != nil {
+			return fmt.Errorf("read codex request body for compression: %w", err)
+		}
+		body, err = io.ReadAll(bodyReader)
+		_ = bodyReader.Close()
+		if err != nil {
+			return fmt.Errorf("read codex request body for compression: %w", err)
+		}
 	}
 	if len(body) == 0 {
 		return nil

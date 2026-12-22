@@ -15,30 +15,37 @@ var (
 	ErrTimeoutInvalid  = errors.New("invalid timeout policy")
 )
 
+const (
+	TimeoutReplayLegacy  = "legacy"
+	TimeoutReplayObserve = "observe"
+	TimeoutReplayEnabled = "enabled"
+)
+
 type TimeoutPolicy struct {
-	GroupID            int64            `json:"group_id"`
-	Revision           int64            `json:"revision"`
-	Enabled            bool             `json:"enabled"`
-	MinAvailable       int              `json:"min_available"`
-	Isolate            bool             `json:"isolate"`
-	Notify             bool             `json:"notify"`
-	TimeoutSeconds     int              `json:"timeout_seconds"`
-	HighTimeoutSeconds int              `json:"high_timeout_seconds"`
-	MaxSwitches        int              `json:"max_switches"`
-	TotalSeconds       int              `json:"total_seconds"`
-	WindowMinutes      int              `json:"window_minutes"`
-	Threshold          int              `json:"threshold"`
-	CooldownMinutes    int              `json:"cooldown_minutes"`
-	Passes             int              `json:"passes"`
-	MaxProbes          int              `json:"max_probes"`
-	MaxMinutes         int              `json:"max_minutes"`
-	RecoveryMode       string           `json:"recovery_mode"`
-	RecoveryCron       string           `json:"recovery_cron"`
-	Overrides          map[int64]string `json:"overrides"`
+	GroupID                int64            `json:"group_id"`
+	Revision               int64            `json:"revision"`
+	Enabled                bool             `json:"enabled"`
+	MinAvailable           int              `json:"min_available"`
+	Isolate                bool             `json:"isolate"`
+	Notify                 bool             `json:"notify"`
+	TimeoutSeconds         int              `json:"timeout_seconds"`
+	HighTimeoutSeconds     int              `json:"high_timeout_seconds"`
+	MaxSwitches            int              `json:"max_switches"`
+	LargeRequestReplayMode string           `json:"large_request_replay_mode"`
+	TotalSeconds           int              `json:"total_seconds"`
+	WindowMinutes          int              `json:"window_minutes"`
+	Threshold              int              `json:"threshold"`
+	CooldownMinutes        int              `json:"cooldown_minutes"`
+	Passes                 int              `json:"passes"`
+	MaxProbes              int              `json:"max_probes"`
+	MaxMinutes             int              `json:"max_minutes"`
+	RecoveryMode           string           `json:"recovery_mode"`
+	RecoveryCron           string           `json:"recovery_cron"`
+	Overrides              map[int64]string `json:"overrides"`
 }
 
 func DefaultTimeoutPolicy(groupID int64) TimeoutPolicy {
-	return TimeoutPolicy{GroupID: groupID, TimeoutSeconds: 30, HighTimeoutSeconds: 120, MaxSwitches: 1, TotalSeconds: 300, WindowMinutes: 5, Threshold: 3, CooldownMinutes: 5, RecoveryMode: "auto", RecoveryCron: "*/5 * * * *", Passes: 2, MaxProbes: 12, MaxMinutes: 60, Overrides: map[int64]string{}}
+	return TimeoutPolicy{GroupID: groupID, TimeoutSeconds: 30, HighTimeoutSeconds: 120, MaxSwitches: 1, LargeRequestReplayMode: TimeoutReplayLegacy, TotalSeconds: 300, WindowMinutes: 5, Threshold: 3, CooldownMinutes: 5, RecoveryMode: "auto", RecoveryCron: "*/5 * * * *", Passes: 2, MaxProbes: 12, MaxMinutes: 60, Overrides: map[int64]string{}}
 }
 
 func (p TimeoutPolicy) Allows(accountID int64) bool {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -131,6 +132,15 @@ func (r *timeoutStore) SavePolicy(ctx context.Context, p service.TimeoutPolicy, 
 }
 
 func reconcileTimeoutPolicy(ctx context.Context, tx *sql.Tx, prev, p service.TimeoutPolicy, actor int64) error {
+	// Changing replay eligibility alone must not reschedule a due probe,
+	// invalidate its case version or touch isolation history.
+	if prev.LargeRequestReplayMode != p.LargeRequestReplayMode {
+		same := prev
+		same.LargeRequestReplayMode, same.Revision = p.LargeRequestReplayMode, p.Revision
+		if reflect.DeepEqual(same, p) {
+			return nil
+		}
+	}
 	// Preserve the history used for reporting, including timeouts on denied bindings.
 	allow, deny := []int64{}, []int64{}
 	for id, v := range p.Overrides {

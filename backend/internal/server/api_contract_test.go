@@ -57,6 +57,7 @@ func TestTimeoutProtectionResponseContract(t *testing.T) {
 	data, err := json.Marshal(service.DefaultTimeoutPolicy(8))
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"min_available":0`)
+	require.Contains(t, string(data), `"large_request_replay_mode":"legacy"`)
 	// A verified zero and an unknown remaining count must be distinct on the wire.
 	for _, remaining := range []*int{nil, new(0)} {
 		event := service.TimeoutProtectionEvent{GroupID: 8, AccountID: 10, Revision: 4,

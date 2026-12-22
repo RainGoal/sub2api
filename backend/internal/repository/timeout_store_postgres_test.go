@@ -242,6 +242,26 @@ func checkTimeoutStorePostgres(t *testing.T, db *sql.DB) {
 }
 
 func checkTimeoutLifecycle(t *testing.T, db *sql.DB) {
+	t.Run("replay mode preserves recovery progress and case version", func(t *testing.T) {
+		f := newTimeoutFixture(t, db)
+		f.save()
+		c := f.record(f.event("replay-mode"))
+		require.NotNil(t, c)
+		before := f.probe(c.ID, "probe_pass")
+		require.Equal(t, 1, before.Passes)
+		f.policy.LargeRequestReplayMode = service.TimeoutReplayObserve
+		f.save()
+		p, err := f.Policy(f.ctx, f.policy.GroupID)
+		require.NoError(t, err)
+		require.Equal(t, f.policy, p)
+		after, err := f.Get(f.ctx, c.ID)
+		require.NoError(t, err)
+		require.Equal(t, before.Version, after.Version)
+		require.Equal(t, before.Passes, after.Passes)
+		require.Equal(t, before.Probes, after.Probes)
+		require.WithinDuration(t, *before.NextAt, *after.NextAt, time.Millisecond)
+		f.blocked(true)
+	})
 	t.Run("policy conflicts and clearing the window", func(t *testing.T) {
 		f := newTimeoutFixture(t, db)
 		initial := f.policy

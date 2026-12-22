@@ -20,7 +20,19 @@ func ProvideTimeoutService(store TimeoutStore, accounts AccountRepository, gatew
 	return s
 }
 
+func (p TimeoutPolicy) ValidReplayMode() bool {
+	switch p.LargeRequestReplayMode {
+	case TimeoutReplayLegacy, TimeoutReplayObserve, TimeoutReplayEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p TimeoutPolicy) validate(loc *time.Location) error {
+	if !p.ValidReplayMode() {
+		return ErrTimeoutInvalid
+	}
 	if p.GroupID < 1 || p.Revision < 0 || p.TimeoutSeconds < 1 || p.TimeoutSeconds > 3600 || p.HighTimeoutSeconds < 1 || p.HighTimeoutSeconds > 3600 || p.MaxSwitches < 0 || p.MaxSwitches > 100 || p.TotalSeconds < 1 || p.TotalSeconds > 86400 {
 		return ErrTimeoutInvalid
 	}

@@ -32,6 +32,13 @@ type bodyMemoryReservation struct {
 
 type bodyMemoryReservationKey struct{}
 
+// HasRequestBodyMemoryBudget distinguishes a disabled budget from a successful
+// reservation for optional work which requires an explicit memory allowance.
+func HasRequestBodyMemoryBudget(ctx context.Context) bool {
+	r, _ := ctx.Value(bodyMemoryReservationKey{}).(*bodyMemoryReservation)
+	return r != nil
+}
+
 // WithRequestBodyMemoryBudget retains final body reservations until the HTTP
 // handler returns, including while a buffered request waits for a user slot.
 // Read/decode/normalize helpers release temporary allocations when no longer

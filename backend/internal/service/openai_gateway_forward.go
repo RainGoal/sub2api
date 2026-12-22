@@ -20,7 +20,19 @@ import (
 
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (timeoutResult *OpenAIForwardResult, timeoutErr error) {
+	return s.ForwardResponses(ctx, c, account, body, nil, false)
+}
+
+// ForwardResponses receives the HTTP handler's original input and remaining
+// gateway switch allowance. Other callers keep the existing timeout behavior.
+func (s *OpenAIGatewayService) ForwardResponses(ctx context.Context, c *gin.Context, account *Account, body []byte, replay *ResponsesTimeoutReplay, canSwitch bool) (timeoutResult *OpenAIForwardResult, timeoutErr error) {
 	ctx, timed := beginTimeoutAttempt(ctx, c, s.timeoutService, account, body, false)
+	if err := replay.bind(timed, c, account, body, canSwitch); err != nil {
+		return nil, err
+	}
+	if timed != nil {
+		defer func() { timed.replay, timed.input = nil, nil }()
+	}
 	defer func() { timed.finishOpenAI(timeoutResult, timeoutErr) }()
 	attempt := s.beginCollaborationAttempt(ctx, c, account, body, false)
 	result, err := s.forwardOpenAIRequest(ctx, c, account, body)
@@ -271,7 +283,11 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel)
+	if a := currentTimeoutAttempt(ctx); a != nil && a.replay.Active() && protocol != APIProtocolResponses {
+		return nil, a.replay.block("route_changed")
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		// Responses 客户端 × Anthropic 上游：转成 Anthropic 请求走原生端点。不能落到
 		// raw-CC 分支——其 URL 构造会把 anthropic base 当 CC base 用。
@@ -309,6 +325,12 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 	compatMessagesBridge := isOpenAICompatMessagesBridgePromptCacheKey(requestView.PromptCacheKey) ||
 		bytes.Contains(body, []byte(openAICompatClaudeCodeTodoGuardMarker))
 	setOpenAICompatMessagesBridgeContext(c, compatMessagesBridge)
+	if a := currentTimeoutAttempt(ctx); a != nil && compatMessagesBridge {
+		if a.replay.Active() {
+			return nil, a.replay.block("route_changed")
+		}
+		a.replay = nil
+	}
 
 	isCodexCLI := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.cfg != nil && s.cfg.Gateway.ForceCodexCLI)
 	codexImageGenerationExplicitToolPolicy := codexImageGenerationExplicitToolPolicyAllow
@@ -1658,7 +1680,7 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
+	req, err := newResponsesJSONRequest(ctx, targetURL, body, "native")
 	if err != nil {
 		return nil, err
 	}
