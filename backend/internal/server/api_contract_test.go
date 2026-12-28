@@ -1207,6 +1207,7 @@ func TestAPIContracts(t *testing.T) {
 							{"service_tier":"ultrafast","scope":"all","action":"pass"}
 						]
 					},
+					"openai_collaboration_revision": "34761cb335caf5e3d8ce3145a8a75b7427f46c43fc1672c396131d221b61c0e3",
 					"openai_collaboration_settings": {
 						"enabled": false,
 						"plaintext_enabled": false,
@@ -1552,6 +1553,7 @@ func TestAPIContracts(t *testing.T) {
 					"openai_fast_policy_settings": {
 						"rules": []
 					},
+					"openai_collaboration_revision": "34761cb335caf5e3d8ce3145a8a75b7427f46c43fc1672c396131d221b61c0e3",
 					"openai_collaboration_settings": {
 						"enabled": false,
 						"plaintext_enabled": false,

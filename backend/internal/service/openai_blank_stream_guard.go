@@ -92,7 +92,7 @@ func (s *OpenAIGatewayService) newBlankStreamGuard(ctx context.Context, c *gin.C
 	value, _ := c.Get(openAIBlankStreamPolicyKey)
 	policy, _ := value.(*openAIBlankStreamPolicy)
 	key := getAPIKeyFromContext(c)
-	if policy == nil || !policy.enabled || key == nil || key.GroupID == nil || key.ID != policy.keyID || key.UserID != policy.userID || !policy.settings.Allows(*key.GroupID, key.ID) {
+	if !currentCipher(c).staging() && (policy == nil || !policy.enabled || key == nil || key.GroupID == nil || key.ID != policy.keyID || key.UserID != policy.userID || !policy.settings.Allows(*key.GroupID, key.ID)) {
 		return nil
 	}
 	if ctx == nil {
@@ -216,24 +216,31 @@ func (g *openAIBlankStreamGuard) Observe(payload []byte, eventType string) bool 
 // hide output while this guard is extending the replayable prelude.
 func blankStreamEnvelopeKnown(payload []byte) bool {
 	root := gjson.ParseBytes(payload)
+	if root.Get("status").Exists() {
+		return validCipherFailure(http.StatusOK, payload, true)
+	}
 	if !collaborationOnlyFields(root, "type sequence_number response response_id output error code message param metadata") {
 		return false
 	}
 	response := root.Get("response")
-	if response.Exists() && response.Raw != "null" && !collaborationOnlyFields(response,
-		"id object created_at completed_at status background error incomplete_details instructions max_output_tokens max_tool_calls "+
-			"model output parallel_tool_calls previous_response_id prompt prompt_cache_key prompt_cache_retention reasoning safety_identifier "+
-			"service_tier store temperature text tool_choice tools top_logprobs top_p truncation usage user metadata conversation context_management") {
+	if response.Exists() && response.Raw != "null" && !blankStreamResponseKnown(response) {
 		return false
 	}
 	for _, path := range []string{"error", "response.error"} {
 		value := root.Get(path)
 		if value.Exists() && value.Raw != "null" && value.Type != gjson.String &&
-			!collaborationOnlyFields(value, "code message type param status status_code http_status retry_after") {
+			!collaborationOnlyFields(value, "code message type param path item_id status status_code http_status retry_after") {
 			return false
 		}
 	}
 	return true
+}
+
+func blankStreamResponseKnown(response gjson.Result) bool {
+	return collaborationOnlyFields(response,
+		"id object created_at completed_at status background error incomplete_details instructions max_output_tokens max_tool_calls "+
+			"model output parallel_tool_calls previous_response_id prompt prompt_cache_key prompt_cache_retention reasoning safety_identifier "+
+			"service_tier store temperature text tool_choice tools top_logprobs top_p truncation usage user metadata conversation context_management")
 }
 
 func (g *openAIBlankStreamGuard) BlocksFailover() bool {

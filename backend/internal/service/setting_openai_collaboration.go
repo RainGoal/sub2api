@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -23,14 +24,15 @@ const (
 // OpenAICollaborationSettings is opt-in per authorized group and optional API key.
 // Empty GroupIDs enables no traffic; empty APIKeyIDs permits all keys in those groups.
 type OpenAICollaborationSettings struct {
-	Enabled                          bool    `json:"enabled"`
-	PlaintextEnabled                 bool    `json:"plaintext_enabled"`
-	LegacyCipherRecoveryEnabled      bool    `json:"legacy_cipher_recovery_enabled"`
-	BatchLegacyCipherRecoveryEnabled bool    `json:"batch_legacy_cipher_recovery_enabled"`
-	BlankStreamFailoverEnabled       bool    `json:"blank_stream_failover_enabled"`
-	BlankPreludeWaitSeconds          int     `json:"blank_prelude_wait_seconds"`
-	GroupIDs                         []int64 `json:"group_ids"`
-	APIKeyIDs                        []int64 `json:"api_key_ids"`
+	CipherRecovery                   *CipherRecoverySettings `json:"cipher_recovery,omitempty"`
+	Enabled                          bool                    `json:"enabled"`
+	PlaintextEnabled                 bool                    `json:"plaintext_enabled"`
+	LegacyCipherRecoveryEnabled      bool                    `json:"legacy_cipher_recovery_enabled"`
+	BatchLegacyCipherRecoveryEnabled bool                    `json:"batch_legacy_cipher_recovery_enabled"`
+	BlankStreamFailoverEnabled       bool                    `json:"blank_stream_failover_enabled"`
+	BlankPreludeWaitSeconds          int                     `json:"blank_prelude_wait_seconds"`
+	GroupIDs                         []int64                 `json:"group_ids"`
+	APIKeyIDs                        []int64                 `json:"api_key_ids"`
 }
 
 func DefaultOpenAICollaborationSettings() OpenAICollaborationSettings {
@@ -44,6 +46,14 @@ func (s OpenAICollaborationSettings) Allows(groupID, apiKeyID int64) bool {
 }
 
 func (s OpenAICollaborationSettings) clone() OpenAICollaborationSettings {
+	if s.CipherRecovery != nil {
+		p := *s.CipherRecovery
+		p.Channels = maps.Clone(p.Channels)
+		p.GroupIDs = append([]int64{}, p.GroupIDs...)
+		p.APIKeyIDs = append([]int64{}, p.APIKeyIDs...)
+		p.Targets = append([]CipherRecoveryTarget{}, p.Targets...)
+		s.CipherRecovery = &p
+	}
 	if s.BlankPreludeWaitSeconds == 0 {
 		s.BlankPreludeWaitSeconds = openAICollaborationDefaultPreludeWaitSeconds
 	}
@@ -53,6 +63,9 @@ func (s OpenAICollaborationSettings) clone() OpenAICollaborationSettings {
 }
 
 func ValidateOpenAICollaborationSettings(settings OpenAICollaborationSettings) error {
+	if err := settings.CipherRecovery.validate(); err != nil {
+		return err
+	}
 	if settings.BlankPreludeWaitSeconds != 0 &&
 		(settings.BlankPreludeWaitSeconds < openAICollaborationDefaultPreludeWaitSeconds || settings.BlankPreludeWaitSeconds > openAICollaborationMaxPreludeWaitSeconds) {
 		return fmt.Errorf("blank_prelude_wait_seconds must be 0 or between %d and %d", openAICollaborationDefaultPreludeWaitSeconds, openAICollaborationMaxPreludeWaitSeconds)
@@ -149,6 +162,15 @@ func (s *SettingService) GetOpenAICollaborationSettingsCached(ctx context.Contex
 	if err != nil {
 		slog.Warn("OpenAI collaboration compatibility disabled because settings could not be loaded", "error", err)
 		settings = DefaultOpenAICollaborationSettings()
+		// An unavailable settings store is not an operator rollback. Keep the
+		// last protected scope, without authorizing any extra sends.
+		if cached, ok := s.openAICollaborationCache.Load().(*cachedOpenAICollaborationSettings); ok && cached != nil && cached.settings.CipherRecovery.level() >= cipherProtect {
+			settings.CipherRecovery = cached.settings.clone().CipherRecovery
+			settings.CipherRecovery.Mode = "protect"
+			settings.CipherRecovery.AllowEmptySummary = false
+		}
+	} else {
+		s.cipherRecovery.refreshTargets(settings)
 	}
 	s.storeOpenAICollaborationCache(settings)
 	return settings.clone()
@@ -173,9 +195,10 @@ func (s *SettingService) persistSettingsWithCollaborationCache(ctx context.Conte
 	}
 	s.openAICollaborationMu.Lock()
 	defer s.openAICollaborationMu.Unlock()
-	if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {
+	if err := s.saveCollaboration(ctx, updates, &settings); err != nil {
 		return err
 	}
+	s.cipherRecovery.refreshTargets(settings)
 	s.storeOpenAICollaborationCache(settings)
 	return nil
 }

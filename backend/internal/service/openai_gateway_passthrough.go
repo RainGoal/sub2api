@@ -412,6 +412,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			probeBody := s.readUpstreamErrorBody(resp)
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(probeBody))
+			s.decideCipher(ctx, c, account, resp, probeBody, false, "unsupported")
 			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
 			} else if changed && !collaborationRecoveryOwnsFailure(c) && !IsModelPlazaMonitorProbe(ctx) && rejectedFieldRetryState.Allow(retryBody) {
@@ -448,7 +449,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			// 透传模式默认保持原样代理；容量错误以及 API-key 上游的瞬时
 			// 5xx 应先触发多账号 failover，且此时尚未写入下游响应。
 			// probeBody 已在上方任务探测时读取过一次，直接复用避免重复读取。
-			if shouldFailoverOpenAIPassthroughResponse(account, resp.StatusCode, probeBody) {
+			if !currentCipher(c).owns() && shouldFailoverOpenAIPassthroughResponse(account, resp.StatusCode, probeBody) {
 				return nil, s.handleFailoverErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
 			}
 			return nil, s.handleErrorResponsePassthrough(ctx, resp, c, account, body, probeBody)
@@ -531,7 +532,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	serviceTier := extractOpenAIServiceTierFromBody(body)
-	if clientPayloadErr == nil {
+	if clientPayloadErr == nil && currentCipher(c).allowBinding(ctx, c, responseID) {
 		s.bindHTTPResponseAccount(ctx, c, account, responseID)
 	}
 
@@ -1157,7 +1158,8 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	logOpenAIInstructionsRequiredDebug(ctx, c, account, resp.StatusCode, upstreamMsg, requestBody, body)
 	// 错误体虽不会原样透传，运行态账号状态仍需更新，避免粘性路由继续复用
 	// 刚被限流的账号。cyber 例外：不冷却账号。
-	if !cyberHit {
+	protectedFailure := currentCipher(c).protects() && resp.StatusCode == http.StatusBadRequest && validCipherFailure(resp.StatusCode, body, false)
+	if !cyberHit && !protectedFailure {
 		reqModel, _, _ := extractOpenAIRequestMetaFromBody(requestBody)
 		canonicalModel := canonicalOpenAIAccountSchedulingModel(account, reqModel)
 		_ = s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, canonicalModel)
@@ -2020,6 +2022,9 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	canonicalModel ...string,
 ) (int, bool) {
 	statusCode := openAIStreamFailureStatus(payload, message)
+	if currentCipher(c).protects() && validCipherFailure(http.StatusOK, payload, true) {
+		return statusCode, false
+	}
 	ctx := context.Background()
 	if c != nil && c.Request != nil {
 		ctx = c.Request.Context()
@@ -2501,11 +2506,28 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		}
 	}
 
+	cipher := currentCipher(c)
+	var frame cipherFrame
+	if cipher != nil {
+		defer func() { cipher.deliveryFailed = cipher.deliveryFailed || clientDisconnected }()
+	}
 	for documentScanner.Scan() {
 		if err := blankGuardError(); err != nil {
 			return resultWithUsage(), err
 		}
 		line := documentScanner.Text()
+		if cipher.protects() {
+			if raw, ok := frame.rawDocument(line); ok {
+				if raw == nil {
+					continue
+				}
+				if isCipherError(raw) {
+					s.decideCipher(ctx, c, account, resp, cipherErrorPayload(raw), false, "protocol")
+					return nil, cipher.deliverFailure(c, account, raw, true)
+				}
+				line = string(raw)
+			}
+		}
 		if eventType, ok := extractOpenAISSEEventLine(line); ok {
 			pendingSSEEventType = eventType
 			eventType = strings.TrimSpace(eventType)
@@ -2570,6 +2592,15 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			}
 			eventType := effectiveOpenAISSEEventType(dataBytes, rawEventType)
 			createdAtTracker.Observe(dataBytes, eventType)
+			if cipher.protects() {
+				cipher.noteID(gjson.GetBytes(dataBytes, "response_id"))
+				cipher.noteID(gjson.GetBytes(dataBytes, "response.id"))
+				if sawBareError && !sawResponseFailed && isCipherError(bareErrorPayload) && (eventType == "response.completed" || eventType == "response.done") {
+					sawBareError, sawFailedEvent, suppressCurrentEvent, bareErrorAccountSideEffectsPending = false, false, false, false
+					bareErrorPayload = nil
+					failedMessage = ""
+				}
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
 			}
@@ -2581,10 +2612,16 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				capacityFailoverSuppressedLogged = true
 			}
 			cyberHit := false
+			if eventType == "response.failed" {
+				s.decideCipher(ctx, c, account, resp, dataBytes, true, "unsupported")
+			}
 			if eventType == "response.failed" || eventType == "error" {
 				if codexFailureTerminal && eventType == "error" {
 					sawBareError = true
 					bareErrorPayload = append(bareErrorPayload[:0], dataBytes...)
+					if cipher.protects() && isCipherError(dataBytes) {
+						bareErrorPayload = cipherErrorPayload(bareErrorPayload)
+					}
 					suppressCurrentEvent = true
 				} else if codexFailureTerminal && eventType == "response.failed" {
 					sawResponseFailed = true
@@ -2640,7 +2677,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage)
 						}
 					}
-					if shouldFailover {
+					if shouldFailover && (!cipher.protects() || !isCipherError(dataBytes)) {
 						return resultWithUsage(),
 							s.newOpenAIStreamFailoverErrorWithModel(c, account, true, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 					}
@@ -2869,6 +2906,12 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 		}
 		return nil, err
 	}
+	if currentCipher(c) != nil && gjson.ValidBytes(body) {
+		s.decideCipher(ctx, c, account, resp, body, false, "unsupported")
+		if a := currentCipher(c); a.protects() && isCipherError(body) {
+			return nil, a.deliverFailure(c, account, body, false)
+		}
+	}
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
@@ -2991,6 +3034,12 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		}
 	}
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
+	if a := currentCipher(c); a != nil && terminalOK && isCipherError(terminalPayload) && (terminalType == "response.failed" || terminalType == "error") {
+		s.decideCipher(c.Request.Context(), c, account, resp, terminalPayload, true, "unsupported")
+		if a.protects() {
+			return nil, a.deliverFailure(c, account, terminalPayload, false)
+		}
+	}
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {

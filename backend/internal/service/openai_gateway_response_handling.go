@@ -267,6 +267,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// 否则下游 SDK（例如 OpenCode）会因为类型校验失败而报错。
 	errorEventSent := false
 	clientDisconnected := false // 客户端断开后继续 drain 上游以收集 usage
+	cipher := currentCipher(c)
+	if cipher != nil {
+		defer func() { cipher.deliveryFailed = cipher.deliveryFailed || clientDisconnected }()
+	}
 	if attempt := collaborationAttempt(c); attempt != nil {
 		defer func() { attempt.deliveryFailed = attempt.deliveryFailed || clientDisconnected }()
 	}
@@ -279,7 +283,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
 	clientOutputStarted := false
-	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike()
+	// A bare error can precede the authoritative terminal. Use the existing
+	// deferred error path while an encrypted Responses stream is staged.
+	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike() || cipher.staging()
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
 	blankGuardError := func() error {
 		err := blankGuard.Err()
@@ -292,6 +298,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	var streamEarlyErr error
 	terminalFailurePending := false
 	failureDelivered := false
+	if cipher != nil {
+		defer func() { cipher.failureDelivered = cipher.failureDelivered || failureDelivered && !clientDisconnected }()
+	}
 	// [provider-semantic-timeout] 仅用于命中时记录上游原始内容，不参与判定。
 	timeoutCapture := &providerSemanticTimeoutCapture{}
 	suppressCurrentEvent := false
@@ -607,7 +616,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			logger.LegacyPrintf("service.openai_gateway", "Client disconnected during streaming, continuing to drain upstream for billing")
 		}
 	}
-	processSSELine := func(line string, queueDrained bool) {
+	processStreamLine := func(line string, queueDrained bool) {
 		if streamEarlyErr != nil {
 			return
 		}
@@ -698,9 +707,16 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			cyberHit := false
 			if eventType == "response.failed" || eventType == "error" {
+				protectedError := cipher.protects() && isCipherError(dataBytes)
+				if protectedError && eventType == "error" {
+					codexFailureTerminal = true
+				}
 				if codexFailureTerminal && eventType == "error" {
 					sawBareError = true
 					bareErrorPayload = append(bareErrorPayload[:0], dataBytes...)
+					if protectedError {
+						bareErrorPayload = cipherErrorPayload(bareErrorPayload)
+					}
 					suppressCurrentEvent = true
 				} else if codexFailureTerminal && eventType == "response.failed" {
 					sawResponseFailed = true
@@ -758,7 +774,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 							shouldFailover = openAIStreamFailedEventShouldFailover(dataBytes, failedMessage)
 						}
 					}
-					if shouldFailover {
+					if shouldFailover && !protectedError && !currentCipher(c).owns() {
 						sawFailedEvent = true
 						streamEarlyErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 						return
@@ -817,6 +833,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				data = string(normalizedData)
 				line = "data: " + data
 				eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
+			}
+			if cipher != nil && (eventType == "response.completed" || eventType == "response.done") {
+				cipher.observeCompletion(gjson.GetBytes(dataBytes, "response"))
 			}
 			restoredData, restoreErr := restoreGrokResponsesClientToolPayload(c, dataBytes)
 			if restoreErr != nil {
@@ -1021,6 +1040,42 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 	}
 
+	processSSELine := processStreamLine
+	var frame *cipherFrame
+	if cipher != nil {
+		frame = &cipherFrame{}
+		processSSELine = func(line string, drained bool) {
+			if cipher.protects() {
+				if raw, ok := frame.rawDocument(line); ok {
+					if raw == nil {
+						return
+					}
+					if isCipherError(raw) {
+						s.decideCipher(ctx, c, account, resp, cipherErrorPayload(raw), false, "protocol")
+						streamEarlyErr = cipher.deliverFailure(c, account, raw, true)
+						return
+					}
+					if gjson.GetBytes(raw, "status").Str == "completed" {
+						processStreamLine(`data: {"type":"response.completed","response":`+string(raw)+`}`, false)
+						processStreamLine("", true)
+						return
+					}
+					line = string(raw)
+				}
+			}
+			if frame.process(ctx, s, c, account, resp, blankGuard, line, pendingSSEEventType, drained, processStreamLine) {
+				streamEarlyErr = errCipherRetry
+			}
+		}
+	}
+	finishCipherFrame := func() {
+		if frame != nil && frame.pending != "" {
+			data, _ := extractOpenAISSEDataLine(frame.pending)
+			s.decideCipher(ctx, c, account, resp, []byte(data), true, "truncated")
+			processStreamLine(frame.pending, true)
+			frame.pending = ""
+		}
+	}
 	// 无超时/无 keepalive 的常见路径走同步扫描，减少 goroutine 与 channel 开销。
 	if streamInterval <= 0 && keepaliveInterval <= 0 && firstOutputTimeout <= 0 {
 		defer putSSEScannerBuf64K(scanBuf)
@@ -1035,6 +1090,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if sawTerminalEvent && !eventInProgress && (!codexFailureTerminal || !sawBareError) {
 				return finalizeStream()
 			}
+		}
+		finishCipherFrame()
+		if streamEarlyErr != nil {
+			return resultWithUsage(), streamEarlyErr
 		}
 		if result, err, done := handleScanErr(documentScanner.Err()); done {
 			return result, err
@@ -1120,6 +1179,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				queueBudget.release(len(ev.line))
 			}
 			if !ok {
+				finishCipherFrame()
+				if streamEarlyErr != nil {
+					return resultWithUsage(), streamEarlyErr
+				}
 				if stageFirstOutput && eventInProgress {
 					// EOF dispatches the final SSE event even without a trailing blank
 					// line. Do not synthesize extra bytes on the downstream wire.
@@ -1993,6 +2056,15 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
 	}
+	if cipher := currentCipher(c); cipher != nil && gjson.ValidBytes(body) {
+		if s.decideCipher(ctx, c, account, resp, body, false, "") {
+			return nil, errCipherRetry
+		}
+		if cipher.protects() && isCipherError(body) {
+			return nil, cipher.deliverFailure(c, account, body, false)
+		}
+		cipher.observeCompletion(gjson.ParseBytes(body))
+	}
 	if bodyHasSSEFraming(body) {
 		observeOpenAISSEBody(observer, string(body))
 	} else {
@@ -2114,7 +2186,11 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	}
 
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+		errorsBefore := len(c.Errors)
 		c.Data(resp.StatusCode, contentType, body)
+		if a := currentCipher(c); a != nil && a.retried && len(c.Errors) > errorsBefore {
+			a.deliveryFailed = true
+		}
 	}
 
 	// Successful responses retain the existing post-restoration metering path.
@@ -2159,6 +2235,20 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		}
 	}
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
+	if cipher := currentCipher(c); cipher != nil {
+		if terminalOK && isCipherError(terminalPayload) && (terminalType == "response.failed" || terminalType == "error") {
+			s.decideCipher(c.Request.Context(), c, account, resp, terminalPayload, true, "protocol")
+			if cipher.protects() {
+				return nil, cipher.deliverFailure(c, account, terminalPayload, false)
+			}
+		}
+		if cipher.retried {
+			forEachOpenAISSEFrame(bodyText, func(_ string, data []byte) {
+				cipher.noteID(gjson.GetBytes(data, "response_id"))
+				cipher.noteID(gjson.GetBytes(data, "response.id"))
+			})
+		}
+	}
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
@@ -2194,6 +2284,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		}
 		finalResponse = supplementCompactionItemFromSSE(c, finalResponse, bodyText)
 		body = finalResponse
+		currentCipher(c).observeCompletion(gjson.ParseBytes(body))
 		if !openAIClientPrivacyApplies(account) && originalModel != mappedModel {
 			body = s.replaceModelInResponseBody(body, mappedModel, originalModel)
 		}
@@ -2264,6 +2355,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
 		c.Writer.Header().Set("Content-Type", contentType)
 		c.Data(resp.StatusCode, contentType, body)
+		if a := currentCipher(c); a != nil && len(c.Errors) > 0 {
+			a.deliveryFailed = true
+		}
 	}
 
 	return &openaiNonStreamingResult{

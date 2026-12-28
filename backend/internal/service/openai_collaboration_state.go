@@ -237,6 +237,9 @@ func (s *OpenAIGatewayService) recoverCollaborationResponse(ctx context.Context,
 	if a != nil {
 		a.probeResponseDeadlineReached = false
 	}
+	if currentCipher(c).protects() {
+		return body, false
+	}
 	if a == nil || !a.policy.Enabled || !a.policy.LegacyCipherRecoveryEnabled || (ctx != nil && ctx.Err() != nil) {
 		return body, false
 	}
@@ -288,6 +291,9 @@ func (s *OpenAIGatewayService) recoverCollaborationResponse(ctx context.Context,
 	if a.recoveryUsed || collaborationPriorUpstreamAttempts(c) > 1 ||
 		(resp.StatusCode == http.StatusOK && collaborationHasHostedTools(body)) {
 		return body, false
+	}
+	if ca := currentCipher(c); ca != nil && ca.policy.level() == cipherObserve {
+		s.decideCipher(ctx, c, account, resp, failure, resp.StatusCode == http.StatusOK, "legacy")
 	}
 	a.recoveryUsed = true
 	a.batchRecoveryUsed = recovery.Selection == openAICollaborationBatchSelection
@@ -368,7 +374,7 @@ func collaborationHasPlaintextAgentMessage(body []byte) bool {
 
 func collaborationRecoveryOwnsFailure(c *gin.Context) bool {
 	a := collaborationAttempt(c)
-	return a != nil && (a.stopFailover || a.recoveryUsed)
+	return currentCipher(c).owns() || a != nil && (a.stopFailover || a.recoveryUsed)
 }
 
 func collaborationCanStartRecovery(c *gin.Context) bool {

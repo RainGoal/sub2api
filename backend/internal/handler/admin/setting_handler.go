@@ -293,6 +293,8 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		BackendModeEnabled:                                     settings.BackendModeEnabled,
 		OpenAITTFTMode:                                         settings.OpenAITTFTMode,
 		OpenAICollaborationSettings:                            settings.OpenAICollaborationSettings,
+		OpenAICollaborationRevision:                            settings.OpenAICollaborationSettings.Revision(),
+		CipherRecoveryStats:                                    h.settingService.CipherRecoveryStats(),
 		EnableFingerprintUnification:                           settings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                              settings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                       settings.EnableCCHSigning,

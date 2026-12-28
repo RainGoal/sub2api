@@ -485,13 +485,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		newCollaborationTurn = !exists || previousTurn != turn
 		c.Set("openai_collaboration_bridge_turn", turn)
 	}
+	cipher := s.beginCipher(ctx, c, account, payload)
 	attempt := s.beginCollaborationAttempt(ctx, c, account, payload, newCollaborationTurn)
 	defer func() {
 		if returnErr == nil && attempt != nil && attempt.businessFailed {
 			returnErr = errors.New("upstream collaboration response failed")
 		}
 		attempt.finish(collaborationDeliverySucceeded(ctx, c, returnResult, returnErr))
-		if attempt != nil && attempt.stopFailover && returnErr != nil {
+		cipher.finish(s.settingService, false)
+		if (cipher.owns() || attempt != nil && attempt.stopFailover) && returnErr != nil {
 			returnErr = errors.New(returnErr.Error())
 		}
 	}()
@@ -534,7 +536,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
 	}
 	if attempt != nil {
-		body, err = applyRememberedCollaborationOmissions(body, attempt)
+		if !cipher.protects() {
+			body, err = applyRememberedCollaborationOmissions(body, attempt)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -703,8 +707,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, openAIWSHTTPBridgeErrorBodyLimitBytes))
 		_ = resp.Body.Close()
 		markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, nil)
+		s.decideCipher(ctx, c, account, resp, respBody, false, "unsupported")
 		if resp.StatusCode == http.StatusBadRequest &&
-			extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
+			!cipher.protects() && extractUpstreamErrorCode(respBody) == openAIWSFallbackReasonInvalidEncryptedContent {
 			s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
 			)
@@ -1000,6 +1005,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			if errMessage == "" {
 				errMessage = "upstream error event"
 			}
+			if eventType == "response.failed" {
+				s.decideCipher(ctx, c, account, resp, upstreamMessage, true, "unsupported")
+			}
 			statusCode := openAIStreamFailureStatus(upstreamMessage, errMessage)
 			shouldFailover := openAIStreamFailedEventShouldFailover(upstreamMessage, errMessage)
 			if eventType == "error" {
@@ -1008,7 +1016,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				if account.Platform == PlatformGrok {
 					statusCode = openAIWSErrorHTTPStatusFromRaw(errCodeRaw, errTypeRaw)
 				}
-				if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); reason == openAIWSFallbackReasonInvalidEncryptedContent {
+				if reason, _ := classifyOpenAIWSErrorEventFromRaw(errCodeRaw, errTypeRaw, errMessage); !cipher.protects() && reason == openAIWSFallbackReasonInvalidEncryptedContent {
 					s.markOpenAIWSInvalidEncryptedContentLineageFromPayload(
 						c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", account.ID, turn,
 					)

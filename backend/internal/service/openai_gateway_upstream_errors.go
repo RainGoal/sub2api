@@ -733,7 +733,10 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		reqModel, _, _ = extractOpenAIRequestMetaFromBody(requestBody)
 		reqModel = canonicalOpenAIAccountSchedulingModel(account, reqModel)
 	}
-	shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, reqModel)
+	shouldDisable := false
+	if !currentCipher(c).protects() || resp.StatusCode != http.StatusBadRequest || !validCipherFailure(resp.StatusCode, body, false) {
+		shouldDisable = s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, reqModel)
+	}
 	kind := "http_error"
 	if shouldDisable {
 		kind = "failover"
@@ -786,6 +789,9 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 			}
 		}
 		writeOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg, account)
+		if a := currentCipher(c); a != nil && a.pendingSuppression && isCipherError(body) {
+			a.failureDelivered = c.Writer.Written() && len(c.Errors) == 0
+		}
 		if upstreamMsg == "" {
 			return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}

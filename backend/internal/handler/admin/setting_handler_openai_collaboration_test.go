@@ -121,3 +121,77 @@ func TestSettingsOpenAICollaborationChangeIsAudited(t *testing.T) {
 	after.OpenAICollaborationSettings.BatchLegacyCipherRecoveryEnabled = true
 	require.Contains(t, diffSettings(before, after, nil, nil, UpdateSettingsRequest{}), service.SettingKeyOpenAICollaborationSettings)
 }
+
+type testCipherRoutes struct{}
+
+func (testCipherRoutes) GetByIDs(context.Context, []int64) ([]*service.Account, error) {
+	return []*service.Account{{ID: 123, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey}}, nil
+}
+func (testCipherRoutes) GetChannelIDByGroupID(context.Context, int64) (int64, error) { return 42, nil }
+
+func TestSettingsCipherRecoveryValidationAndOlderConsole(t *testing.T) {
+	h, _ := newStepUpSwitchTestHandler(t, nil)
+	h.settingService.SetCipherRouteReaders(testCipherRoutes{}, testCipherRoutes{})
+	settings := service.DefaultOpenAICollaborationSettings()
+	policy := &service.CipherRecoverySettings{Mode: "mixed", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, Targets: []service.CipherRecoveryTarget{{AccountID: 123, Model: "model-test", Store: "false"}}}
+	settings.CipherRecovery = policy
+	update := func() *httptest.ResponseRecorder {
+		return doUpdateSettings(t, h, map[string]any{"openai_collaboration_settings": settings, "openai_collaboration_revision": h.settingService.GetOpenAICollaborationSettingsCached(context.Background()).Revision()}, nil)
+	}
+	rec := update()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	stored := readCollaborationSettingsResponse(t, rec).CipherRecovery
+	require.NotEmpty(t, stored.Targets[0].Route)
+	require.EqualValues(t, 42, stored.Channels[7])
+	policy.Targets[0].Route = stored.Targets[0].Route
+	policy.Channels = stored.Channels
+	require.Equal(t, policy, stored)
+	settings.CipherRecovery = nil
+	require.Equal(t, policy, readCollaborationSettingsResponse(t, update()).CipherRecovery)
+	for _, p := range []service.CipherRecoverySettings{
+		{Mode: "invalid"}, {Mode: "observe", GroupIDs: []int64{7}}, {Mode: "mixed", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}},
+		{Mode: "single", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, Targets: []service.CipherRecoveryTarget{{AccountID: 123, Model: "*", Store: "false"}}},
+		{Mode: "protect", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, AllowEmptySummary: true},
+	} {
+		settings.CipherRecovery = &p
+		require.Equal(t, http.StatusBadRequest, update().Code)
+	}
+	require.Equal(t, policy, h.settingService.GetOpenAICollaborationSettingsCached(context.Background()).CipherRecovery)
+}
+
+func TestSettingsCipherRecoveryRejectsStaleRollback(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, nil)
+	h.settingService.SetCipherRouteReaders(testCipherRoutes{}, testCipherRoutes{})
+	settings := service.DefaultOpenAICollaborationSettings()
+	revision := settings.Revision()
+	settings.CipherRecovery = &service.CipherRecoverySettings{Mode: "mixed", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, Targets: []service.CipherRecoveryTarget{{AccountID: 123, Model: "gpt-5", Store: "false", Route: "fake"}}}
+	put := func(rev string) *httptest.ResponseRecorder {
+		return doUpdateSettings(t, h, map[string]any{"openai_collaboration_settings": settings, "openai_collaboration_revision": rev}, nil)
+	}
+	first := put(revision)
+	require.Equal(t, 200, first.Code, first.Body.String())
+	a := readCollaborationSettingsResponse(t, first)
+	require.NotEqual(t, "fake", a.CipherRecovery.Targets[0].Route)
+	var reply struct {
+		Data struct {
+			Revision string `json:"openai_collaboration_revision"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &reply))
+	require.Equal(t, a.Revision(), reply.Data.Revision)
+	settings.CipherRecovery.Mode = "protect"
+	b := put(a.Revision())
+	require.Equal(t, 200, b.Code, b.Body.String())
+	before := repo.values[service.SettingKeyOpenAICollaborationSettings]
+	settings = a
+	settings.CipherRecovery.GroupIDs = []int64{7, 77}
+	for _, stale := range []string{"", reply.Data.Revision} {
+		require.Equal(t, 409, put(stale).Code)
+		require.Equal(t, before, repo.values[service.SettingKeyOpenAICollaborationSettings])
+	}
+	settings.CipherRecovery = nil
+	legacy := put("")
+	require.Equal(t, 200, legacy.Code)
+	require.Equal(t, "protect", readCollaborationSettingsResponse(t, legacy).CipherRecovery.Mode)
+	require.Equal(t, "protect", h.settingService.GetOpenAICollaborationSettingsCached(context.Background()).CipherRecovery.Mode)
+}

@@ -2,7 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api'
-import type { OpenAICollaborationSettings } from '@/api/admin/settings'
+import CipherRecoveryEditor from './CipherRecoverySettings.vue'
+import { copyRecovery, parseIDs, validRecovery } from './cipherRecovery'
+import type { OpenAICollaborationSettings, CipherRecoveryStats } from '@/api/admin/settings'
 import type { AdminGroup } from '@/types'
 import { useAppStore } from '@/stores'
 import Toggle from '@/components/common/Toggle.vue'
@@ -20,6 +22,7 @@ const loaded = ref(false)
 const groupsLoaded = ref(false)
 const error = ref('')
 const groupsError = ref('')
+const revision = ref<string>()
 const saved = ref<OpenAICollaborationSettings | null>(null)
 const draft = ref<OpenAICollaborationSettings>({
   enabled: false, plaintext_enabled: false, legacy_cipher_recovery_enabled: false,
@@ -28,12 +31,15 @@ const draft = ref<OpenAICollaborationSettings>({
   blank_prelude_wait_seconds: defaultBlankPreludeWaitSeconds,
   group_ids: [], api_key_ids: []
 })
+const cipher = ref(copyRecovery())
+const cipherKeys = ref('')
+const stats = ref<CipherRecoveryStats>()
 const groups = ref<AdminGroup[]>([])
 const keyIDs = ref('')
 const busy = computed(() => loading.value || saving.value)
 const availableGroups = computed(() => {
   const options = groups.value.map(group => ({ id: group.id, name: group.name }))
-  for (const id of draft.value.group_ids) {
+  for (const id of [...draft.value.group_ids, ...cipher.value.group_ids]) {
     if (!options.some(group => group.id === id)) options.push({ id, name: t(prefix + 'unavailableGroup', { id }) })
   }
   return options
@@ -42,6 +48,7 @@ const availableGroups = computed(() => {
 function normalizeConfig(value: unknown): OpenAICollaborationSettings | null {
   if (!value || typeof value !== 'object') return null
   const config = value as OpenAICollaborationSettings
+  if (config.cipher_recovery !== undefined && !validRecovery(config.cipher_recovery)) return null
   if (typeof config.enabled !== 'boolean' || typeof config.plaintext_enabled !== 'boolean' ||
     typeof config.legacy_cipher_recovery_enabled !== 'boolean' ||
     (config.batch_legacy_cipher_recovery_enabled !== undefined && typeof config.batch_legacy_cipher_recovery_enabled !== 'boolean') ||
@@ -55,9 +62,12 @@ function normalizeConfig(value: unknown): OpenAICollaborationSettings | null {
     blank_prelude_wait_seconds: wait, group_ids: [...config.group_ids], api_key_ids: [...config.api_key_ids] }
 }
 function copy(config: OpenAICollaborationSettings): OpenAICollaborationSettings {
-  return { ...config, group_ids: [...config.group_ids], api_key_ids: [...config.api_key_ids] }
+  return { ...config, group_ids: [...config.group_ids], api_key_ids: [...config.api_key_ids],
+    ...(config.cipher_recovery && { cipher_recovery: copyRecovery(config.cipher_recovery) }) }
 }
 function accept(config: OpenAICollaborationSettings): void {
+  cipher.value = copyRecovery(config.cipher_recovery)
+  cipherKeys.value = cipher.value.api_key_ids.join(', ')
   saved.value = copy(config)
   draft.value = copy(config)
   keyIDs.value = config.api_key_ids.join(', ')
@@ -79,6 +89,8 @@ async function load(): Promise<void> {
   ])
   const normalized = settingsResult.status === 'fulfilled' ? normalizeConfig(settingsResult.value?.openai_collaboration_settings) : null
   if (normalized) {
+    revision.value = settingsResult.status === 'fulfilled' ? settingsResult.value.openai_collaboration_revision : undefined
+    stats.value = settingsResult.status === 'fulfilled' ? settingsResult.value.cipher_recovery_stats : undefined
     accept(normalized)
   } else {
     error.value = failure(settingsResult.status === 'rejected' ? settingsResult.reason : null, 'loadFailed')
@@ -92,14 +104,32 @@ async function load(): Promise<void> {
   loading.value = false
 }
 const dirty = computed(() => loaded.value && saved.value &&
-  (JSON.stringify(draft.value) !== JSON.stringify(saved.value) || keyIDs.value !== saved.value.api_key_ids.join(', ')))
-async function save(stop = false): Promise<void> {
+  (JSON.stringify(draft.value) !== JSON.stringify(saved.value) || keyIDs.value !== saved.value.api_key_ids.join(', ') ||
+    JSON.stringify(cipher.value) !== JSON.stringify(copyRecovery(saved.value.cipher_recovery)) ||
+    cipherKeys.value !== (saved.value.cipher_recovery?.api_key_ids ?? []).join(', ')))
+async function save(stop: boolean | 'protect' = false): Promise<void> {
   if (!loaded.value || !saved.value || busy.value) return
   error.value = ''
   const config = copy(stop ? saved.value : draft.value)
-  if (stop) {
+  if (stop === 'protect') {
+    config.cipher_recovery = { ...copyRecovery(config.cipher_recovery), mode: 'protect', allow_empty_summary: false }
+  } else if (stop) {
     config.enabled = false
+    delete config.cipher_recovery
   } else {
+    if (cipher.value.mode !== 'off' || saved.value.cipher_recovery) {
+      const policy = copyRecovery(cipher.value)
+      const ids = parseIDs(cipherKeys.value)
+      policy.api_key_ids = ids ?? []
+      if (policy.mode === 'off') {
+        config.cipher_recovery = { ...copyRecovery(saved.value.cipher_recovery), mode: 'off', allow_empty_summary: false }
+      } else if (!groupsLoaded.value || !ids || !validRecovery(policy)) {
+        error.value = t(prefix + 'cipher.invalid')
+        return
+      } else {
+        config.cipher_recovery = policy
+      }
+    }
     const parts = keyIDs.value.trim() ? keyIDs.value.trim().split(/[\s,，]+/) : []
     if (parts.some(id => !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))) {
       error.value = t(prefix + 'invalidKeyIDs')
@@ -121,23 +151,35 @@ async function save(stop = false): Promise<void> {
   }
   saving.value = true
   try {
-    const result = await adminAPI.settings.updateSettings({ openai_collaboration_settings: config })
+    const result = await adminAPI.settings.updateSettings({
+      openai_collaboration_settings: config,
+      ...(revision.value && { openai_collaboration_revision: revision.value })
+    })
     const normalized = normalizeConfig(result?.openai_collaboration_settings)
     const batchRecovery = result?.openai_collaboration_settings?.batch_legacy_cipher_recovery_enabled
     const expectedBatchRecovery = config.batch_legacy_cipher_recovery_enabled
     const batchRecoveryConfirmed = batchRecovery === expectedBatchRecovery ||
       (batchRecovery === undefined && !expectedBatchRecovery && !saved.value.batch_legacy_cipher_recovery_enabled)
-    if (!normalized || normalized.blank_prelude_wait_seconds !== config.blank_prelude_wait_seconds ||
+    if (!normalized || (revision.value && !result.openai_collaboration_revision) ||
+      (stop === true && (normalized.enabled || (saved.value.cipher_recovery && !normalized.cipher_recovery))) ||
+      normalized.blank_prelude_wait_seconds !== config.blank_prelude_wait_seconds ||
       !batchRecoveryConfirmed ||
+      (config.cipher_recovery && (!normalized.cipher_recovery ||
+        JSON.stringify(copyRecovery(normalized.cipher_recovery)) !== JSON.stringify(copyRecovery(config.cipher_recovery)))) ||
       result?.openai_collaboration_settings?.blank_stream_failover_enabled !== config.blank_stream_failover_enabled) {
       loaded.value = false
       error.value = t(prefix + 'unconfirmed')
       return
     }
+    revision.value = result.openai_collaboration_revision
+    stats.value = result.cipher_recovery_stats
     accept(normalized)
-    appStore.showSuccess(t(prefix + (stop ? 'stopped' : 'saved')))
+    appStore.showSuccess(t(prefix + (stop === 'protect' ? 'cipher.protected' : stop ? 'stopped' : 'saved')))
   } catch (cause) {
-    error.value = failure(cause, 'saveFailed')
+    const conflict = cause as { status?: number; response?: { status?: number } } | null
+    const stale = conflict?.status === 409 || conflict?.response?.status === 409
+    if (stale) loaded.value = false
+    error.value = failure(cause, stale ? 'stale' : 'saveFailed')
     appStore.showError(error.value)
   } finally {
     saving.value = false
@@ -232,6 +274,8 @@ watch(() => props.active, active => {
             <input id="collaboration-key-ids" v-model="keyIDs" data-test="collaboration-key-ids" type="text" class="input font-mono text-sm" :placeholder="t(prefix + 'keyIDsPlaceholder')" aria-describedby="collaboration-key-ids-hint" autocomplete="off" />
             <p id="collaboration-key-ids-hint" class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t(prefix + 'keyIDsHint') }}</p>
           </div>
+          <CipherRecoveryEditor v-model="cipher" v-model:keys="cipherKeys" :groups="availableGroups" :groups-loaded="groupsLoaded"
+            :saved-mode="saved?.cipher_recovery?.mode ?? 'off'" :stats="stats" @rollback="save('protect')" />
         </fieldset>
       </template>
       <div class="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-4 dark:border-dark-700">

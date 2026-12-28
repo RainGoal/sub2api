@@ -785,6 +785,8 @@ export interface SystemSettings {
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
   openai_collaboration_settings?: OpenAICollaborationSettings;
+  openai_collaboration_revision?: string;
+  cipher_recovery_stats?: CipherRecoveryStats;
 
   // Allow user view error requests
   allow_user_view_error_requests: boolean;
@@ -1102,6 +1104,7 @@ export interface UpdateSettingsRequest {
   // OpenAI fast/flex policy
   openai_fast_policy_settings?: OpenAIFastPolicySettings;
   openai_collaboration_settings?: OpenAICollaborationSettings;
+  openai_collaboration_revision?: string;
 
   allow_user_view_error_requests?: boolean;
 }
@@ -1543,7 +1546,29 @@ export interface OpenAIFastPolicySettings {
   rules: OpenAIFastPolicyRule[];
 }
 
+export interface CipherRecoveryStats {
+  eligible?: number;
+  failures: number;
+  retries: number;
+  delivered: number;
+  restored: number;
+  empty_summary: number;
+  rejected: number;
+  decisions: Record<string, number>;
+}
+
+export type CipherRecoveryMode = 'off' | 'observe' | 'protect' | 'restore' | 'single' | 'multiple' | 'mixed'
+
+export interface CipherRecoverySettings {
+  mode: CipherRecoveryMode;
+  group_ids: number[];
+  api_key_ids: number[];
+  allow_empty_summary: boolean;
+  targets: { account_id: number; model: string; store: 'true' | 'false' | 'unset' }[];
+}
+
 export interface OpenAICollaborationSettings {
+  cipher_recovery?: CipherRecoverySettings;
   enabled: boolean;
   plaintext_enabled: boolean;
   legacy_cipher_recovery_enabled: boolean;

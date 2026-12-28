@@ -353,7 +353,9 @@ type SystemSettings struct {
 
 	// OpenAI fast/flex policy
 	OpenAIFastPolicySettings    *OpenAIFastPolicySettings           `json:"openai_fast_policy_settings,omitempty"`
+	OpenAICollaborationRevision string                              `json:"openai_collaboration_revision"`
 	OpenAICollaborationSettings service.OpenAICollaborationSettings `json:"openai_collaboration_settings"`
+	CipherRecoveryStats         *service.CipherRecoveryStats        `json:"cipher_recovery_stats,omitempty"`
 
 	// 系统全局默认平台配额（key = platform，nil/缺省 = 不限制）
 	DefaultPlatformQuotas map[string]*service.DefaultPlatformQuotaSetting `json:"default_platform_quotas,omitempty"`

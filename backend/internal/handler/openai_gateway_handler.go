@@ -1036,7 +1036,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if isPoolAttempt {
 			attemptChannelBody = openAIModelMappedBody(poolPolicyBody, attemptPolicy.Mapping.Mapped, attemptPolicy.Mapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 		}
-		attemptBody := h.deriveOpenAIForwardAttemptBody(reqLog, attemptChannelBody, account, &passthroughFailoverState)
+		attemptBody := attemptChannelBody
+		if !h.gatewayService.ProtectOpenAIHistory(c.Request.Context(), c) {
+			attemptBody = h.deriveOpenAIForwardAttemptBody(reqLog, attemptChannelBody, account, &passthroughFailoverState)
+		}
 		probeAttempt := beginMonitorProbeAttempt(c)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			forwardCtx, forwardCancel := service.ChannelMonitorProbeAttemptContext(c.Request.Context())

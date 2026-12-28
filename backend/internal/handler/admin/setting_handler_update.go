@@ -380,6 +380,7 @@ type UpdateSettingsRequest struct {
 
 	// OpenAI fast/flex policy (optional, only updated when provided)
 	OpenAIFastPolicySettings    *dto.OpenAIFastPolicySettings        `json:"openai_fast_policy_settings,omitempty"`
+	OpenAICollaborationRevision string                               `json:"openai_collaboration_revision,omitempty"`
 	OpenAICollaborationSettings *service.OpenAICollaborationSettings `json:"openai_collaboration_settings,omitempty"`
 
 	// 系统全局 platform quota 默认值（整体替换语义：nil = 不修改，non-nil = 整体覆盖）。
@@ -526,9 +527,25 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 	communityContact := previousSettings.CommunityContact
+	updateCtx := c.Request.Context()
 	collaborationSettings := previousSettings.OpenAICollaborationSettings
 	if req.OpenAICollaborationSettings != nil {
 		collaborationSettings = *req.OpenAICollaborationSettings
+		if err := service.ValidateOpenAICollaborationSettings(collaborationSettings); err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		revision := previousSettings.OpenAICollaborationSettings.Revision()
+		if req.OpenAICollaborationRevision != revision && (req.OpenAICollaborationRevision != "" || collaborationSettings.CipherRecovery != nil) {
+			response.Error(c, http.StatusConflict, service.ErrCollaborationChanged.Error())
+			return
+		}
+		updateCtx = service.WithCollaborationRevision(updateCtx, revision)
+		// Older consoles have no independent recovery control. Only an explicit
+		// mode change may disable a saved protection policy.
+		if collaborationSettings.CipherRecovery == nil {
+			collaborationSettings.CipherRecovery = previousSettings.OpenAICollaborationSettings.CipherRecovery
+		}
 	} else {
 		omitted[service.SettingKeyOpenAICollaborationSettings] = struct{}{}
 	}
@@ -2134,7 +2151,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		},
 		ForceEmailOnThirdPartySignup: boolValueOrDefault(req.ForceEmailOnThirdPartySignup, previousAuthSourceDefaults.ForceEmailOnThirdPartySignup),
 	}
-	if err := h.settingService.UpdateSettingsWithAuthSourceDefaultsOmitting(c.Request.Context(), settings, authSourceDefaults, omitted); err != nil {
+	if err := h.settingService.UpdateSettingsWithAuthSourceDefaultsOmitting(updateCtx, settings, authSourceDefaults, omitted); err != nil {
+		if errors.Is(err, service.ErrCollaborationChanged) {
+			response.Error(c, http.StatusConflict, err.Error())
+			return
+		}
+		if errors.Is(err, service.ErrCipherTargetUnavailable) {
+			response.BadRequest(c, err.Error())
+			return
+		}
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -2378,6 +2403,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		AllowUngroupedKeyScheduling:                            updatedSettings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                                     updatedSettings.BackendModeEnabled,
 		OpenAICollaborationSettings:                            updatedSettings.OpenAICollaborationSettings,
+		OpenAICollaborationRevision:                            updatedSettings.OpenAICollaborationSettings.Revision(),
+		CipherRecoveryStats:                                    h.settingService.CipherRecoveryStats(),
 		EnableFingerprintUnification:                           updatedSettings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                              updatedSettings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                       updatedSettings.EnableCCHSigning,

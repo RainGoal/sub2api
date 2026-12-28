@@ -83,6 +83,48 @@ func (r *settingRepository) Set(ctx context.Context, key, value string) error {
 		Exec(ctx)
 }
 
+// CompareAndSwapCollaborationSettings rejects stale consoles across nodes.
+// Other settings in the same PUT are committed only if the revision matches.
+func (r *settingRepository) CompareAndSwapCollaborationSettings(ctx context.Context, expected *string, updates map[string]string) (bool, error) {
+	const key = service.SettingKeyOpenAICollaborationSettings
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	client := tx.Client()
+	value := updates[key]
+	if expected == nil {
+		_, err = client.Setting.Create().SetKey(key).SetValue(value).SetUpdatedAt(time.Now()).
+			OnConflictColumns(setting.FieldKey).DoNothing().ID(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	} else {
+		n, err := client.Setting.Update().Where(setting.KeyEQ(key), setting.ValueEQ(*expected)).
+			SetValue(value).SetUpdatedAt(time.Now()).Save(ctx)
+		if err != nil || n != 1 {
+			return false, err
+		}
+	}
+	rest := make(map[string]string, len(updates))
+	for k, v := range updates {
+		if k != key {
+			rest[k] = v
+		}
+	}
+	if err := (&settingRepository{client: client}).SetMultiple(ctx, rest); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // CompareAndSwapClaudePoolSettings preserves concurrent key rotations when a
 // settings update reuses the stored ciphertext.
 func (r *settingRepository) CompareAndSwapClaudePoolSettings(ctx context.Context, expected *string, value string) (bool, error) {

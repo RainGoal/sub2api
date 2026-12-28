@@ -1710,6 +1710,20 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ModeOffReturnsPo
 }
 
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPrevResponseStrictDropToFullCreate(t *testing.T) {
+	checkCipherWSStrict(t, false)
+}
+func TestCipherRecoveryWSStrictProtected(t *testing.T) { checkCipherWSStrict(t, true) }
+func protectedCipherWSSettings(t *testing.T) *SettingService {
+	t.Helper()
+	s := configureCipherTest(t, &httpUpstreamRecorder{}, "protect").settingService
+	p := s.GetOpenAICollaborationSettingsCached(context.Background())
+	p.Enabled, p.BlankStreamFailoverEnabled = false, false
+	p.GroupIDs = nil
+	require.NoError(t, s.SetOpenAICollaborationSettings(context.Background(), p))
+	return s
+}
+
+func checkCipherWSStrict(t *testing.T, protect bool) {
 	gin.SetMode(gin.TestMode)
 
 	cfg := &config.Config{}
@@ -1746,6 +1760,9 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 		openaiWSPool:     pool,
 	}
 
+	if protect {
+		svc.settingService = protectedCipherWSSettings(t)
+	}
 	account := &Account{
 		ID:          140,
 		Name:        "openai-ingress-prev-preflight-rewrite",
@@ -1781,6 +1798,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
+		if protect {
+			group := int64(7)
+			ginCtx.Set("api_key", &APIKey{ID: 11, UserID: 9, GroupID: &group, Group: &Group{ID: group, Platform: PlatformOpenAI}})
+		}
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		msgType, firstMessage, readErr := conn.Read(readCtx)
@@ -1839,6 +1860,11 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 	require.Equal(t, 1, captureDialer.DialCount(), "严格增量不成立时应在同一连接内降级为 full create")
 	require.Len(t, captureConn.writes, 2)
 	secondWrite := requestToJSONString(captureConn.writes[1])
+	if protect {
+		require.Equal(t, "resp_stale_external", gjson.Get(secondWrite, "previous_response_id").Str)
+		require.Len(t, gjson.Get(secondWrite, "input").Array(), 1)
+		return
+	}
 	require.False(t, gjson.Get(secondWrite, "previous_response_id").Exists(), "严格增量不成立时应移除 previous_response_id，改为 full create")
 	require.Equal(t, 2, len(gjson.Get(secondWrite, "input").Array()), "严格降级为 full create 时应重放完整 input 上下文")
 	require.Equal(t, "hello", gjson.Get(secondWrite, "input.0.text").String())
@@ -3072,6 +3098,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreflightPingFai
 }
 
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledStrictAffinityPreflightPingFailAutoRecoveryReconnects(t *testing.T) {
+	checkCipherWSPing(t, false)
+}
+func TestCipherRecoveryWSPingProtected(t *testing.T) { checkCipherWSPing(t, true) }
+func checkCipherWSPing(t *testing.T, protect bool) {
 	gin.SetMode(gin.TestMode)
 	prevPreflightPingIdle := openAIWSIngressPreflightPingIdle
 	openAIWSIngressPreflightPingIdle = 0
@@ -3119,6 +3149,9 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledStr
 		openaiWSPool:     pool,
 	}
 
+	if protect {
+		svc.settingService = protectedCipherWSSettings(t)
+	}
 	account := &Account{
 		ID:          121,
 		Name:        "openai-ingress-preflight-ping-strict-affinity",
@@ -3154,6 +3187,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledStr
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
+		if protect {
+			group := int64(7)
+			ginCtx.Set("api_key", &APIKey{ID: 11, UserID: 9, GroupID: &group, Group: &Group{ID: group, Platform: PlatformOpenAI}})
+		}
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		msgType, firstMessage, readErr := conn.Read(readCtx)
@@ -3198,6 +3235,17 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledStr
 	require.Equal(t, "resp_turn_ping_strict_1", gjson.GetBytes(firstTurn, "response.id").String())
 
 	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"store":false,"previous_response_id":"resp_turn_ping_strict_1","input":[{"type":"input_text","text":"world"}]}`)
+	if protect {
+		select {
+		case serverErr := <-serverErrCh:
+			require.ErrorContains(t, serverErr, "upstream continuation connection is unavailable")
+		case <-time.After(5 * time.Second):
+			t.Fatal("websocket did not release")
+		}
+		require.Equal(t, 1, dialer.DialCount())
+		require.Equal(t, 1, firstConn.WriteCount())
+		return
+	}
 	secondTurn := readMessage()
 	require.Equal(t, "resp_turn_ping_strict_2", gjson.GetBytes(secondTurn, "response.id").String())
 
@@ -3832,6 +3880,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 }
 
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponseNotFoundRecoversByDroppingPrevID(t *testing.T) {
+	checkCipherWSPrevious(t, false)
+}
+func TestCipherRecoveryWSPreviousProtected(t *testing.T) { checkCipherWSPrevious(t, true) }
+func checkCipherWSPrevious(t *testing.T, protect bool) {
 	gin.SetMode(gin.TestMode)
 
 	cfg := &config.Config{}
@@ -3876,6 +3928,9 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 		openaiWSPool:     pool,
 	}
 
+	if protect {
+		svc.settingService = protectedCipherWSSettings(t)
+	}
 	account := &Account{
 		ID:          118,
 		Name:        "openai-ingress-prev-recovery",
@@ -3911,6 +3966,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 		req.Header = req.Header.Clone()
 		req.Header.Set("User-Agent", "unit-test-agent/1.0")
 		ginCtx.Request = req
+		if protect {
+			group := int64(7)
+			ginCtx.Set("api_key", &APIKey{ID: 11, UserID: 9, GroupID: &group, Group: &Group{ID: group, Platform: PlatformOpenAI}})
+		}
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		msgType, firstMessage, readErr := conn.Read(readCtx)
@@ -3956,6 +4015,18 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 
 	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_turn_prev_recover_1","input":[{"type":"input_text","text":"follow-up"}]}`)
 	secondTurn := readMessage()
+	if protect {
+		require.Equal(t, "previous_response_not_found", gjson.GetBytes(secondTurn, "error.code").Str)
+		require.Equal(t, 1, dialer.DialCount())
+		require.NoError(t, clientConn.Close(coderws.StatusNormalClosure, "done"))
+		select {
+		case serverErr := <-serverErrCh:
+			require.NoError(t, serverErr)
+		case <-time.After(5 * time.Second):
+			t.Fatal("websocket did not release")
+		}
+		return
+	}
 	require.Equal(t, "response.completed", gjson.GetBytes(secondTurn, "type").String())
 	require.Equal(t, "resp_turn_prev_recover_2", gjson.GetBytes(secondTurn, "response.id").String())
 

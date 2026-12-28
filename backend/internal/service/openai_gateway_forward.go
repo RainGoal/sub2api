@@ -34,14 +34,32 @@ func (s *OpenAIGatewayService) ForwardResponses(ctx context.Context, c *gin.Cont
 		defer func() { timed.replay, timed.input = nil, nil }()
 	}
 	defer func() { timed.finishOpenAI(timeoutResult, timeoutErr) }()
+	cipher := s.beginCipher(ctx, c, account, body)
 	attempt := s.beginCollaborationAttempt(ctx, c, account, body, false)
 	result, err := s.forwardOpenAIRequest(ctx, c, account, body)
+	if cipher != nil && cipher.firstResponse != nil {
+		if cipher.retried {
+			// Supplier accounting can block. Keep it out of the interval between
+			// the final permission check and the actual upstream call.
+			s.recordCipherRetry(ctx, c, account, cipher)
+		} else {
+			s.settingService.cipherRecovery.stopped(cipher.window, cipher.plan.reason)
+			err = cipher.deliverFailure(c, account, cipher.firstFailure, cipher.firstStream)
+		}
+	}
 	if err == nil && attempt != nil && attempt.businessFailed {
 		MarkOpsStreamFailure(c, "upstream_error", "response_failed", "Upstream response failed", http.StatusBadGateway)
 		err = errors.New("upstream response failed: collaboration response was not completed")
 	}
-	attempt.finish(collaborationDeliverySucceeded(ctx, c, result, err))
-	if attempt != nil && attempt.stopFailover && err != nil {
+	if err == nil && cipher != nil && cipher.failed {
+		MarkOpsStreamFailure(c, "upstream_error", "response_failed", "Upstream response failed", http.StatusBadGateway)
+		err = errors.New("upstream response failed: encrypted content could not be verified")
+	}
+	delivered := collaborationDeliverySucceeded(ctx, c, result, err)
+	attempt.finish(delivered)
+	cipher.confirmSuppression(ctx, c, s.settingService)
+	cipher.finish(s.settingService, delivered)
+	if (cipher.owns() || attempt != nil && attempt.stopFailover) && err != nil {
 		// Preserve the client-facing failure, but prevent handler account/group
 		// failover from replaying the same lossy recovery.
 		return result, errors.New(err.Error())
@@ -159,7 +177,9 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 	}
 	if attempt := collaborationAttempt(c); attempt != nil && account.IsOpenAI() &&
 		s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, upstreamRoutingModel(account, body, "")) == APIProtocolResponses {
-		body, err = applyRememberedCollaborationOmissions(body, attempt)
+		if !currentCipher(c).protects() {
+			body, err = applyRememberedCollaborationOmissions(body, attempt)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -262,7 +282,9 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			}
 		}
 		if compactPath || requestView.StoreIsFalse {
-			if normalized, changed, normalizeErr := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, compactPath); normalizeErr != nil {
+			keepSummary := !compactPath && !responsesLite && c != nil && c.Request != nil && c.Request.URL.Path == "/v1/responses" &&
+				wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 && currentCipher(c).keepSummary(ctx, s.settingService, account, body)
+			if normalized, changed, normalizeErr := normalizeReasoningReplay(body, compactPath, keepSummary); normalizeErr != nil {
 				return nil, normalizeErr
 			} else if changed {
 				body = normalized
@@ -894,7 +916,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 	lineageGroupID := getOpenAIGroupIDFromContext(c)
 	lineageEntryBody := body
 	lineageSessionHash := ""
-	if stateStore := s.getOpenAIWSStateStore(); stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
+	if stateStore := s.getOpenAIWSStateStore(); !currentCipher(c).protects() && stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
 		lineageSessionHash = s.GenerateSessionHash(c, body)
 		if invalidDigests := stateStore.GetSessionInvalidEncryptedContentDigests(lineageGroupID, lineageSessionHash); len(invalidDigests) > 0 {
 			strippedBody, strippedCount := s.stripSessionInvalidEncryptedContentLogged(
@@ -959,7 +981,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		wsPrevResponseRecoveryTried := false
 		wsInvalidEncryptedContentRecoveryTried := false
 		recoverPrevResponseNotFound := func(attempt int) bool {
-			if wsPrevResponseRecoveryTried {
+			if currentCipher(c).protects() || wsPrevResponseRecoveryTried {
 				return false
 			}
 			previousResponseID := openAIWSPayloadString(wsReqBody, "previous_response_id")
@@ -991,7 +1013,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			return true
 		}
 		recoverInvalidEncryptedContent := func(attempt int) bool {
-			if wsInvalidEncryptedContentRecoveryTried {
+			if currentCipher(c).protects() || wsInvalidEncryptedContentRecoveryTried {
 				return false
 			}
 			// 写入 lineage 后，同一失效密文在后续 turn 进场时被预剥离，不再重复
@@ -1079,6 +1101,10 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			// 对非 function_call_output 场景，允许一次“去掉 previous_response_id 后重放”。
 			if reason == "previous_response_not_found" && recoverPrevResponseNotFound(attempt) {
 				continue
+			}
+			if reason == "invalid_encrypted_content" && currentCipher(c).protects() {
+				currentCipher(c).seen = true
+				break
 			}
 			if reason == "invalid_encrypted_content" && recoverInvalidEncryptedContent(attempt) {
 				continue
@@ -1204,6 +1230,11 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		firstOutputTimeout = s.openAIFirstOutputTimeout(reasoningEffortValue)
 	}
 
+	cipher := currentCipher(c)
+	var collaborationProbeDeadline time.Time
+	if firstOutputTimeout > 0 {
+		collaborationProbeDeadline = startTime.Add(firstOutputTimeout)
+	}
 	httpInvalidEncryptedContentRetryTried := false
 	compactModelFallbackRetried := false
 	agentTaskRecoveryTried := false
@@ -1243,6 +1274,13 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		}
 
 		// Send request
+		cipher.prepare(ctx, c, account, upstreamReq, collaborationProbeDeadline)
+		if err := cipher.beforeSend(ctx, c, account, s.settingService, upstreamReq); err != nil {
+			if headerGuard != nil {
+				headerGuard.close()
+			}
+			return nil, err
+		}
 		upstreamStart := time.Now()
 		noteCollaborationUpstreamAttempt(c)
 		noteBlankStreamUpstreamBody(c, body)
@@ -1274,7 +1312,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			// request before the first client byte. The same account is still healthy
 			// (the shared connection died), so replay once on a fresh connection
 			// instead of turning the incident into an account failure / 502.
-			if !connectionResetRetryUsed && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && openAIUpstreamResetRetryAllowed(
+			if !cipher.owns() && !connectionResetRetryUsed && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && openAIUpstreamResetRetryAllowed(
 				c, upstreamReq, ctx, attemptOutputSizeBefore, isOpenAIUpstreamConnectionResetError(err),
 			) {
 				connectionResetRetryUsed = true
@@ -1288,10 +1326,6 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		}
 		if headerGuard != nil {
 			resp.Body = &openAIRequestContextReadCloser{ReadCloser: resp.Body, cleanup: headerGuard.close}
-		}
-		var collaborationProbeDeadline time.Time
-		if firstOutputTimeout > 0 {
-			collaborationProbeDeadline = startTime.Add(firstOutputTimeout)
 		}
 		if retryBody, retry := s.recoverCollaborationResponse(ctx, c, account, body, resp, collaborationProbeDeadline); retry {
 			body = retryBody
@@ -1318,6 +1352,12 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 			upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 			upstreamCode := extractUpstreamErrorCode(respBody)
+			if s.decideCipher(ctx, c, account, resp, respBody, false, "") {
+				body = cipher.plan.body
+				requestView = newOpenAIRequestView(body)
+				reqBody = nil
+				continue
+			}
 			if !collaborationRecoveryOwnsFailure(c) && !agentTaskRecoveryTried && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
 				agentTaskRecoveryTried = true
 				expectedTaskID := account.GetCredential("task_id")
@@ -1333,7 +1373,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 					strings.Contains(upstreamMsg, "The encrypted content") &&
 					strings.Contains(upstreamMsg, "could not be verified") &&
 					strings.Contains(upstreamMsg, "could not be decrypted or parsed"))
-			if !httpInvalidEncryptedContentRetryTried && collaborationCanStartRecovery(c) && resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
+			if !cipher.protects() && !httpInvalidEncryptedContentRetryTried && collaborationCanStartRecovery(c) && resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
 				decoded, decodeErr := ensureReqBody()
 				if decodeErr != nil {
 					return nil, decodeErr
@@ -1386,7 +1426,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 				)
 				continue
 			}
-			if s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody) {
+			if !cipher.owns() && s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody) {
 				upstreamDetail := ""
 				if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 					maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
@@ -1445,6 +1485,12 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 		var imageOutputSizes []string
 		if reqStream {
 			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
+			if errors.Is(err, errCipherRetry) {
+				body = cipher.plan.body
+				requestView = newOpenAIRequestView(body)
+				beginUpstreamResponseModelObservation(c)
+				continue
+			}
 			if IsOpenAIClientPayloadError(err) && streamResult != nil {
 				clientPayloadErr = err
 			} else if err != nil {
@@ -1453,7 +1499,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 				// the same account; the reset is a transport incident, not an account
 				// failure, so no failover/health bookkeeping is involved.
 				var resetFailoverErr *UpstreamFailoverError
-				if !connectionResetRetryUsed && errors.As(err, &resetFailoverErr) && openAIUpstreamResetRetryAllowed(
+				if !cipher.owns() && !connectionResetRetryUsed && errors.As(err, &resetFailoverErr) && openAIUpstreamResetRetryAllowed(
 					c, upstreamReq, ctx, attemptOutputSizeBefore, resetFailoverErr.ConnectionResetBeforeOutput,
 				) {
 					connectionResetRetryUsed = true
@@ -1509,6 +1555,11 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			searchCount = streamResult.searchCount
 		} else {
 			nonStreamResult, err := s.handleNonStreamingResponse(ctx, resp, c, account, originalModel, upstreamModel)
+			if errors.Is(err, errCipherRetry) {
+				body = cipher.plan.body
+				requestView = newOpenAIRequestView(body)
+				continue
+			}
 			if IsOpenAIClientPayloadError(err) && nonStreamResult != nil {
 				clientPayloadErr = err
 			} else if err != nil {
@@ -1533,7 +1584,7 @@ func (s *OpenAIGatewayService) forwardOpenAIRequest(ctx context.Context, c *gin.
 			imageOutputSizes = nonStreamResult.imageOutputSizes
 			searchCount = nonStreamResult.searchCount
 		}
-		if clientPayloadErr == nil {
+		if clientPayloadErr == nil && cipher.allowBinding(ctx, c, responseID) {
 			s.bindHTTPResponseAccount(ctx, c, account, responseID)
 		}
 

@@ -890,6 +890,9 @@ func normalizeOpenAIResponsesReasoningContentReplayWithInput(body []byte, input 
 }
 
 func normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body []byte, knownStoreFalse bool) ([]byte, bool, error) {
+	return normalizeReasoningReplay(body, knownStoreFalse, false)
+}
+func normalizeReasoningReplay(body []byte, knownStoreFalse, keepSummary bool) ([]byte, bool, error) {
 	if !knownStoreFalse && gjson.GetBytes(body, "store").Type != gjson.False {
 		return body, false, nil
 	}
@@ -920,7 +923,12 @@ func normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body []byte, knownStoreFalse
 		typ := strings.TrimSpace(item.Get("type").String())
 		id := strings.TrimSpace(item.Get("id").String())
 		encrypted := item.Get("encrypted_content")
-		if (typ == "reasoning" && (encrypted.Type != gjson.String || strings.TrimSpace(encrypted.Str) == "")) ||
+		preserve := false
+		if keepSummary && typ == "reasoning" && !encrypted.Exists() && collaborationOnlyFields(item, "type id status summary") {
+			visible, valid := cipherSummary(item)
+			preserve = visible && valid
+		}
+		if (typ == "reasoning" && !preserve && (encrypted.Type != gjson.String || strings.TrimSpace(encrypted.Str) == "")) ||
 			(typ == "item_reference" && strings.HasPrefix(id, "rs_")) {
 			changed = true
 			return true

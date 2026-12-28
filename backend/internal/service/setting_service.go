@@ -135,6 +135,9 @@ type SettingService struct {
 	claudeCodeVersionSF         singleflight.Group
 	codexRestrictionPolicyCache atomic.Value // *cachedCodexRestrictionPolicy
 	codexRestrictionPolicySF    singleflight.Group
+	cipherRecovery              cipherRecoveryRuntime
+	cipherAccounts              cipherAccountReader
+	cipherChannels              cipherChannelReader
 	openAICollaborationMu       sync.Mutex
 	openAICollaborationCache    atomic.Value // *cachedOpenAICollaborationSettings
 
