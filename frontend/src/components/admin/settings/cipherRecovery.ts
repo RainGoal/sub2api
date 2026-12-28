@@ -26,7 +26,8 @@ export function parseIDs(text: string) {
 export function validRecovery(config: CipherRecoverySettings) {
   if (!config || !modes.includes(config.mode) || typeof config.allow_empty_summary !== 'boolean') return false
   if (![config.group_ids, config.api_key_ids].every(ids => Array.isArray(ids) && ids.every(validID) &&
-    new Set(ids).size === ids.length && (config.mode === 'off' || ids.length > 0))) return false
+    new Set(ids).size === ids.length)) return false
+  if (config.mode !== 'off' && !config.group_ids.length) return false
   if (!Array.isArray(config.targets) || (downgrades(config.mode) ? !config.targets.length : config.allow_empty_summary)) return false
   const seen = new Set<string>()
   return config.targets.every(target => {

@@ -148,8 +148,19 @@ func TestSettingsCipherRecoveryValidationAndOlderConsole(t *testing.T) {
 	require.Equal(t, policy, stored)
 	settings.CipherRecovery = nil
 	require.Equal(t, policy, readCollaborationSettingsResponse(t, update()).CipherRecovery)
+	settings.CipherRecovery = policy
+	policy.APIKeyIDs = []int64{}
+	rec = update()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, policy, readCollaborationSettingsResponse(t, rec).CipherRecovery)
+	reloaded, err := h.settingService.GetOpenAICollaborationSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, policy, reloaded.CipherRecovery)
 	for _, p := range []service.CipherRecoverySettings{
-		{Mode: "invalid"}, {Mode: "observe", GroupIDs: []int64{7}}, {Mode: "mixed", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}},
+		{Mode: "invalid"}, {Mode: "observe"}, {Mode: "protect", APIKeyIDs: []int64{11}},
+		{Mode: "observe", GroupIDs: []int64{7}, APIKeyIDs: []int64{0}},
+		{Mode: "observe", GroupIDs: []int64{7}, APIKeyIDs: []int64{11, 11}},
+		{Mode: "mixed", GroupIDs: []int64{7}},
 		{Mode: "single", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, Targets: []service.CipherRecoveryTarget{{AccountID: 123, Model: "*", Store: "false"}}},
 		{Mode: "protect", GroupIDs: []int64{7}, APIKeyIDs: []int64{11}, AllowEmptySummary: true},
 	} {

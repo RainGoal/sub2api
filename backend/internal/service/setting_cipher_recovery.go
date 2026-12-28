@@ -51,10 +51,10 @@ func (p *CipherRecoverySettings) validate() error {
 	if level < 0 {
 		return fmt.Errorf("invalid cipher_recovery mode")
 	}
+	if level > 0 && len(p.GroupIDs) == 0 {
+		return fmt.Errorf("cipher_recovery.group_ids must not be empty")
+	}
 	for name, ids := range map[string][]int64{"group_ids": p.GroupIDs, "api_key_ids": p.APIKeyIDs} {
-		if level > 0 && len(ids) == 0 {
-			return fmt.Errorf("cipher_recovery.%s must not be empty", name)
-		}
 		seen := map[int64]bool{}
 		for _, id := range ids {
 			if id <= 0 || seen[id] {
@@ -80,7 +80,9 @@ func (p *CipherRecoverySettings) validate() error {
 	return nil
 }
 func (p *CipherRecoverySettings) allows(key *APIKey) bool {
-	return p.level() > 0 && key != nil && key.UserID > 0 && key.GroupID != nil && slices.Contains(p.GroupIDs, *key.GroupID) && slices.Contains(p.APIKeyIDs, key.ID)
+	return p.level() > 0 && key != nil && key.ID > 0 && key.UserID > 0 &&
+		key.GroupID != nil && *key.GroupID > 0 && slices.Contains(p.GroupIDs, *key.GroupID) &&
+		(len(p.APIKeyIDs) == 0 || slices.Contains(p.APIKeyIDs, key.ID))
 }
 
 // Process-local, bounded labels only. Never publish body, identity or history hashes.

@@ -149,6 +149,51 @@ func TestCipherRecoveryActualProtocol(t *testing.T) {
 	}
 }
 
+func TestCipherRecoveryOptionalKeyScope(t *testing.T) {
+	group, other := int64(7), int64(8)
+	key := &APIKey{ID: 22, UserID: 9, GroupID: &group}
+	for _, mode := range cipherModes {
+		p := &CipherRecoverySettings{Mode: mode, GroupIDs: []int64{group},
+			Targets: []CipherRecoveryTarget{{AccountID: 123, Model: "gpt-5", Store: "false"}}}
+		require.NoError(t, p.validate(), mode)
+		require.Equal(t, mode != "off", p.allows(key), mode)
+		for _, invalid := range []*APIKey{
+			nil, {ID: 22, UserID: 9}, {ID: 22, UserID: 9, GroupID: &other},
+			{UserID: 9, GroupID: &group}, {ID: 22, GroupID: &group},
+		} {
+			require.False(t, p.allows(invalid), mode)
+		}
+		p.APIKeyIDs = []int64{11}
+		require.False(t, p.allows(key), mode)
+		p.APIKeyIDs = []int64{11, 22}
+		require.Equal(t, mode != "off", p.allows(key), mode)
+		require.False(t, p.allows(&APIKey{ID: 22, UserID: 9, GroupID: &other}), mode)
+	}
+}
+
+func TestCipherRecoveryGroupWideRetry(t *testing.T) {
+	ctx := t.Context()
+	u := cipherMockResponses(cipherFailureSSE, cipherSuccessSSE)
+	s := configureCipherTest(t, u, "mixed")
+	body := []byte(cipherTestInput)
+	c := newCollaborationTestContext(body, 22)
+	require.False(t, s.ProtectOpenAIHistory(ctx, c))
+	settings := s.settingService.GetOpenAICollaborationSettingsCached(ctx)
+	settings.CipherRecovery.APIKeyIDs = []int64{}
+	require.NoError(t, s.settingService.SetOpenAICollaborationSettings(ctx, settings))
+	require.True(t, s.ProtectOpenAIHistory(ctx, c))
+	_, err := s.Forward(ctx, c, newOpenAIRejectedFieldTestAccount(), body)
+	require.NoError(t, err)
+	require.Len(t, u.bodies, 2)
+	require.Contains(t, string(u.bodies[0]), "opaque-1")
+	require.NotContains(t, string(u.bodies[1]), "opaque-1")
+	require.Contains(t, string(u.bodies[1]), "keep-compressed")
+	require.EqualValues(t, 1, s.settingService.CipherRecoveryStats().Delivered)
+	settings.CipherRecovery.APIKeyIDs = []int64{11}
+	require.NoError(t, s.settingService.SetOpenAICollaborationSettings(ctx, settings))
+	require.False(t, s.ProtectOpenAIHistory(ctx, c))
+}
+
 func TestCipherRecoveryGroupPolicyAndBudget(t *testing.T) {
 	s := configureCipherTest(t, &httpUpstreamRecorder{}, "mixed")
 	body := []byte(cipherTestInput)

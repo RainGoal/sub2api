@@ -51,8 +51,9 @@ function decisionLabel(key: string) {
       </fieldset>
       <label class="block">
         <span class="font-medium">{{ t(prefix + 'keys') }}</span>
-        <input v-model="keys" autocomplete="off" class="input mt-1 font-mono" data-test="cipher-keys" placeholder="12, 34" />
+        <input v-model="keys" autocomplete="off" class="input mt-1 font-mono" data-test="cipher-keys" placeholder="12, 34" aria-describedby="cipher-keys-hint" />
       </label>
+      <p id="cipher-keys-hint" class="text-sm text-gray-600 dark:text-gray-400">{{ t(prefix + 'keysHint') }}</p>
       <button v-if="draft.mode === 'protect' && draft.targets.length" type="button" class="btn btn-secondary" data-test="cipher-clear-targets" @click="draft.targets = []">
         {{ t(prefix + 'clearTargets') }}
       </button>

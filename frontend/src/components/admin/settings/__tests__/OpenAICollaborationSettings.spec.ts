@@ -280,6 +280,45 @@ describe('OpenAI collaboration settings', () => {
 describe('Independent cipher recovery', () => {
   const policy = { mode: 'mixed', group_ids: [8], api_key_ids: [22], allow_empty_summary: false,
     targets: [{ account_id: 267, model: 'test-model', store: 'false' }] }
+  it('clears only the recovery key filter and preserves the group scope on rollback', async () => {
+    api.getSettings.mockResolvedValueOnce({ openai_collaboration_settings: { ...enabled, cipher_recovery: policy } })
+    const wrapper = await open()
+    expect(wrapper.get('#cipher-keys-hint').text()).toContain('留空对所选分组内的全部 Key 生效')
+    const keys = wrapper.get('[data-test="cipher-keys"]')
+    const save = wrapper.get('[data-test="collaboration-save"]')
+    await keys.setValue('22, abc')
+    await save.trigger('click')
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    await keys.setValue('   ')
+    await save.trigger('click')
+    await flushPromises()
+    const allKeys = { ...policy, api_key_ids: [] }
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ openai_collaboration_settings: { ...enabled, cipher_recovery: allKeys } })
+    expect(api.showSuccess).toHaveBeenCalledOnce()
+    await keys.setValue('33')
+    await wrapper.get('[data-test="cipher-rollback"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ openai_collaboration_settings: {
+      ...enabled, cipher_recovery: { ...allKeys, mode: 'protect' }
+    } })
+    wrapper.unmount()
+  })
+  it('loads all keys in a group and can narrow the scope to specific IDs', async () => {
+    api.getSettings.mockResolvedValueOnce({ openai_collaboration_settings: {
+      ...enabled, cipher_recovery: { ...policy, api_key_ids: [] }
+    } })
+    const wrapper = await open('en')
+    expect(wrapper.get('#cipher-keys-hint').text()).toContain('all keys in the selected groups')
+    const keys = wrapper.get('[data-test="cipher-keys"]')
+    expect(keys.element).toHaveProperty('value', '')
+    await keys.setValue('22, 33')
+    await wrapper.get('[data-test="collaboration-save"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenCalledWith({ openai_collaboration_settings: {
+      ...enabled, cipher_recovery: { ...policy, api_key_ids: [22, 33] }
+    } })
+    wrapper.unmount()
+  })
   it('requires an explicit scope and a verified target, then rolls back from saved values', async () => {
     const wrapper = await open()
     const save = wrapper.get('[data-test="collaboration-save"]')
@@ -351,7 +390,7 @@ describe('Independent cipher recovery', () => {
     expect(api.showSuccess).not.toHaveBeenCalled()
     wrapper.unmount()
   })
-  it.each([{ ...policy, mode: 'all' }, { ...policy, targets: [] }, { ...policy, api_key_ids: [] }, { ...policy, group_ids: [] }])('rejects invalid recovery configuration %j', async value => {
+  it.each([{ ...policy, mode: 'all' }, { ...policy, targets: [] }, { ...policy, api_key_ids: [0] }, { ...policy, group_ids: [] }])('rejects invalid recovery configuration %j', async value => {
     api.getSettings.mockResolvedValueOnce({ openai_collaboration_settings: { ...enabled, cipher_recovery: value } })
     const wrapper = await open()
     expect(wrapper.get('[role="alert"]').text()).toContain('禁止保存')
