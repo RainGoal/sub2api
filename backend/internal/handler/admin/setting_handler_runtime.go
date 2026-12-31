@@ -290,26 +290,38 @@ func (h *SettingHandler) GetRectifierSettings(c *gin.Context) {
 		return
 	}
 
+	response.Success(c, rectifierSettingsDTO(settings))
+}
+
+func rectifierSettingsDTO(settings *service.RectifierSettings) dto.RectifierSettings {
 	patterns := settings.APIKeySignaturePatterns
 	if patterns == nil {
 		patterns = []string{}
 	}
-	response.Success(c, dto.RectifierSettings{
+	rules := settings.SamplingRules
+	if rules == nil {
+		rules = []service.SamplingRule{}
+	}
+	return dto.RectifierSettings{
 		Enabled:                  settings.Enabled,
 		ThinkingSignatureEnabled: settings.ThinkingSignatureEnabled,
 		ThinkingBudgetEnabled:    settings.ThinkingBudgetEnabled,
 		APIKeySignatureEnabled:   settings.APIKeySignatureEnabled,
 		APIKeySignaturePatterns:  patterns,
-	})
+		SamplingEnabled:          settings.SamplingEnabled,
+		SamplingRules:            rules,
+	}
 }
 
 // UpdateRectifierSettingsRequest 更新整流器配置请求
 type UpdateRectifierSettingsRequest struct {
-	Enabled                  bool     `json:"enabled"`
-	ThinkingSignatureEnabled bool     `json:"thinking_signature_enabled"`
-	ThinkingBudgetEnabled    bool     `json:"thinking_budget_enabled"`
-	APIKeySignatureEnabled   bool     `json:"apikey_signature_enabled"`
-	APIKeySignaturePatterns  []string `json:"apikey_signature_patterns"`
+	Enabled                  bool                    `json:"enabled"`
+	ThinkingSignatureEnabled bool                    `json:"thinking_signature_enabled"`
+	ThinkingBudgetEnabled    bool                    `json:"thinking_budget_enabled"`
+	APIKeySignatureEnabled   bool                    `json:"apikey_signature_enabled"`
+	APIKeySignaturePatterns  []string                `json:"apikey_signature_patterns"`
+	SamplingEnabled          *bool                   `json:"sampling_enabled"`
+	SamplingRules            *[]service.SamplingRule `json:"sampling_rules"`
 }
 
 // UpdateRectifierSettings 更新请求整流器配置
@@ -348,6 +360,22 @@ func (h *SettingHandler) UpdateRectifierSettings(c *gin.Context) {
 		APIKeySignatureEnabled:   req.APIKeySignatureEnabled,
 		APIKeySignaturePatterns:  cleanedPatterns,
 	}
+	// 旧版管理端只提交签名和预算设置，不能意外清空采样规则。
+	if req.SamplingEnabled == nil || req.SamplingRules == nil {
+		current, err := h.settingService.GetRectifierSettings(c.Request.Context())
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		settings.SamplingEnabled = current.SamplingEnabled
+		settings.SamplingRules = current.SamplingRules
+	}
+	if req.SamplingEnabled != nil {
+		settings.SamplingEnabled = *req.SamplingEnabled
+	}
+	if req.SamplingRules != nil {
+		settings.SamplingRules = *req.SamplingRules
+	}
 
 	if err := h.settingService.SetRectifierSettings(c.Request.Context(), settings); err != nil {
 		response.BadRequest(c, err.Error())
@@ -361,17 +389,7 @@ func (h *SettingHandler) UpdateRectifierSettings(c *gin.Context) {
 		return
 	}
 
-	updatedPatterns := updatedSettings.APIKeySignaturePatterns
-	if updatedPatterns == nil {
-		updatedPatterns = []string{}
-	}
-	response.Success(c, dto.RectifierSettings{
-		Enabled:                  updatedSettings.Enabled,
-		ThinkingSignatureEnabled: updatedSettings.ThinkingSignatureEnabled,
-		ThinkingBudgetEnabled:    updatedSettings.ThinkingBudgetEnabled,
-		APIKeySignatureEnabled:   updatedSettings.APIKeySignatureEnabled,
-		APIKeySignaturePatterns:  updatedPatterns,
-	})
+	response.Success(c, rectifierSettingsDTO(updatedSettings))
 }
 
 // GetBetaPolicySettings 获取 Beta 策略配置

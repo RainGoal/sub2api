@@ -74,6 +74,7 @@ func RegisterGatewayRoutes(
 	// 计费读到的值和实际转发的值会分叉。对所有分组生效，紧跟在白名单准入之后、
 	// 合成路由改写之前，白名单的拒绝响应保持不变。
 	rejectConflictingFields := middleware.RejectConflictingRequestFields()
+	rectifySampling := middleware.RectifySampling(settingService)
 
 	// 单目标与账号池统一走 dispatcher：池候选全属 OpenAI 兼容族进 OpenAI
 	// CountTokens，其余（跨族池 / 非兼容族单目标）落通用网关。
@@ -246,6 +247,7 @@ func RegisterGatewayRoutes(
 	gateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)
 	gateway.Use(groupModelAllowlist)
 	gateway.Use(rejectConflictingFields)
+	gateway.Use(rectifySampling)
 	gateway.Use(compositeTarget)
 	gateway.Use(requestAuditResolvedGate)
 	gateway.Use(requireGroupAnthropic)
@@ -419,7 +421,7 @@ func RegisterGatewayRoutes(
 	// 根路径别名共用中间件链：白名单准入在 apiKeyAuth 之后、compositeTarget
 	// 之前，避免逐条路由手工维护链导致漏挂。
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
-		r.Handle(method, path, limit, clientRequestID, requestAudit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), requestAuditGate, activeConnectionMiddleware, groupModelAllowlist, rejectConflictingFields, compositeTarget, requestAuditResolvedGate, requireGroupAnthropic, handler)
+		r.Handle(method, path, limit, clientRequestID, requestAudit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), requestAuditGate, activeConnectionMiddleware, groupModelAllowlist, rejectConflictingFields, rectifySampling, compositeTarget, requestAuditResolvedGate, requireGroupAnthropic, handler)
 	}
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
 		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
@@ -436,7 +438,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodGet, "/models/:model", bodyLimit, h.Gateway.Models)
 	rootRoute(http.MethodPost, "/messages/count_tokens", bodyLimit, countTokensHandler)
 	codexDirect := r.Group("/backend-api/codex")
-	codexDirect.Use(groupBodyLimit, clientRequestID, requestAudit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), requestAuditGate, activeConnectionMiddleware, groupModelAllowlist, rejectConflictingFields, compositeTarget, requestAuditResolvedGate, requireGroupAnthropic)
+	codexDirect.Use(groupBodyLimit, clientRequestID, requestAudit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), requestAuditGate, activeConnectionMiddleware, groupModelAllowlist, rejectConflictingFields, rectifySampling, compositeTarget, requestAuditResolvedGate, requireGroupAnthropic)
 	{
 		codexDirect.POST("/realtime/calls", h.OpenAIGateway.Live)
 		codexDirect.GET("/:call_id", h.OpenAIGateway.LiveSideband)
@@ -552,6 +554,7 @@ func RegisterGatewayRoutes(
 	antigravityV1.Use(requestAuditGate)
 	antigravityV1.Use(groupModelAllowlist)
 	antigravityV1.Use(rejectConflictingFields)
+	antigravityV1.Use(rectifySampling)
 	antigravityV1.Use(requireGroupAnthropic)
 	{
 		antigravityV1.POST("/messages", h.Gateway.Messages)

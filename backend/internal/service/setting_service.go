@@ -135,6 +135,8 @@ type SettingService struct {
 	claudeCodeVersionSF         singleflight.Group
 	codexRestrictionPolicyCache atomic.Value // *cachedCodexRestrictionPolicy
 	codexRestrictionPolicySF    singleflight.Group
+	samplingRulesMu             sync.Mutex
+	samplingRulesCache          atomic.Pointer[cachedSamplingRules]
 	cipherRecovery              cipherRecoveryRuntime
 	cipherAccounts              cipherAccountReader
 	cipherChannels              cipherChannelReader

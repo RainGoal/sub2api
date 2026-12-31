@@ -894,13 +894,23 @@ func (s *SettingService) SetRectifierSettings(ctx context.Context, settings *Rec
 	if settings == nil {
 		return fmt.Errorf("settings cannot be nil")
 	}
+	if err := validateSamplingRules(settings.SamplingRules); err != nil {
+		return err
+	}
 
 	data, err := json.Marshal(settings)
 	if err != nil {
 		return fmt.Errorf("marshal rectifier settings: %w", err)
 	}
 
-	return s.settingRepo.Set(ctx, SettingKeyRectifierSettings, string(data))
+	if err := s.settingRepo.Set(ctx, SettingKeyRectifierSettings, string(data)); err != nil {
+		return err
+	}
+	// 与读取串行失效，避免正在刷新的旧规则覆盖新配置。
+	s.samplingRulesMu.Lock()
+	s.samplingRulesCache.Store(nil)
+	s.samplingRulesMu.Unlock()
+	return nil
 }
 
 // IsSignatureRectifierEnabled 判断签名整流是否启用（总开关 && 签名子开关）

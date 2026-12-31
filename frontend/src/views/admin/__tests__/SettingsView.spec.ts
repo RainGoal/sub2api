@@ -21,6 +21,7 @@ const {
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
   getRectifierSettings,
+  updateRectifierSettings,
   getBetaPolicySettings,
   getUpstreamBillingProbeSettings,
   updateUpstreamBillingProbeSettings,
@@ -55,6 +56,7 @@ const {
   updatePanelRateLimitSettings: vi.fn().mockImplementation(async (payload) => payload),
   getStreamTimeoutSettings: vi.fn(),
   getRectifierSettings: vi.fn(),
+  updateRectifierSettings: vi.fn(),
   getBetaPolicySettings: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn().mockResolvedValue({
     enabled: true,
@@ -96,6 +98,7 @@ vi.mock("@/api", () => ({
       updatePanelRateLimitSettings,
       getStreamTimeoutSettings,
       getRectifierSettings,
+      updateRectifierSettings,
       getBetaPolicySettings,
       getRegistrationEmailBlacklist: vi.fn().mockResolvedValue({ emails: [], max: 20000 }),
     },
@@ -121,6 +124,7 @@ vi.mock("@/api", () => ({
 }));
 
 vi.mock("@/stores", () => ({
+  useAuthStore: () => ({ isSimpleMode: false }),
   useAppStore: () => ({
     showError,
     showSuccess,
@@ -649,6 +653,7 @@ describe("admin SettingsView controls", () => {
     updateRateLimit429CooldownSettings.mockReset();
     getStreamTimeoutSettings.mockReset();
     getRectifierSettings.mockReset();
+    updateRectifierSettings.mockReset().mockImplementation(async (settings) => settings);
     getBetaPolicySettings.mockReset();
     getUpstreamBillingProbeSettings.mockReset();
     updateUpstreamBillingProbeSettings.mockReset();
@@ -1440,6 +1445,51 @@ describe("admin SettingsView controls", () => {
         affiliate_admin_recharge_enabled: true,
       }),
     );
+  });
+
+  it("saves the Opus sampling preset for selected groups without widening an empty selection", async () => {
+    getGroups.mockResolvedValueOnce([{ id: 14, name: "Claude", platform: "anthropic", status: "active" }]);
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const card = wrapper.get('[data-testid="request-rectifier"]');
+    expect(card.find('[data-testid="sampling-editor"]').exists()).toBe(false);
+    await card.get('[data-testid="sampling-toggle"]').setValue(true);
+    await card.get('[data-testid="sampling-opus"]').trigger("click");
+    await card.get('[data-testid="sampling-selected"]').trigger("click");
+    const save = card.get('[data-testid="rectifier-save"]');
+    expect(save.attributes("disabled")).toBeDefined();
+    await card.get('input[value="14"]').setValue(true);
+    await card.get('input[value="top_p"]').setValue(true);
+    await save.trigger("click");
+    await flushPromises();
+    expect(updateRectifierSettings).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+      sampling_enabled: true,
+      sampling_rules: [{ model: "claude-opus-5-6", group_ids: [14], remove: ["temperature", "top_p"] }],
+    }));
+    expect((card.get('input[value="14"]').element as HTMLInputElement).checked).toBe(true);
+    await card.get('[data-testid="sampling-model"]').setValue("bad*pattern");
+    expect(save.attributes("disabled")).toBeDefined();
+    await card.get('[data-testid="sampling-model"]').setValue("claude-opus-*");
+    await card.get('[data-testid="sampling-all"]').trigger("click");
+    await save.trigger("click");
+    expect(updateRectifierSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      sampling_rules: [{ model: "claude-opus-*", group_ids: [], remove: ["temperature", "top_p"] }],
+    }));
+    wrapper.unmount();
+  });
+
+  it("keeps rectifier settings read-only after a load error until retry succeeds", async () => {
+    getRectifierSettings.mockRejectedValueOnce(new Error("unavailable"));
+    const wrapper = mountView();
+    await flushPromises();
+    const card = wrapper.get('[data-testid="request-rectifier"]');
+    expect(card.find('[data-testid="rectifier-save"]').exists()).toBe(false);
+    await card.get("button").trigger("click");
+    await flushPromises();
+    expect(card.find('[data-testid="rectifier-save"]').exists()).toBe(true);
+    wrapper.unmount();
   });
 
   it("submits Anthropic cache TTL injection gateway setting", async () => {

@@ -553,7 +553,7 @@
           </div>
 
           <!-- Request Rectifier Settings -->
-          <div class="card">
+          <div class="card" data-testid="request-rectifier">
             <div
               class="border-b border-gray-100 px-6 py-4 dark:border-dark-700"
             >
@@ -576,7 +576,13 @@
                 {{ t("common.loading") }}
               </div>
 
-              <template v-else>
+              <div v-else-if="rectifierLoadError" class="flex items-center gap-3 text-sm text-red-600 dark:text-red-400">
+                {{ t("admin.settings.failedToLoad") }}
+                <button type="button" class="btn btn-secondary btn-sm" @click="loadRectifierSettings">
+                  {{ t("admin.settings.rectifier.retry") }}
+                </button>
+              </div>
+              <fieldset v-else :disabled="rectifierSaving" class="min-w-0 space-y-5">
                 <!-- Master Toggle -->
                 <div class="flex items-center justify-between">
                   <div>
@@ -711,16 +717,45 @@
                       + {{ t("admin.settings.rectifier.addPattern") }}
                     </button>
                   </div>
+                  <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
+                    <div class="flex items-center justify-between gap-4">
+                      <div>
+                        <h3 class="font-medium text-gray-900 dark:text-white">
+                          {{ t("admin.settings.rectifier.sampling") }}
+                        </h3>
+                        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                          {{ t("admin.settings.rectifier.samplingHint") }}
+                        </p>
+                      </div>
+                      <Toggle
+                        v-model="rectifierForm.sampling_enabled"
+                        :aria-label="t('admin.settings.rectifier.sampling')"
+                        data-testid="sampling-toggle"
+                      />
+                    </div>
+                    <SamplingRuleEditor
+                      v-if="rectifierForm.sampling_enabled"
+                      v-model="rectifierForm.sampling_rules"
+                      :groups="rectifierGroups"
+                      :groups-loading="rectifierGroupsLoading"
+                      :groups-error="rectifierGroupsError"
+                      @retry="loadSubscriptionGroups"
+                    />
+                  </div>
                 </div>
 
                 <!-- Save Button -->
                 <div
-                  class="flex justify-end border-t border-gray-100 pt-4 dark:border-dark-700"
+                  class="flex items-center justify-end gap-3 border-t border-gray-100 pt-4 dark:border-dark-700"
                 >
+                  <p v-if="samplingInvalid" class="text-sm text-amber-700 dark:text-amber-400">
+                    {{ t("admin.settings.rectifier.incomplete") }}
+                  </p>
                   <button
                     type="button"
                     @click="saveRectifierSettings"
-                    :disabled="rectifierSaving"
+                    data-testid="rectifier-save"
+                    :disabled="rectifierSaving || samplingInvalid"
                     class="btn btn-primary btn-sm"
                   >
                     <svg
@@ -744,11 +779,11 @@
                       ></path>
                     </svg>
                     {{
-                      rectifierSaving ? t("common.saving") : t("common.save")
+                      rectifierSaving ? t("common.saving") : t("admin.settings.rectifier.save")
                     }}
                   </button>
                 </div>
-              </template>
+              </fieldset>
             </div>
           </div>
           <!-- Beta Policy Settings -->
@@ -9038,6 +9073,7 @@ import type {
   DefaultSubscriptionSetting,
   DefaultPlatformQuotasMap,
   OpenAIFastPolicyRule,
+  RectifierSettings,
   WeChatConnectMode,
   WebSearchEmulationConfig,
   WebSearchProviderConfig,
@@ -9090,6 +9126,13 @@ import {
   type RechargeBonusTierDraft,
 } from "@/utils/rechargeBonus";
 import RegistrationEmailBlacklistEditor from "@/components/admin/settings/RegistrationEmailBlacklistEditor.vue";
+import SamplingRuleEditor from "@/components/admin/settings/SamplingRuleEditor.vue";
+import {
+  samplingRuleDraft,
+  samplingRuleIssue,
+  samplingRulePayload,
+  type SamplingRuleDraft,
+} from "@/components/admin/settings/samplingRules";
 import OpenAIFastPolicyUserSelector from "@/views/admin/settings/OpenAIFastPolicyUserSelector.vue";
 import OpenAIFastPolicyAccountSelector from "@/views/admin/settings/OpenAIFastPolicyAccountSelector.vue";
 import { useClipboard } from "@/composables/useClipboard";
@@ -9302,6 +9345,10 @@ const streamTimeoutForm = reactive({
 
 // Rectifier 状态
 const rectifierLoading = ref(true);
+const rectifierLoadError = ref(false);
+const rectifierGroups = ref<AdminGroup[]>([]);
+const rectifierGroupsLoading = ref(true);
+const rectifierGroupsError = ref(false);
 const rectifierSaving = ref(false);
 const rectifierForm = reactive({
   enabled: true,
@@ -9309,7 +9356,12 @@ const rectifierForm = reactive({
   thinking_budget_enabled: true,
   apikey_signature_enabled: false,
   apikey_signature_patterns: [] as string[],
+  sampling_enabled: false,
+  sampling_rules: [] as SamplingRuleDraft[],
 });
+const samplingInvalid = computed(() =>
+  rectifierForm.sampling_rules.some((rule) => !!samplingRuleIssue(rule)),
+);
 
 // Beta Policy 状态
 const betaPolicyLoading = ref(true);
@@ -11301,14 +11353,20 @@ async function loadSettings() {
 }
 
 async function loadSubscriptionGroups() {
+  rectifierGroupsLoading.value = true;
+  rectifierGroupsError.value = false;
   try {
     const groups = await adminAPI.groups.getAll();
+    rectifierGroups.value = groups;
     subscriptionGroups.value = groups.filter(
       (group) =>
         group.subscription_type === "subscription" && group.status === "active",
     );
   } catch (_error: unknown) {
     subscriptionGroups.value = [];
+    rectifierGroupsError.value = true;
+  } finally {
+    rectifierGroupsLoading.value = false;
   }
 }
 
@@ -12447,23 +12505,29 @@ async function saveStreamTimeoutSettings() {
 }
 
 // Rectifier 方法
+function applyRectifierSettings(settings: RectifierSettings) {
+  Object.assign(rectifierForm, settings, {
+    apikey_signature_patterns: settings.apikey_signature_patterns ?? [],
+    sampling_enabled: settings.sampling_enabled ?? false,
+    sampling_rules: (settings.sampling_rules ?? []).map(samplingRuleDraft),
+  });
+}
+
 async function loadRectifierSettings() {
   rectifierLoading.value = true;
+  rectifierLoadError.value = false;
   try {
     const settings = await adminAPI.settings.getRectifierSettings();
-    Object.assign(rectifierForm, settings);
-    // 确保 patterns 是数组（旧数据可能为 null）
-    if (!Array.isArray(rectifierForm.apikey_signature_patterns)) {
-      rectifierForm.apikey_signature_patterns = [];
-    }
+    applyRectifierSettings(settings);
   } catch (_error: unknown) {
-    // Silent fail - settings will use defaults
+    rectifierLoadError.value = true;
   } finally {
     rectifierLoading.value = false;
   }
 }
 
 async function saveRectifierSettings() {
+  if (rectifierSaving.value || rectifierLoadError.value || samplingInvalid.value) return;
   rectifierSaving.value = true;
   try {
     const updated = await adminAPI.settings.updateRectifierSettings({
@@ -12474,11 +12538,10 @@ async function saveRectifierSettings() {
       apikey_signature_patterns: rectifierForm.apikey_signature_patterns.filter(
         (p) => p.trim() !== "",
       ),
+      sampling_enabled: rectifierForm.sampling_enabled,
+      sampling_rules: rectifierForm.sampling_rules.map(samplingRulePayload),
     });
-    Object.assign(rectifierForm, updated);
-    if (!Array.isArray(rectifierForm.apikey_signature_patterns)) {
-      rectifierForm.apikey_signature_patterns = [];
-    }
+    applyRectifierSettings(updated);
     appStore.showSuccess(t("admin.settings.rectifier.saved"));
   } catch (error: unknown) {
     appStore.showError(

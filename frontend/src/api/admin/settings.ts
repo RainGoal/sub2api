@@ -1486,12 +1486,22 @@ export async function updateStreamTimeoutSettings(
 /**
  * Rectifier settings interface
  */
+export type SamplingParameter = "temperature" | "top_p" | "top_k";
+
+export interface SamplingRule {
+  model: string;
+  group_ids: number[];
+  remove: SamplingParameter[];
+}
+
 export interface RectifierSettings {
   enabled: boolean;
   thinking_signature_enabled: boolean;
   thinking_budget_enabled: boolean;
   apikey_signature_enabled: boolean;
   apikey_signature_patterns: string[];
+  sampling_enabled: boolean;
+  sampling_rules: SamplingRule[];
 }
 
 /**
